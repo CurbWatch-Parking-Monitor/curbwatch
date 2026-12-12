@@ -77,10 +77,12 @@ struct RiskHomeView: View {
                 // Lists scroll in place at the middle height; drag the header to resize.
                 // The risk and parked pages keep the usual sheet behaviour, where
                 // pulling up reveals the details first.
-                .presentationContentInteraction(panel.section == .parked || panel.page == .home ? .resizes : .scrolls)
+                .presentationContentInteraction(panelResizes ? .resizes : .scrolls)
                 .presentationDragIndicator(.visible)
                 .presentationBackground { PanelBackdrop() }
-                .background { PanelSheetGlass(generation: panel.detentGeneration, size: panel.size, colorScheme: colorScheme) }
+                .background {
+                    PanelSheetGlass(generation: panel.detentGeneration, size: panel.size, resizes: panelResizes, colorScheme: colorScheme)
+                }
                 .interactiveDismissDisabled()
                 .modifier(LeadingPanelPlacement())
         }
@@ -124,6 +126,10 @@ struct RiskHomeView: View {
         .padding(.trailing, max(screen.safe.trailing, screen.column.width) + 16)
         .animation(.smooth(duration: 0.3), value: session == nil)
     }
+
+    /// Whether dragging the panel's content resizes it (risk and parked pages) or scrolls
+    /// it (lists).
+    private var panelResizes: Bool { panel.section == .parked || panel.page == .home }
 
     /// How much shorter the collapsed panel is along the bottom of a narrow screen;
     /// see `PanelModel.peekTuck`. Just short enough that iOS shows it as the compact

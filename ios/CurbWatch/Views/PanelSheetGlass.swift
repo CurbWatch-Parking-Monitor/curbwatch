@@ -17,13 +17,16 @@ import UIKit
 ///   the panel simply flexes again.
 ///
 /// SwiftUI hands the sheet new heights whenever the measured ones change
-/// (`PanelModel.detentGeneration`), and the sheet may rebuild its chrome when it settles
-/// at another height or the appearance changes, so this runs again on each of those.
-/// It only touches what isn't set yet, so running it again costs next to nothing.
+/// (`PanelModel.detentGeneration`) and whenever dragging switches between resizing and
+/// scrolling (opening search or a street, say), and the sheet may rebuild its chrome when
+/// it settles at another height or the appearance changes, so this runs again on each of
+/// those. It only touches what isn't set yet, so running it again costs next to nothing.
 struct PanelSheetGlass: UIViewRepresentable {
     var generation: Int
     /// The height the panel rests at.
     var size: PanelModel.Size
+    /// Whether dragging the content resizes the panel or scrolls it.
+    var resizes: Bool
     var colorScheme: ColorScheme
 
     func makeUIView(context: Context) -> Probe {

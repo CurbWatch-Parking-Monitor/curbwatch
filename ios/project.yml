@@ -1,0 +1,67 @@
+# Source of truth for CurbWatch.xcodeproj. Regenerate with:  cd ios && xcodegen
+# Sources are synced folders, so files added in Xcode need no project change.
+name: CurbWatch
+options:
+  bundleIdPrefix: com.curbwatch
+  deploymentTarget:
+    iOS: "26.0"
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+    # Jacob's personal Apple developer team. Change it here (then run xcodegen) to sign with another team.
+    DEVELOPMENT_TEAM: YB7696R3VF
+targets:
+  CurbWatch:
+    type: application
+    platform: iOS
+    sources:
+      - path: CurbWatch
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.curbwatch.app
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_CFBundleDisplayName: CurbWatch
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.navigation
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: >-
+          UIInterfaceOrientationPortrait
+          UIInterfaceOrientationLandscapeLeft
+          UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: >-
+          CurbWatch uses your location to find the block you're on and show its ticket risk.
+          Your location stays on this iPhone.
+  CurbWatchTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CurbWatchTests
+        type: syncedFolder
+    dependencies:
+      - target: CurbWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.curbwatch.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  CurbWatch:
+    build:
+      targets:
+        CurbWatch: all
+        CurbWatchTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - CurbWatchTests

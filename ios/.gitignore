@@ -1,0 +1,4 @@
+# Per-user Xcode state and local builds
+xcuserdata/
+*.xcuserstate
+DerivedData/

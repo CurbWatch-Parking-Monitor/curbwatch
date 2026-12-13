@@ -13,8 +13,8 @@ import SwiftUI
 final class PanelModel {
     enum Size { case peek, summary, full }
 
-    /// The panel's top-level pages, switched from the rail.
-    enum Section: Hashable { case risk, parked }
+    /// The panel's top-level pages, switched from the rail, in the rail's order.
+    enum Section: Int, Hashable { case risk, parked, vehicles }
 
     /// How the last change moved: deeper or back within a section, or down or up
     /// the rail between sections. Pages animate in from that direction.
@@ -38,6 +38,8 @@ final class PanelModel {
     private(set) var section: Section = .risk
     /// The page within the risk section.
     private(set) var page: Page = .home
+    /// The page within the vehicles section, kept while another section shows.
+    private(set) var vehiclePage: VehiclePage = .list
     private(set) var move: Move = .forward
     var query = ""
     /// True when the rail sits on the panel, in its bottom-trailing corner (a narrow
@@ -50,9 +52,10 @@ final class PanelModel {
     /// The height of the risk page's summary. Other pages give their summary the
     /// same height, so their last row lands on the same line.
     var summaryContentHeight: CGFloat = 222 { didSet { syncDetentHeights() } }
-    /// The sheet's own margin below its content, measured at the summary height. A
-    /// panel along the bottom of the screen keeps one for the home indicator.
-    var bottomInset: CGFloat = 0 { didSet { syncDetentHeights() } }
+    /// The sheet's own margin below its content, measured at rest at the summary
+    /// height. A panel along the bottom of the screen keeps one for the home indicator.
+    /// Set it through `noteBottomInset(_:atHeight:)`.
+    private(set) var bottomInset: CGFloat = 0 { didSet { syncDetentHeights() } }
     /// The tallest the summary may be: on narrow screens it stops below the map
     /// buttons, so they stay in reach.
     var maxSummaryHeight: CGFloat = 520 { didSet { syncDetentHeights() } }
@@ -111,6 +114,21 @@ final class PanelModel {
     }
 
     @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var insetCheck: Task<Void, Never>?
+
+    /// Takes the sheet's margin below its content once the panel has rested at the
+    /// summary height for a moment. While the panel moves, the margin shrinks toward
+    /// the collapsed bar's, and the summary height must not follow those passing
+    /// values: the panel would open to the wrong height, then jump to the right one.
+    func noteBottomInset(_ inset: CGFloat, atHeight height: CGFloat) {
+        insetCheck?.cancel()
+        guard size == .summary, abs(height - summaryHeight) < 1, inset != bottomInset else { return }
+        insetCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self, size == .summary else { return }
+            bottomInset = inset
+        }
+    }
 
     private func syncDetentHeights() {
         guard PanelDetents.store(PanelHeights(peek: peekHeight, summary: summaryHeight)) else { return }
@@ -152,16 +170,26 @@ final class PanelModel {
         return street
     }
 
+    /// The ticket whose page the panel is showing, if any.
+    var openTicket: TicketRef? {
+        guard section == .vehicles, case .ticket(let ref) = vehiclePage else { return nil }
+        return ref
+    }
+
     /// Switches sections from the rail, at once. Choosing the section you're in takes
     /// it back to its first page.
     func showSection(_ next: Section) {
         // The floating rail works while the panel is collapsed: open it to show the page.
         if size == .peek { size = .summary }
         guard next != section else {
-            if next == .risk { returnHome() }
+            switch next {
+            case .risk: returnHome()
+            case .vehicles: showVehicles(.list)
+            case .parked: break
+            }
             return
         }
-        move = next == .parked ? .down : .up
+        move = next.rawValue > section.rawValue ? .down : .up
         section = next
     }
 
@@ -173,7 +201,16 @@ final class PanelModel {
         if case .street = page { show(.search) } else { returnHome() }
     }
 
-    /// The page a back swipe goes back to, if any.
+    /// Whether Back and the back swipe have a page to go back to in this section.
+    var canGoBack: Bool {
+        switch section {
+        case .risk: parentPage != nil
+        case .vehicles: vehiclePage.parent != nil
+        case .parked: false
+        }
+    }
+
+    /// The risk page a back swipe goes back to, if any.
     var parentPage: Page? {
         guard section == .risk else { return nil }
         switch page {
@@ -186,10 +223,19 @@ final class PanelModel {
     /// Finishes a back swipe. The page has already slid away under the finger, so
     /// this only swaps it for the one beneath, without animating.
     func completeBack() {
-        guard let parent = parentPage else { return }
-        if parent == .home { query = "" }
-        move = .back
-        page = parent
+        switch section {
+        case .risk:
+            guard let parent = parentPage else { return }
+            if parent == .home { query = "" }
+            move = .back
+            page = parent
+        case .vehicles:
+            guard let parent = vehiclePage.parent else { return }
+            move = .back
+            vehiclePage = parent
+        case .parked:
+            break
+        }
     }
 
     /// Back to the risk page, e.g. after picking a block or closing search.
@@ -213,6 +259,24 @@ final class PanelModel {
         // Let the outgoing page pick up the new direction before it animates away.
         Task { @MainActor in
             withAnimation(.smooth(duration: 0.38)) { page = next }
+        }
+    }
+
+    /// Shows a page of the vehicles section, switching to that section if needed. Pages
+    /// within the section slide (a page as deep as the current one, like a saved
+    /// vehicle after the Add form, slides forward); coming from another section swaps
+    /// at once.
+    func showVehicles(_ next: VehiclePage) {
+        guard next != vehiclePage || section != .vehicles else { return }
+        guard section == .vehicles else {
+            move = .down
+            vehiclePage = next
+            section = .vehicles
+            return
+        }
+        move = next.depth < vehiclePage.depth ? .back : .forward
+        Task { @MainActor in
+            withAnimation(.smooth(duration: 0.38)) { vehiclePage = next }
         }
     }
 }

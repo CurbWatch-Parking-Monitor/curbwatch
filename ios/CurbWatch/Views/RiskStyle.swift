@@ -38,3 +38,16 @@ extension Int {
         Duration.seconds(self * 3600).formatted(.units(allowed: [.hours], width: .abbreviated))
     }
 }
+
+extension CityClock {
+    /// "4 – 5 PM", "11 AM – 12 PM" or "11 PM – 12 AM": hours only, even when the range
+    /// ends on the next day, where the system's range format would add both dates.
+    func hourRangeText(_ range: Range<Date>) -> String {
+        if calendar.isDate(range.lowerBound, inSameDayAs: range.upperBound) {
+            return range.formatted(Date.IntervalFormatStyle(timeZone: calendar.timeZone).hour())
+        }
+        var hour = Date.FormatStyle.dateTime.hour()
+        hour.timeZone = calendar.timeZone
+        return "\(range.lowerBound.formatted(hour))\u{2009}\u{2013}\u{2009}\(range.upperBound.formatted(hour))"
+    }
+}

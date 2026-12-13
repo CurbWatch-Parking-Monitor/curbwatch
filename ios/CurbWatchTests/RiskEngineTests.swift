@@ -92,4 +92,16 @@ import Testing
         #expect((near.first?.distance ?? 99) < 20)
         #expect(map.candidates(near: CLLocationCoordinate2D(latitude: 43.05, longitude: -76.13), within: 75).isEmpty)
     }
+
+    /// An hour's range reads "11 PM – 12 AM", never with the two dates, even across midnight.
+    @Test(arguments: [9, 11, 22, 23])
+    func hourRangesShowHoursOnly(hour: Int) {
+        let clock = CityClock(timeZone: timeZone)
+        let start = date(2026, 12, 12, hour)
+        let text = clock.hourRangeText(start..<start.addingTimeInterval(3600))
+        #expect(!text.contains("2026"))
+        #expect(!text.contains("12/1"))
+        #expect(!text.contains("Dec"))
+        #expect(text.count <= 16)
+    }
 }

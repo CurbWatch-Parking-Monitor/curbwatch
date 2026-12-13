@@ -446,8 +446,8 @@ struct SecondaryButton: View {
     }
 }
 
-/// A soft capsule button for the frosted panel: the same fill as the rail and the
-/// fact cards, so it sits in the panel in light and dark mode alike.
+/// A Liquid Glass capsule button for the panel (Change, Find Car, Now, Add 1 hr, I've
+/// Left): the same glass as the rail, with its label in the tint (red for destructive).
 struct SoftButtonStyle: ButtonStyle {
     enum Size { case mini, small, large }
     var size: Size
@@ -476,10 +476,41 @@ private struct SoftButton: View {
             .padding(.horizontal, padding.horizontal)
             .padding(.vertical, padding.vertical)
             .foregroundStyle(configuration.role == .destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.tint))
-            .background(.fill.tertiary, in: .capsule)
+            .opacity(isEnabled ? 1 : 0.4)
             .contentShape(.capsule)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+            .glassEffect(.regular.interactive(isEnabled), in: .capsule)
+    }
+}
+
+/// Lays out its content at least `minHeight` tall and offers it all of that height,
+/// so spacers inside push the last row down to the bottom. (A plain minimum-height
+/// frame in a scroll view keeps the content at its own height.)
+struct FillHeight: Layout {
+    var minHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let natural = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? natural.width, height: max(natural.height, minHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// A short paragraph in the panel, secondary and wrapping.
+struct Message: View {
+    let text: LocalizedStringKey
+
+    init(_ text: LocalizedStringKey) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

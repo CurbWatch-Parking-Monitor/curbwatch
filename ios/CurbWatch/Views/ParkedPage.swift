@@ -121,8 +121,9 @@ private struct ReadySummary: View {
     var body: some View {
         // Spare height is shared out between the rows; the button stays at the foot,
         // level with the rail's foot.
+        let result = model.risk(for: block)
         VStack(alignment: .leading, spacing: 0) {
-            if let result = model.risk(for: block) {
+            if let result {
                 HStack(spacing: 14) {
                     ValuePill(text: result.chance.percentText, color: result.level.color)
                         .contentTransition(.numericText(value: result.chance))
@@ -151,7 +152,7 @@ private struct ReadySummary: View {
                 .labelsHidden()
             }
             Spacer(minLength: 18)
-            PrimaryButton(title: "I Parked Here", symbol: "car.fill") { model.parkHere() }
+            ParkButton(risk: result?.level) { model.parkHere() }
         }
         .sensoryFeedback(.selection, trigger: model.stayHours)
     }
@@ -506,19 +507,3 @@ struct StayRing: View {
     }
 }
 
-/// Lays out its content at least `minHeight` tall and offers it all of that height,
-/// so spacers inside push the last row down to the bottom. (A plain minimum-height
-/// frame in a scroll view keeps the content at its own height.)
-private struct FillHeight: Layout {
-    var minHeight: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let content = subviews.first else { return .zero }
-        let natural = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: proposal.width ?? natural.width, height: max(natural.height, minHeight))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
-    }
-}

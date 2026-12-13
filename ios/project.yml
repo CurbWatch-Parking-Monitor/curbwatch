@@ -41,6 +41,9 @@ targets:
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: >-
           CurbWatch uses your location to find the block you're on and show its ticket risk.
           Your location stays on this iPhone.
+        INFOPLIST_KEY_NSCameraUsageDescription: >-
+          CurbWatch uses the camera to read a license plate, so you don't have to type it.
+          The picture is read on this iPhone and never saved or sent.
   CurbWatchTests:
     type: bundle.unit-test
     platform: iOS

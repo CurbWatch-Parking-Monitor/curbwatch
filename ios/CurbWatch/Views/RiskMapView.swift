@@ -8,6 +8,8 @@ struct RiskMapView: View {
     @Binding var camera: MapCameraPosition
     /// The street open in the panel, drawn bolder.
     var street: StreetEntry?
+    /// Where the ticket open in the panel was written: drawn bold, pinned at a corner.
+    var ticket: TicketPlace?
     /// Where you parked, if you have.
     var car: CLLocationCoordinate2D?
     var onCarTap: () -> Void = {}
@@ -20,10 +22,11 @@ struct RiskMapView: View {
     @State private var area: MapArea?
 
     var body: some View {
-        let segments = model.mapSegments(in: area, street: street)
-        let others = segments.filter { !$0.isFocused && !$0.isOnStreet }
-        let onStreet = segments.filter { !$0.isFocused && $0.isOnStreet }
+        let segments = model.mapSegments(in: area, street: street, ticket: ticket)
+        let others = segments.filter { !$0.isFocused && !$0.isOnStreet && !$0.isTicketPlace }
+        let onStreet = segments.filter { !$0.isFocused && $0.isOnStreet && !$0.isTicketPlace }
         let focused = segments.filter(\.isFocused)
+        let ticketPlace = segments.filter(\.isTicketPlace)
         // Thinner lines as you zoom out over more streets.
         let span = area?.longitudeSpan ?? 0
         let lineWidth: CGFloat = span > 0.09 ? 2 : span > 0.03 ? 3.5 : 5
@@ -56,6 +59,21 @@ struct RiskMapView: View {
                 ForEach(focused) { segment in
                     MapPolyline(coordinates: segment.coordinates)
                         .stroke(segment.level.color, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+                }
+                // The ticket's place, above everything: in the tint, on a white halo.
+                ForEach(ticketPlace) { segment in
+                    MapPolyline(coordinates: segment.coordinates)
+                        .stroke(.white, style: StrokeStyle(lineWidth: 13, lineCap: .round, lineJoin: .round))
+                }
+                ForEach(ticketPlace) { segment in
+                    MapPolyline(coordinates: segment.coordinates)
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+                }
+                if let pin = ticket?.pin {
+                    Annotation("Ticket location", coordinate: pin) {
+                        TicketMarker()
+                    }
+                    .annotationTitles(.hidden)
                 }
             }
             // Flat, so 3D buildings never hide the coloured streets.
@@ -90,6 +108,21 @@ private struct CarMarker: View {
             .overlay(Circle().strokeBorder(.white, lineWidth: 2.5))
             .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
             .contentShape(.circle)
+    }
+}
+
+/// The pin at the corner a ticket names.
+private struct TicketMarker: View {
+    var body: some View {
+        Image(systemName: "ticket.fill")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 32, height: 32)
+            .background(Color.accentColor.gradient, in: .circle)
+            .overlay(Circle().strokeBorder(.white, lineWidth: 2.5))
+            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Where the ticket was written")
     }
 }
 

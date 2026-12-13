@@ -200,6 +200,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = CurbWatch;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
+				INFOPLIST_KEY_NSCameraUsageDescription = "CurbWatch uses the camera to read a license plate, so you don't have to type it. The picture is read on this iPhone and never saved or sent.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "CurbWatch uses your location to find the block you're on and show its ticket risk. Your location stays on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -227,6 +228,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = CurbWatch;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
+				INFOPLIST_KEY_NSCameraUsageDescription = "CurbWatch uses the camera to read a license plate, so you don't have to type it. The picture is read on this iPhone and never saved or sent.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "CurbWatch uses your location to find the block you're on and show its ticket risk. Your location stays on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

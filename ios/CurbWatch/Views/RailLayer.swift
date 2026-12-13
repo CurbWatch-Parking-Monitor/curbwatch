@@ -69,7 +69,9 @@ struct RailLayer: View {
         guard panel.hasRail else { return 1 }
         guard let frame, panel.size != .peek else { return 0 }
         let room = frame.minY - (panel.liveTop + panel.headerHeight)
-        return min(1, max(0, (room + 24) / 32))
+        // At rest the five-button rail fills the room below the header to within a few
+        // points; it stays fully opaque there and is gone once the header covers 24 points of it.
+        return min(1, max(0, (room + 24) / 30))
     }
 }
 

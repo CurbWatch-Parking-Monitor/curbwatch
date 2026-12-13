@@ -56,6 +56,8 @@ final class RiskModel {
         let isFocused: Bool
         /// Part of the street open in the panel.
         let isOnStreet: Bool
+        /// Where the ticket open in the panel was written.
+        let isTicketPlace: Bool
     }
 
     static let stayOptions = [1, 2, 4, 8, 12]
@@ -64,9 +66,18 @@ final class RiskModel {
 
     let location = LocationService()
     let parking = ParkingStore()
+    #if DEBUG
+    /// Saved vehicles and their tickets (sample ones with `-CWVehiclesDemo`; see `VehiclesDemo`).
+    let garage = VehiclesDemo.store() ?? VehicleStore()
+    #else
+    /// Saved vehicles and their tickets.
+    let garage = VehicleStore()
+    #endif
     var stayHours = 2
     var now = Date.now
     private(set) var city: CityRiskMap?
+    /// Places ticket locations on the city's streets; built with the city.
+    private(set) var ticketLocator: TicketLocator?
     private(set) var didFailToLoad = false
     private(set) var nearby: [BlockCandidate] = []
     private(set) var manualBlockID: Int?
@@ -83,9 +94,12 @@ final class RiskModel {
     func load() async {
         guard city == nil else { return }
         do {
-            city = try await Task.detached(priority: .userInitiated) {
-                try CityRiskMap.loadBundled()
+            let (city, locator) = try await Task.detached(priority: .userInitiated) {
+                let city = try CityRiskMap.loadBundled()
+                return (city, TicketLocator(city: city))
             }.value
+            self.city = city
+            ticketLocator = locator
         } catch {
             didFailToLoad = true
             return
@@ -181,34 +195,41 @@ final class RiskModel {
 
     /// Map lines for the blocks in `area`, or, before the map has reported what it
     /// shows, for the blocks around you, coloured by their risk for this stay. Your
-    /// block and every block of `street` are always included. Only blocks the data
-    /// covers are drawn.
-    func mapSegments(in area: MapArea?, street: StreetEntry? = nil) -> [MapSegment] {
+    /// block, every block of `street` and the blocks of `ticket`'s place are always
+    /// included. Only blocks the data covers are drawn.
+    func mapSegments(in area: MapArea?, street: StreetEntry? = nil, ticket: TicketPlace? = nil) -> [MapSegment] {
         guard let city, let stayWindow else { return [] }
-        var blocks: [StreetBlock]
+        var blocks: [StreetBlock] = []
         if let area {
             blocks = area.longitudeSpan > Self.maxStreetMapSpan ? [] : city.blocks(in: area, limit: Self.maxMapBlocks)
         } else if let center = focusedBlock?.center ?? location.location?.coordinate {
             blocks = city.candidates(near: center, within: 450).map(\.block)
-        } else {
-            return []
         }
         let focusedID = focusedBlock?.id
         let streetIDs = Set(street?.blockIDs ?? [])
+        let ticketIDs = ticket?.highlightedBlockIDs ?? []
         var shown = Set(blocks.map(\.id))
-        for id in (street?.blockIDs ?? []) + [focusedID].compactMap(\.self) where shown.insert(id).inserted {
+        for id in (street?.blockIDs ?? []) + ticketIDs + [focusedID].compactMap(\.self) where shown.insert(id).inserted {
             blocks.append(city.blocks[id])
         }
+        let ticketSet = Set(ticketIDs)
         return blocks.flatMap { block in
             let level = city.risk(for: block, in: stayWindow).level
             return block.lines.enumerated().map { index, line in
                 MapSegment(
                     id: "\(block.id)-\(index)", coordinates: line, level: level,
                     hasHistory: block.ticketCount > 0, isFocused: block.id == focusedID,
-                    isOnStreet: streetIDs.contains(block.id)
+                    isOnStreet: streetIDs.contains(block.id), isTicketPlace: ticketSet.contains(block.id)
                 )
             }
         }
+    }
+
+    // MARK: - Vehicles
+
+    /// Where a saved ticket was written, on the city's streets.
+    func place(for ticket: SavedTicket) -> TicketPlace {
+        ticketLocator?.place(for: ticket.locationName) ?? .unplaced
     }
 
     // MARK: - Parking

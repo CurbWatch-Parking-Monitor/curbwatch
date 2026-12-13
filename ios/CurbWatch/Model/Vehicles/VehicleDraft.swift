@@ -1,0 +1,147 @@
+import Foundation
+import Observation
+
+// MARK: - Add form
+
+/// The Add Vehicle form's state, kept by its page (`VehiclePage.add`) so it survives a
+/// section switch and a trip to the scanner, and is dropped when the form is closed.
+@MainActor
+@Observable
+final class VehicleDraft: Hashable {
+    enum Check: Equatable {
+        case notChecked
+        case checking
+        case checked(PlateLookup)
+        case failed(String)
+    }
+
+    /// Switching to `.plate` sets the state to New York when none is chosen.
+    var kind: Vehicle.Kind = .car {
+        didSet {
+            if kind == .plate && state == nil { state = .newYork }
+        }
+    }
+
+    /// What's typed. Changing its normalized text throws away the check and the
+    /// confirmation, and an answer still on its way is ignored.
+    var plateText = "" {
+        didSet { plateTextChanged(from: oldValue) }
+    }
+
+    var state: PlateState?
+    var nickname = ""
+    /// "I checked the plate text and want to save it even though no tickets were found."
+    var confirmedNoTickets = false
+    private(set) var check: Check = .notChecked
+    /// The scanner filled the plate: the form shows "Compare this with the plate…" until
+    /// the text is edited.
+    private(set) var filledFromScan = false
+
+    /// Bumped whenever an answer on its way should no longer count.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var isFillingFromScan = false
+    /// The check `startCheck` started, cancelled when the plate changes or the form closes,
+    /// so an abandoned plate waiting its turn is never sent.
+    @ObservationIgnored private var checkTask: Task<Void, Never>?
+
+    init(kind: Vehicle.Kind = .car, plate: String = "") {
+        self.kind = kind
+        self.plateText = plate
+        if kind == .plate { state = .newYork }
+    }
+
+    /// The plate as it would be saved, or nil.
+    var normalizedPlate: String? { PlateText.validated(plateText) }
+
+    /// The plate rule's message, once something invalid is typed.
+    var plateProblem: String? {
+        plateText.isEmpty || normalizedPlate != nil ? nil : PlateText.problem
+    }
+
+    var canCheck: Bool {
+        normalizedPlate != nil && check != .checking
+    }
+
+    /// A successful check of exactly this plate, the no-tickets confirmation when it found
+    /// none, and a state for a plate-only record. (Expiry is reported by `save`, so the
+    /// button doesn't go dead without a reason.)
+    var canSave: Bool {
+        guard let plate = normalizedPlate, case .checked(let lookup) = check, lookup.plate == plate else { return false }
+        guard kind == .car || state != nil else { return false }
+        return lookup.foundTickets || confirmedNoTickets
+    }
+
+    /// Puts a plate read by the scanner in the field.
+    func fill(fromScan plate: String) {
+        isFillingFromScan = true
+        plateText = plate
+        isFillingFromScan = false
+        filledFromScan = true
+    }
+
+    /// Starts `runCheck` in a task the draft keeps: the form's button uses this, so editing
+    /// the plate or closing the form (`cancelCheck`) stops a lookup still waiting its turn.
+    func startCheck(in store: VehicleStore) {
+        guard canCheck else { return }
+        checkTask?.cancel()
+        checkTask = Task { [weak self] in
+            await self?.runCheck(in: store)
+        }
+    }
+
+    /// Stops a check started by `startCheck`; a lookup still queued in the store is dropped
+    /// before it reaches the city's site. The form goes back to unchecked.
+    func cancelCheck() {
+        checkTask?.cancel()
+        checkTask = nil
+        guard check == .checking else { return }
+        generation += 1
+        check = .notChecked
+    }
+
+    /// Runs `store.lookUp` for the current plate and records the result. A new check also
+    /// clears the no-tickets confirmation.
+    func runCheck(in store: VehicleStore) async {
+        guard normalizedPlate != nil, check != .checking else { return }
+        generation += 1
+        let mine = generation
+        confirmedNoTickets = false
+        check = .checking
+        let result: Check
+        do {
+            result = .checked(try await store.lookUp(plate: plateText))
+        } catch is CancellationError {
+            result = .notChecked
+        } catch let error as VehicleStoreError {
+            result = .failed(error.message)
+        } catch {
+            result = .failed(VehicleStoreError.portal(.unavailable(status: nil)).message)
+        }
+        // The plate changed while the city answered: that answer is for another plate.
+        guard mine == generation else { return }
+        check = result
+    }
+
+    /// Saves through `store.add`.
+    func save(in store: VehicleStore) throws(VehicleStoreError) -> Vehicle {
+        guard let plate = normalizedPlate else { throw .invalidPlate }
+        guard case .checked(let lookup) = check, lookup.plate == plate else { throw .lookupRequired }
+        return try store.add(
+            lookup, kind: kind, nickname: kind == .car ? nickname : nil, state: state,
+            confirmedNoTickets: confirmedNoTickets
+        )
+    }
+
+    private func plateTextChanged(from oldValue: String) {
+        if !isFillingFromScan { filledFromScan = false }
+        guard PlateText.normalize(oldValue) != PlateText.normalize(plateText) else { return }
+        checkTask?.cancel()
+        checkTask = nil
+        generation += 1
+        check = .notChecked
+        confirmedNoTickets = false
+    }
+
+    nonisolated static func == (lhs: VehicleDraft, rhs: VehicleDraft) -> Bool { lhs === rhs }
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}

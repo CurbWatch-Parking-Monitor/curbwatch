@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// The panel's height and its sheet's margin below it, as one value to watch.
+private struct SheetRest: Equatable {
+    var height: CGFloat
+    var bottomInset: CGFloat
+}
+
 /// The panel's content: the Risk section (the risk page, street search and one street's
 /// blocks) and the Parked section. It lives in a system sheet, so it floats at the
 /// bottom of a narrow screen and along the leading side of a wide one. On a narrow
@@ -10,6 +16,8 @@ struct RiskPanel: View {
     let panel: PanelModel
     let onLocate: () -> Void
     let onShowCar: () -> Void
+    /// Moves the map to where a ticket was written (Show on Map).
+    let onShowPlace: (TicketPlace) -> Void
 
     /// How far a back swipe has carried the page to the right, and whether one is under way.
     @State private var backOffset: CGFloat = 0
@@ -26,8 +34,8 @@ struct RiskPanel: View {
             ZStack(alignment: .top) {
                 // During a back swipe, the page it goes back to comes in from the
                 // leading edge as the page above slides away, as the Back button does.
-                if isSwipingBack, let parent = panel.parentPage {
-                    riskPage(parent, obstruction: obstruction)
+                if isSwipingBack, panel.canGoBack {
+                    parentPage(obstruction: obstruction)
                         .offset(x: backOffset - width)
                         .opacity(progress)
                         .allowsHitTesting(false)
@@ -39,7 +47,7 @@ struct RiskPanel: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
             // The whole page starts a swipe, not just its text and controls.
             .contentShape(.rect)
-            .gesture(BackSwipe(isEnabled: panel.parentPage != nil && !isSettling) { offset in
+            .gesture(BackSwipe(isEnabled: panel.canGoBack && !isSettling) { offset in
                 isSwipingBack = true
                 backOffset = min(offset, width)
             } onEnd: { offset, velocity in
@@ -47,6 +55,7 @@ struct RiskPanel: View {
             })
             // A page picked some other way mid-swipe (the rail, say) shows as it is.
             .onChange(of: panel.page) { resetBackSwipe() }
+            .onChange(of: panel.vehiclePage) { resetBackSwipe() }
             .onChange(of: panel.section) { resetBackSwipe() }
             // Clip the sides, for the sliding pages, and the rail's column below the
             // header, so a page sliding in or out never passes under the rail. The sheet
@@ -66,10 +75,8 @@ struct RiskPanel: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 panel.track(frame, bottomMargin: proxy.safeAreaInsets.bottom)
             }
-            .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in
-                // Only at rest at the summary height, which is where the summary's
-                // last row has to meet the rail's foot.
-                if panel.size == .summary { panel.bottomInset = inset }
+            .onChange(of: SheetRest(height: proxy.size.height, bottomInset: proxy.safeAreaInsets.bottom), initial: true) { _, rest in
+                panel.noteBottomInset(rest.bottomInset, atHeight: rest.height)
             }
         }
         // The iPhone Duo reports its status column as a trailing inset down the whole
@@ -83,21 +90,68 @@ struct RiskPanel: View {
 
     @ViewBuilder
     private func currentPage(obstruction: PanelObstruction) -> some View {
+        // Every page is its own case, so each one slides in and out on its own.
         ZStack(alignment: .top) {
-            switch (panel.section, panel.page) {
-            case (.parked, _):
+            switch panel.section {
+            case .parked:
                 ParkedPage(model: model, panel: panel, obstruction: obstruction, onShowCar: onShowCar)
                     .transition(pageTransition)
-            case (.risk, .home):
-                HomePage(model: model, panel: panel, obstruction: obstruction)
-                    .transition(pageTransition)
-            case (.risk, .search):
-                StreetSearchPage(model: model, panel: panel, obstruction: obstruction)
-                    .transition(pageTransition)
-            case (.risk, .street(let street)):
-                StreetBlocksPage(model: model, panel: panel, street: street, obstruction: obstruction)
-                    .transition(pageTransition)
+            case .risk:
+                switch panel.page {
+                case .home:
+                    HomePage(model: model, panel: panel, obstruction: obstruction)
+                        .transition(pageTransition)
+                case .search:
+                    StreetSearchPage(model: model, panel: panel, obstruction: obstruction)
+                        .transition(pageTransition)
+                case .street(let street):
+                    StreetBlocksPage(model: model, panel: panel, street: street, obstruction: obstruction)
+                        .transition(pageTransition)
+                }
+            case .vehicles:
+                switch panel.vehiclePage {
+                case .list:
+                    VehiclesPage(model: model, panel: panel, obstruction: obstruction)
+                        .transition(pageTransition)
+                case .vehicle(let id):
+                    VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction)
+                        .transition(pageTransition)
+                case .ticket(let ref):
+                    TicketPage(model: model, panel: panel, ref: ref, obstruction: obstruction, onShowPlace: onShowPlace)
+                        .transition(pageTransition)
+                case .add(let draft):
+                    AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction)
+                        .transition(pageTransition)
+                case .scan(let draft):
+                    PlateScanPage(model: model, panel: panel, draft: draft, obstruction: obstruction)
+                        .transition(pageTransition)
+                }
             }
+        }
+    }
+
+    /// The page a back swipe reveals beneath the current one.
+    @ViewBuilder
+    private func parentPage(obstruction: PanelObstruction) -> some View {
+        switch panel.section {
+        case .risk:
+            if let parent = panel.parentPage { riskPage(parent, obstruction: obstruction) }
+        case .vehicles:
+            if let parent = panel.vehiclePage.parent { vehiclesPage(parent, obstruction: obstruction) }
+        case .parked:
+            EmptyView()
+        }
+    }
+
+    /// A page of the vehicles section, for the one a back swipe reveals.
+    @ViewBuilder
+    private func vehiclesPage(_ page: VehiclePage, obstruction: PanelObstruction) -> some View {
+        switch page {
+        case .list: VehiclesPage(model: model, panel: panel, obstruction: obstruction)
+        case .vehicle(let id): VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction)
+        case .ticket(let ref): TicketPage(model: model, panel: panel, ref: ref, obstruction: obstruction, onShowPlace: onShowPlace)
+        case .add(let draft): AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction)
+        case .scan(let draft): PlateScanPage(model: model, panel: panel, draft: draft, obstruction: obstruction)
         }
     }
 
@@ -118,7 +172,7 @@ struct RiskPanel: View {
         let goesBack = velocity > -200 && (offset > width / 3 || (velocity > 600 && offset > 24))
         let remaining = max(0, goesBack ? width - offset : offset)
         let duration = min(0.32, max(0.16, Double(remaining / max(abs(velocity), 900))))
-        let leaving = (panel.section, panel.page)
+        let leaving = (panel.section, panel.page, panel.vehiclePage)
         isSettling = true
         withAnimation(.smooth(duration: duration)) {
             backOffset = goesBack ? width : 0
@@ -127,7 +181,8 @@ struct RiskPanel: View {
             swap.disablesAnimations = true
             withTransaction(swap) {
                 // Only if it's still the page the swipe set out to leave.
-                if goesBack, isSwipingBack, panel.section == leaving.0, panel.page == leaving.1 {
+                if goesBack, isSwipingBack, panel.section == leaving.0, panel.page == leaving.1,
+                   panel.vehiclePage == leaving.2 {
                     panel.completeBack()
                 }
                 backOffset = 0
@@ -233,7 +288,9 @@ private struct HomePage: View {
             header
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                summary
+                // At least as tall as the rail, so the summary's last row meets the rail's
+                // foot; every other page lays its summary out to this height.
+                FillHeight(minHeight: panel.hasRail ? PanelRail.height : 0) { summary }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         panel.summaryContentHeight = height
                     }
@@ -336,21 +393,6 @@ private struct HomePage: View {
     }
 }
 
-private struct Message: View {
-    let text: LocalizedStringKey
-
-    init(_ text: LocalizedStringKey) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
 // MARK: - Result
 
 private struct ResultHeader: View {
@@ -415,7 +457,9 @@ private struct ResultSummary: View {
 
     var body: some View {
         if let result = model.risk(for: block), let clock = model.clock {
-            VStack(alignment: .leading, spacing: 18) {
+            // Spare height is shared out between the rows; the last one stays at the
+            // foot, level with the rail's foot.
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 18) {
                     RiskDial(chance: result.chance, level: result.level, diameter: 112)
                     VStack(alignment: .leading, spacing: 6) {
@@ -430,7 +474,9 @@ private struct ResultSummary: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                Spacer(minLength: 18)
                 stayPicker
+                Spacer(minLength: 18)
                 moreRow(clock: clock)
             }
             .sensoryFeedback(.selection, trigger: model.stayHours)
@@ -441,7 +487,7 @@ private struct ResultSummary: View {
     private func explanation(_ result: RiskResult, clock: CityClock) -> Text {
         let days = clock.weekdayName(result.window.weekday) + "s"
         let interval = clock.interval(of: result.window, near: model.now)
-        let hours = interval.formatted(Date.IntervalFormatStyle(timeZone: clock.calendar.timeZone).hour())
+        let hours = clock.hourRangeText(interval)
         if result.ticketedDays == 0 {
             return Text("No tickets here on any of the last \(result.comparableDays) \(days), \(hours).")
         }

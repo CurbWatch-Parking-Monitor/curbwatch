@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// Switches the panel between Risk and Parked, and holds the map's locate and
+/// Switches the panel between Risk, Parked and Vehicles, and holds the map's locate and
 /// search buttons, in a Liquid Glass capsule. It lives in its own layer above the
 /// panel (see `RailLayer`): in the panel's bottom-trailing corner on a narrow screen,
 /// where it hides while the panel is collapsed, and in the map's bottom-trailing
 /// corner on a wide one.
 struct PanelRail: View {
     nonisolated static let width: CGFloat = 48
-    /// Four 46-point buttons, the divider and its margins, and the padding at the ends.
-    nonisolated static let height: CGFloat = 4 * 46 + 9 + 4
+    /// Five 46-point buttons, the divider and its margins, and the padding at the ends.
+    nonisolated static let height: CGFloat = 5 * 46 + 9 + 4
 
     let model: RiskModel
     let panel: PanelModel
@@ -17,6 +17,8 @@ struct PanelRail: View {
     var body: some View {
         let isFollowing = model.isFollowingLocation && model.location.authorization == .allowed
         let isParked = model.parking.session != nil
+        let hasVehicles = !model.garage.vehicles.isEmpty
+        let isOwed = model.garage.totals.balanceCents > 0
         VStack(spacing: 0) {
             sectionButton(.risk, symbol: "gauge.with.dots.needle.33percent", label: "Ticket risk")
             sectionButton(.parked, symbol: isParked ? "car.fill" : "car", label: "Parked")
@@ -31,6 +33,19 @@ struct PanelRail: View {
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
+            sectionButton(.vehicles, symbol: hasVehicles ? "licenseplate.fill" : "licenseplate", label: "Vehicles")
+                .overlay(alignment: .topTrailing) {
+                    // Money owed on a saved vehicle shows on the rail from anywhere.
+                    if isOwed, panel.section != .vehicles {
+                        Circle()
+                            .fill(RiskLevel.moderate.color)
+                            .frame(width: 8, height: 8)
+                            .padding(.top, 9)
+                            .padding(.trailing, 9)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .accessibilityValue(isOwed ? Text("Balance owed") : Text(verbatim: ""))
             Divider()
                 .frame(width: Self.width - 22)
                 .padding(.vertical, 4)
@@ -40,6 +55,7 @@ struct PanelRail: View {
         .padding(.vertical, 2)
         .frame(width: Self.width)
         .animation(.smooth(duration: 0.3), value: isParked)
+        .animation(.smooth(duration: 0.3), value: isOwed)
         // The chosen page's icon lights up; the pages themselves swap at once.
         .animation(.smooth(duration: 0.25), value: panel.section)
         .glassEffect(.regular.interactive(), in: .capsule)

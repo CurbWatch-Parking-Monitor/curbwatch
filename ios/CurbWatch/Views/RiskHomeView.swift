@@ -29,7 +29,7 @@ struct RiskHomeView: View {
             let screen = ScreenLayout(proxy)
             ZStack(alignment: .bottomTrailing) {
                 RiskMapView(
-                    model: model, camera: $camera, street: panel.openStreet,
+                    model: model, camera: $camera, street: panel.openStreet, ticket: openTicketPlace,
                     car: model.parking.session?.coordinate, onCarTap: { panel.showSection(.parked) },
                     onCameraChange: { restingCamera.camera = $0 }
                 ) { coordinate in
@@ -56,7 +56,7 @@ struct RiskHomeView: View {
             .onChange(of: panel.openStreet) { _, street in
                 if let street, isPanelAtBottom(on: screen) {
                     show(street)
-                } else if street == nil, isMapAway {
+                } else if street == nil, isMapAway, panel.openTicket == nil {
                     recenter()
                 }
             }
@@ -70,7 +70,9 @@ struct RiskHomeView: View {
             }
         }
         .sheet(isPresented: .constant(true)) {
-            RiskPanel(model: model, panel: panel, onLocate: locate, onShowCar: showCar)
+            RiskPanel(model: model, panel: panel, onLocate: locate, onShowCar: showCar) { place in
+                showPlace(place, lowersPanel: true)
+            }
                 .presentationDetents(panel.detents, selection: $panel.detent)
                 // The map stays live and undimmed at every height, as in Maps.
                 .presentationBackgroundInteraction(.enabled(upThrough: .large))
@@ -86,7 +88,12 @@ struct RiskHomeView: View {
                 .interactiveDismissDisabled()
                 .modifier(LeadingPanelPlacement())
         }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            #if DEBUG
+            VehiclesDemo.open(in: panel)
+            #endif
+        }
         .task { await keepTime() }
         .onChange(of: model.focusedBlock?.id) { recenter() }
         // The Parked section shows your car, moving the map only if the car is out
@@ -96,7 +103,14 @@ struct RiskHomeView: View {
                 showCar()
             } else if section == .risk, isMapAway {
                 recenter()
+            } else if section == .vehicles {
+                checkVehiclesIfStale()
             }
+        }
+        // Opening a ticket shows where it was written. Going back leaves the map where
+        // it is, ready for the next ticket; leaving Vehicles for Risk comes back to you.
+        .onChange(of: panel.openTicket) { _, ref in
+            if ref != nil, let place = openTicketPlace { showPlace(place) }
         }
         .onChange(of: model.parking.session == nil) { _, isGone in
             if isGone, isMapAway { recenter() }
@@ -106,6 +120,7 @@ struct RiskHomeView: View {
             guard phase == .active else { return }
             model.now = .now
             model.location.refreshAuthorization()
+            if panel.section == .vehicles { checkVehiclesIfStale() }
         }
     }
 
@@ -129,7 +144,26 @@ struct RiskHomeView: View {
 
     /// Whether dragging the panel's content resizes it (risk and parked pages) or scrolls
     /// it (lists).
-    private var panelResizes: Bool { panel.section == .parked || panel.page == .home }
+    private var panelResizes: Bool {
+        switch panel.section {
+        case .risk: panel.page == .home
+        case .parked: true
+        case .vehicles: panel.vehiclePage == .list
+        }
+    }
+
+    /// Where the ticket open in the panel was written.
+    private var openTicketPlace: TicketPlace? {
+        guard let ref = panel.openTicket, let ticket = model.garage.ticket(ref) else { return nil }
+        return model.place(for: ticket)
+    }
+
+    /// Checks saved vehicles that haven't been checked for a while, when Vehicles opens or
+    /// the app comes back to it. Not tied to a view, so leaving the page doesn't stop it.
+    private func checkVehiclesIfStale() {
+        let garage = model.garage
+        Task { await garage.refreshIfStale() }
+    }
 
     /// How much shorter the collapsed panel is along the bottom of a narrow screen;
     /// see `PanelModel.peekTuck`. Just short enough that iOS shows it as the compact
@@ -190,10 +224,34 @@ struct RiskHomeView: View {
         return distance < resting.distance * 0.35
     }
 
+    /// Shows where a ticket was written: its corner, its block or its whole street. From
+    /// Show on Map, a panel pulled all the way up comes down to its middle height first.
+    private func showPlace(_ place: TicketPlace, lowersPanel: Bool = false) {
+        if lowersPanel, place.isMappable, panel.size == .full { panel.size = .summary }
+        switch place {
+        case .corner(_, _, let point):
+            isMapAway = true
+            withAnimation(.smooth(duration: 1.1)) {
+                camera = .camera(MapCamera(centerCoordinate: point, distance: 900, heading: 0, pitch: 35))
+            }
+        case .block(let block):
+            fit([block])
+        case .street(let street):
+            show(street)
+        case .unplaced:
+            break
+        }
+    }
+
     /// Fits every block of `street` in the part of the map you can see.
     private func show(_ street: StreetEntry) {
         guard let city = model.city else { return }
-        let points = street.blockIDs.flatMap { city.blocks[$0].lines.joined() }.map(MKMapPoint.init)
+        fit(street.blockIDs.map { city.blocks[$0] })
+    }
+
+    /// Fits `blocks` in the part of the map you can see.
+    private func fit(_ blocks: [StreetBlock]) {
+        let points = blocks.flatMap { $0.lines.joined() }.map(MKMapPoint.init)
         guard let first = points.first else { return }
         var rect = MKMapRect(origin: first, size: MKMapSize())
         for point in points.dropFirst() {

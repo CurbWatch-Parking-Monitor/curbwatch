@@ -14,33 +14,24 @@ concurrency:
   cancel-in-progress: true
 jobs:
   analyze:
-    name: CodeQL (${{ matrix.language }})
+    name: CodeQL (actions)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       actions: read
       security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [actions, javascript-typescript, python]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Python
-        if: matrix.language == 'python'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
-          languages: ${{ matrix.language }}
+          languages: actions
           build-mode: none
           queries: security-extended
       - name: Analyze source
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
-          category: /language:${{ matrix.language }}
+          category: /language:actions

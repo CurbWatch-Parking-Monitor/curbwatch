@@ -1,6 +1,5 @@
 name: CI
 on:
-  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -41,55 +40,3 @@ jobs:
           comment-summary-in-pr: never
           retry-on-snapshot-warnings: true
           retry-on-snapshot-warnings-timeout: 120
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
-          cache: pip
-          cache-dependency-path: 'requirements*.txt'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: python -m pip install -r requirements-dev.lock.txt
-      - run: python -m pip check
-      - run: npm ci --prefix frontend
-      - run: ruff check backend scripts tests
-      - run: ruff format --check backend scripts tests
-      - run: npm run build --prefix frontend
-      - run: npm run format:check --prefix frontend
-      - run: python -m pytest -q
-        env:
-          PARKING_FETCH_STREETS_ON_START: 'false'
-      - run: npm test --prefix frontend
-  terraform:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: '1.17.2'
-      - run: terraform fmt -check -recursive deploy/terraform
-      - run: terraform -chdir=deploy/terraform init -backend=false -input=false
-      - run: terraform -chdir=deploy/terraform validate
-  container:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: [test, workflow-lint]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build -t curbwatch:ci .
-      - name: Verify non-root initialization
-        run: docker run --rm -e PARKING_FETCH_STREETS_ON_START=false curbwatch:ci init

@@ -1,8 +1,8 @@
-fastapi>=0.115,<1
-uvicorn>=0.34,<1
-httpx>=0.28,<1
+fastapi>=0.165.1,<1
+uvicorn>=0.55.0,<1
+httpx>=0.29.0,<1
 celery[redis]>=5.5,<6
 email-validator>=2,<3
-Authlib>=1.9.6,<2
+Authlib>=1.9.11,<2
 pwdlib[argon2]>=0.3,<1
 python-dotenv>=1,<2

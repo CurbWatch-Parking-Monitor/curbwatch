@@ -2,5 +2,5 @@
 
 from . import syracuse, syracuse_portal
 
-IMPORTERS = {"us-ny-syracuse": syracuse.build}
+IMPORTERS = {"us-ny-syracuse": syracuse}
 CHECKERS = {"us-ny-syracuse": syracuse_portal.check}

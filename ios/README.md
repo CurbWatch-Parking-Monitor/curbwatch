@@ -148,9 +148,10 @@ driver’s odds. A block needs at least one mapped ticket in the snapshot and fo
 dates. A quiet hour on a block with history still shows 0%. Parking advice uses the current
 Syracuse clock hour even in its last few minutes. Planned stays use the overlap rule.
 
-It is the same measure as `backend/activity.py` (share of comparable dates with a ticket), but per
-block instead of per street, and exact for multi-hour stays. Levels use the backend's cutoffs:
-low under 25%, moderate under 60%, high from 60%.
+Every issued ticket counts toward activity, including tickets later dismissed, voided or
+successfully appealed. The [backend](../backend/core/activity.py) uses the same block-level
+calculation. A date counts once across overlapping hours. The levels are low under 25%,
+moderate from 25% to under 60%, and high from 60%.
 
 The data ships inside the app (`CurbWatch/Resources/syracuse-risk.json`, under 1 MB), so the
 Risk screen works offline. Refresh it with:

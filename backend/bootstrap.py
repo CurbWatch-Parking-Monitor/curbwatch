@@ -9,6 +9,6 @@ with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") 
     for key in ["SECRET_KEY", "POSTGRES_PASSWORD", "DB_PASSWORD", "BROKER_PASSWORD"]:
         print(f"{key}={token_hex(40)}", file=env)
     print(
-        "ALLOWED_HOSTS=localhost,127.0.0.1\nPORT=8086\nSYNC_PUBLIC=false\nENABLE_CHECKS=false",
+        "ALLOWED_HOSTS=localhost,127.0.0.1\nPORT=8086\nSYNC_PUBLIC=true\nENABLE_CHECKS=false",
         file=env,
     )

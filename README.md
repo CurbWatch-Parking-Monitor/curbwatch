@@ -12,7 +12,7 @@ docker compose up --build -d --wait
 curl -fsS http://127.0.0.1:8086/health/
 ```
 
-The bootstrap command creates a private .env once. The API starts with the offline Syracuse snapshot. See the [operator guide](backend/README.md) before enabling external feeds or exposing it outside localhost.
+The bootstrap command creates a private .env once. The API starts with the offline Syracuse map and syncs the full public history in the background. See the [operator guide](backend/README.md) before enabling private ticket checks or exposing it outside localhost.
 
 ## Legacy self-hosted edition
 

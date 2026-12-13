@@ -34,7 +34,7 @@ class RiskSnapshotTests(unittest.TestCase):
                     self.assertLessEqual(sum(mask.bit_count() for _, mask in slots), tickets)
         self.assertGreater(total, 0)
 
-    def test_builder_counts_dates_once_and_ignores_incomplete_and_dismissed_tickets(self):
+    def test_builder_counts_dates_once_and_includes_all_outcomes_except_incomplete_day(self):
         street = {
             "properties": {"STREET_NAM": "Example St", "BLOCK": 100},
             "geometry": {"type": "LineString", "coordinates": [[-76, 43], [-76, 43.01]]},
@@ -51,7 +51,7 @@ class RiskSnapshotTests(unittest.TestCase):
             }
 
         # Two tickets on Monday the 8th share one bit. June 9 is still in progress.
-        tickets = [ticket(1), ticket(2, "Dismissed"), ticket(8), ticket(8), ticket(9)]
+        tickets = [ticket(1), ticket(2, "Dismissed"), ticket(3, "Void Approved"), ticket(8), ticket(8), ticket(9)]
         with (
             patch.object(snapshot, "fetch_streets", return_value=[street]),
             patch.object(snapshot, "fetch_tickets", return_value=tickets),
@@ -63,5 +63,5 @@ class RiskSnapshotTests(unittest.TestCase):
 
         self.assertEqual(data["coverageEnd"], "2026-06-08")
         block = data["streets"][0]["blocks"][0]
-        self.assertEqual(block["tickets"], 3)
-        self.assertEqual(block["slots"], [[9, 0b11]])
+        self.assertEqual(block["tickets"], 5)
+        self.assertEqual(block["slots"], [[9, 0b11], [33, 1], [57, 1]])

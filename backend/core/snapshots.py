@@ -160,6 +160,10 @@ def publish(code, prepared, lease=None):
     if city:
         require(values["coverage_end"] >= city.coverage_end, "Refusing older coverage")
         if city.revision == values["revision"]:
+            # A feed correction outside the map window can change history only.
+            if "history" in values["summary"]:
+                city.summary = values["summary"]
+                city.save(update_fields=["summary"])
             return True
     City.objects.update_or_create(code=code, defaults=values)
     Block.objects.filter(city_id=code).delete()

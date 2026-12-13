@@ -47,6 +47,8 @@ Store the token in Keychain. Send `Authorization: Bearer <token>` with private r
 | POST cities/{code}/nearest/ | Send latitude and longitude as JSON numbers. Returns nearest block with distance in meters, or 404 beyond 150 m. This lookup does not save a stay. |
 | GET cities/{code}/blocks/{key}/activity/?start=2026-12-13T18:50:00Z&hours=2 | Activity for a planned stay. Without hours, use the selected instant's hour. Without start, use now. |
 
+The city summary's tickets count covers mapped tickets in the activity window. When a full archive sync has completed, summary.history also reports retained records, currently published records, first_issued and last_issued dates, window_total before matching locations, window_unmapped and outcomes. With outcomes set to "all", a later dismissal, appeal or void leaves the original issuance in activity counts. The offline seed alone does not include archive metadata.
+
 Use `us-ny-syracuse` for the first city. Use the API's key for a block. The bundled Swift array index changes between versions. Refresh city data when the revision changes.
 
 Timestamps need a UTC offset or Z. The city clock determines the weekday and hours. A planned stay of 1–24 hours includes each wall-clock hour with at least 15 minutes of overlap. The response includes weekday (Monday = 0), start_hour, hour_count, comparable_days, ticketed_days, chance, level and revision.

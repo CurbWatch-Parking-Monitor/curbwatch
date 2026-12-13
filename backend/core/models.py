@@ -146,3 +146,22 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+class PublicViolation(models.Model):
+    """Latest public feature per municipal ticket, independent of private account data."""
+
+    city = models.ForeignKey(City, on_delete=models.PROTECT)
+    ticket_number = models.TextField()
+    issued_on = models.DateField(null=True)
+    status = models.TextField(null=True)
+    feature = models.JSONField()
+    in_feed = models.BooleanField(default=True)
+    first_seen = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["city", "ticket_number"], name="public_city_ticket")
+        ]
+        indexes = [models.Index(fields=["city", "issued_on"], name="public_city_day")]

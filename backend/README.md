@@ -32,12 +32,22 @@ Use `docker compose down` to stop the project, retaining its named volumes. Avoi
 
 ## Scheduled jobs
 
-Both external connections default off. Change .env and recreate services with the same up command. One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
+Bootstrap enables daily public imports and leaves private vehicle monitoring off. Set SYNC_PUBLIC=false before startup for offline use. Existing .env files keep their previous settings. Change .env and recreate services with the same up command. One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
 
 | Setting | Effect when true |
 | --- | --- |
 | SYNC_PUBLIC | The imports worker fetches public records for registered cities when due, then daily after success. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
 | ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. The checks worker queries the city's read-only portal approximately every 30 minutes after success. New and changed tickets produce private in-app notifications. |
+
+### Full public history
+
+A new installation serves the bundled map while its first full sync runs. For an immediate one-time import, run `docker compose exec api python manage.py sync_city us-ny-syracuse` with the database initialized. The command can also be used with automatic syncing off.
+
+Syracuse reconciles the full [municipal feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) on every sync to catch corrections to older tickets. The archive stores each public feature, its geometry when supplied, issue day, status and stable municipal ticket number. That number is unique per city. Updates replace the latest feature in place. If the source withdraws a record, it stays in the archive with in_feed=false and drops out of future maps. No retention timer applies. The archive is independent of account-linked ticket lookups.
+
+Every status counts toward issuance activity, including dismissals, voids and approved appeals. The map uses the most recent 52 weeks ending the day before the newest reported issue date. Older tickets, unplaced locations, undated rows and partial-day data remain available in PostgreSQL. The API publishes only aggregate totals for this dataset. Check summary.history in the city response for coverage. Downloads complete before database locks are taken. A partial page, changed source revision, duplicate ticket number or rejected map rolls back the refresh.
+
+### Private ticket checks
 
 Run one checks worker with concurrency one for Syracuse request spacing. Keep checks off until the app presents explicit consent and confirms results. Syracuse searches by plate alone. The local state field cannot disambiguate matching plate numbers across states. The server does not verify vehicle ownership. The broker receives IDs and claim tokens only. No payment or push messaging service is connected.
 
@@ -53,7 +63,7 @@ docker compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api pytho
 2. Include street names, block numbers, cross streets and flattened longitude/latitude line strings in WGS84. Each street name and number pair must be unique within a city. Omit ticket fields on unobserved blocks. Use category index/count pairs. Counts missing from a truncated source are reported as uncategorized.
 3. For each hour with activity, encode [slot, mask]. Monday midnight is slot 0, Sunday 23:00 is 167. Bit zero is that weekday's latest date on or before coverageEnd. Set a bit once for any number of tickets in that hour on that date. Keep full counts separately in tickets.
 4. Run import_city with the new code and file. The importer validates and swaps the city's blocks and snapshot in a transaction. It refuses older coverage. Saved parking uses an independent key and survives replacement.
-5. For automatic refresh, implement a trusted zero-argument adapter returning the same dictionary under [core/providers](core/providers/) and register the code in IMPORTERS. Register an optional plate checker independently in CHECKERS. Add synthetic tests for parsing, time conversion, source completeness and failure behavior. Rebuild after code changes.
+5. For automatic refresh, add a module under [core/providers](core/providers/) and register it by code in IMPORTERS. Implement fetch_streets(), fetch_tickets() for the complete public feed, identify(feature) returning a stable ticket number, local issue date and outcome, and build(streets, features, start, end) returning the v1 map. Set WEEKS for the map window. See the Syracuse adapter for source revision and page checks. Register an optional plate checker independently in CHECKERS. Add synthetic tests for parsing, time conversion, source completeness and failure behavior. Rebuild after code changes.
 
 ## Development
 

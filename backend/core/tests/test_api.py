@@ -1,5 +1,4 @@
 import uuid
-from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -300,21 +299,3 @@ class CityTests(APITestCase):
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.delete(url + str(vehicle.id) + "/").status_code, 204)
         self.assertFalse(Ticket.objects.exists())
-
-    @override_settings(SYNC_PUBLIC=True)
-    def test_retry_and_recovery(self):
-        with patch("core.tasks.refresh.apply_async") as send:
-            dispatch()
-            args = send.call_args.kwargs["args"]
-        with patch.dict("core.tasks.IMPORTERS", {CODE: lambda: {}}), self.assertLogs("core.tasks"):
-            refresh(*args)
-        self.assertEqual(City.objects.get().failures, 1)
-        self.assertEqual(Block.objects.count(), 2)
-        City.objects.update(next_check=timezone.now() - timedelta(seconds=1))
-        with patch("core.tasks.refresh.apply_async") as send:
-            dispatch()
-            args = send.call_args.kwargs["args"]
-        with patch.dict("core.tasks.IMPORTERS", {CODE: fixture}):
-            refresh(*args)
-        self.assertEqual(City.objects.get().failures, 0)
-        self.assertIsNotNone(City.objects.get().last_success)

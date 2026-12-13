@@ -5,8 +5,8 @@ Pulls the last 52 weeks of Syracuse's public parking tickets plus the city's
 block-level street geometry, then records, for every block, which of the last
 52 same-weekday dates had at least one ticket in each hour of the day.
 
-This is the same model as backend/activity.py (share of comparable same-weekday
-dates with a ticket), measured per block instead of per street. Storing each
+This is the same model as backend/core/activity.py (share of comparable same-weekday
+dates with a ticket). All outcomes count toward issuance activity. Storing each
 weekday/hour as a 52-bit mask lets the app answer multi-hour questions exactly:
 "on how many of the last 52 Thursdays was this block ticketed between 2 and 5 PM?"
 
@@ -36,9 +36,6 @@ STREETS = (
 WEEKS = 52
 HEADERS = {"User-Agent": "CurbWatch iOS snapshot builder"}
 DEFAULT_OUT = Path(__file__).resolve().parents[1] / "CurbWatch" / "Resources" / "syracuse-risk.json"
-
-# Outcomes that mean the ticket should not have been written; same rule as the backend.
-EXCLUDED_OUTCOMES = ("dismiss", "void approved", "void pending", "appeal approved", "cancel")
 
 CATEGORIES = [
     ("Meter & time limit", ("OVERTIME", "METER")),
@@ -200,8 +197,7 @@ def build(out):
     for row in tickets:
         if row["issued_date"] is None:
             continue
-        if any(word in (row["status"] or "").casefold() for word in EXCLUDED_OUTCOMES):
-            continue
+        # Count issuance regardless of later dismissal, void or appeal.
         # The export stores Syracuse wall-clock time labelled as UTC (see docs/api/activity-contract.md).
         local = datetime.fromtimestamp(row["issued_date"] / 1000, timezone.utc).replace(tzinfo=None)
         parsed.append((local, row))
@@ -254,7 +250,7 @@ def build(out):
             if totals[id_]:
                 block["tickets"] = totals[id_]
                 block["fine"] = round(sum(fines[id_]) / len(fines[id_])) if fines[id_] else None
-                block["cats"] = [[c, n] for c, n in cats[id_].most_common(3)]
+                block["cats"] = [[c, n] for c, n in cats[id_].most_common()]
                 block["slots"] = sorted([slot, mask] for slot, mask in masks[id_].items())
             street["blocks"].append(block)
         streets.append(street)

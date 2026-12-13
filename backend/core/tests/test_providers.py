@@ -43,10 +43,8 @@ class Providers(SimpleTestCase):
         with self.assertRaises(PortalError):
             SyracusePortal.payload(httpx.Response(200, text="Error: no tickets found"))
 
-    @patch.object(syracuse, "fetch_tickets")
-    @patch.object(syracuse, "fetch_streets")
-    def test_all_categories_retained(self, streets, tickets):
-        streets.return_value = [
+    def test_all_categories_retained(self):
+        streets = [
             {
                 "properties": {"STREET_NAM": "Example St", "BLOCK": 100},
                 "geometry": {"type": "LineString", "coordinates": [[-76, 43], [-76.1, 43]]},
@@ -63,16 +61,32 @@ class Providers(SimpleTestCase):
             }
 
         date = datetime(2026, 1, 1, tzinfo=UTC)
-        tickets.return_value = [
+        tickets = [
             row(date, description) for description in ["Meter", "Odd/even", "permit", "Hydrant"]
         ] + [row(date, "Meter", "Dismissed"), row(datetime(2026, 12, 31, tzinfo=UTC), "Meter")]
-        snapshot = syracuse.build()
+        snapshot = syracuse.build(
+            streets,
+            ({"attributes": t} for t in tickets),
+            date.date(),
+            datetime(2026, 12, 30, tzinfo=UTC).date(),
+        )
         city, blocks = prepare("us-ny-syracuse", snapshot)
-        self.assertEqual(city["summary"]["tickets"], 4)
+        self.assertEqual(city["summary"]["tickets"], 5)
         self.assertEqual(city["summary"]["uncategorized"], 0)
         self.assertEqual(len(blocks[0].slots), 1)
 
-    @patch.object(syracuse, "request", side_effect=[{"objectIds": [1, 2]}, {"features": []}])
-    def test_incomplete_feed_rejected(self, request):
-        with self.assertRaises(RuntimeError):
-            syracuse.fetch_tickets(datetime.now(UTC))
+    def test_incomplete_or_changed_feed_rejected(self):
+        version = {"editingInfo": {"dataLastEditDate": 123}}
+        for ids in [[], [1, 1], [1, 2]]:
+            replies = [
+                version,
+                {"count": 2},
+                {"objectIds": [1, 2]},
+                {"features": [{"attributes": {"ObjectId": n}} for n in ids]},
+                {"editingInfo": {"dataLastEditDate": 124}},
+            ]
+            with (
+                patch.object(syracuse, "request", side_effect=replies),
+                self.assertRaises(RuntimeError),
+            ):
+                list(syracuse.fetch_tickets())

@@ -10,9 +10,9 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from .archive import synchronize
 from .models import City, Notification, Session, Ticket, Vehicle
 from .providers import CHECKERS, IMPORTERS
-from .snapshots import prepare, publish
 
 log = logging.getLogger(__name__)
 
@@ -74,21 +74,18 @@ def refresh(queue, pk, claim):
         return
     try:
         if importing:
-            prepared = prepare(pk, IMPORTERS[pk]())
-        else:
-            # A single checks worker serializes searches across accounts.
-            time.sleep(1.1)
-            rows = CHECKERS[target.city_id](target.plate)
+            synchronize(pk, claim=claim)
+            return
+        # A single checks worker serializes searches across accounts.
+        time.sleep(1.1)
+        rows = CHECKERS[target.city_id](target.plate)
         with transaction.atomic():
             current = query.select_for_update(of=("self",)).first()
             if not current:
                 return
-            if importing:
-                publish(pk, prepared, current.lease)
-            else:
-                reconcile(current, rows)
+            reconcile(current, rows)
             now = timezone.now()
-            interval = timedelta(days=1) if importing else timedelta(minutes=30)
+            interval = timedelta(minutes=30)
             query.update(lease=None, last_success=now, next_check=now + interval, failures=0)
     except Exception as exc:
         delay = min(60, 2 ** min(6, target.failures + 1))

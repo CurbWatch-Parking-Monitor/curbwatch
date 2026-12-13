@@ -6,7 +6,9 @@ import time
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 
 TICKETS = (
     "https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/"
@@ -18,9 +20,6 @@ STREETS = (
 )
 WEEKS = 52
 HEADERS = {"User-Agent": "CurbWatch snapshot builder"}
-
-# Outcomes that mean the ticket should not have been written; same rule as the backend.
-EXCLUDED_OUTCOMES = ("dismiss", "void approved", "void pending", "appeal approved", "cancel")
 
 CATEGORIES = [
     ("Meter & time limit", ("OVERTIME", "METER")),
@@ -125,26 +124,52 @@ def fetch_streets():
     return features
 
 
-def fetch_tickets(since):
-    where = f"issued_date >= TIMESTAMP '{since:%Y-%m-%d} 00:00:00'"
-    ids = sorted(request(TICKETS + "/query", where=where, returnIdsOnly="true")["objectIds"])
-    rows = []
-    for start in range(0, len(ids), 1000):
-        batch = ids[start : start + 1000]
-        page = request(
-            TICKETS + "/query",
+def fetch_tickets():
+    """Stream every published feature, checking both page membership and source revision."""
+    query = TICKETS + "/query"
+    revision = request(TICKETS)["editingInfo"]["dataLastEditDate"]
+    count = request(query, where="1=1", returnCountOnly="true")["count"]
+    ids = sorted(request(query, where="1=1", returnIdsOnly="true")["objectIds"])
+    if not count or len(ids) != count or len(set(ids)) != count:
+        raise RuntimeError("Incomplete ticket ID list")
+
+    def page(batch):
+        data = request(
+            query,
             objectIds=",".join(map(str, batch)),
-            outFields="issued_date,location,description,status,amount",
-            returnGeometry="false",
+            outFields="*",
+            outSR="4326",
+            returnGeometry="true",
         )
-        rows.extend(feature["attributes"] for feature in page["features"])
-    if len(rows) != len(ids):
-        raise RuntimeError(f"Ticket download incomplete: {len(rows)} of {len(ids)}")
-    return rows
+        rows = data["features"]
+        if sorted(item["attributes"]["ObjectId"] for item in rows) != list(batch):
+            raise RuntimeError("Ticket download incomplete or duplicated")
+        return rows
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        for rows in workers.map(page, batched(ids, 1000, strict=False)):
+            yield from rows
+    if request(TICKETS)["editingInfo"]["dataLastEditDate"] != revision:
+        raise RuntimeError("Source changed during download")
 
 
-def build():
-    raw_streets = fetch_streets()
+def issued_at(attributes):
+    # The Syracuse export labels local wall time as UTC.
+    value = attributes["issued_date"]
+    return (
+        datetime.fromtimestamp(value / 1000, UTC).replace(tzinfo=None)
+        if value is not None
+        else None
+    )
+
+
+def identify(feature):
+    attributes = feature["attributes"]
+    local = issued_at(attributes)
+    return attributes["ticket_number"], local.date() if local else None, attributes["status"]
+
+
+def build(raw_streets, features, start, end):
 
     # Group segments into blocks: street key -> block number -> geometry and cross streets.
     names = defaultdict(Counter)
@@ -185,22 +210,6 @@ def build():
         base = key.split("|")[0]
         return by_base[base][0] if len(by_base.get(base, ())) == 1 else None
 
-    tickets = fetch_tickets(datetime.now() - timedelta(days=WEEKS * 7 + 14))
-    parsed = []
-    for row in tickets:
-        if row["issued_date"] is None:
-            continue
-        if any(word in (row["status"] or "").casefold() for word in EXCLUDED_OUTCOMES):
-            continue
-        # The export stores Syracuse wall-clock time labelled as UTC.
-        local = datetime.fromtimestamp(row["issued_date"] / 1000, UTC).replace(tzinfo=None)
-        parsed.append((local, row))
-    latest = max(local.date() for local, _ in parsed)
-    if (latest - min(local.date() for local, _ in parsed)).days < 7 * WEEKS:
-        raise ValueError("Source does not span the required history")
-    end = latest - timedelta(days=1)  # the newest day may still be filling in
-    start = end - timedelta(days=WEEKS * 7 - 1)
-
     # Bit i of a mask = the i-th most recent comparable date for that weekday.
     weekday_end = {}
     for offset in range(7):
@@ -209,7 +218,10 @@ def build():
 
     masks = defaultdict(lambda: defaultdict(int))
     totals, fines, cats = Counter(), defaultdict(list), defaultdict(Counter)
-    for local, row in parsed:
+    # Ticket issuance is evidence of activity regardless of its eventual disposition.
+    for feature in features:
+        row = feature["attributes"]
+        local = issued_at(row)
         day = local.date()
         if not start <= day <= end:
             continue

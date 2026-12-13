@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The rail's own layer, above the panel's sheet, holding nothing but the rail.
+/// The rail and profile float above the sheet, including when it fills the display.
 ///
 /// When the sheet settles at a new height it lays its content out at that height in one
 /// step and lets the system animate the sheet itself, so anything inside it that should
@@ -13,13 +13,20 @@ struct RailLayer: View {
     let model: RiskModel
     let panel: PanelModel
     let overlay: RailOverlay
+    let profile: ProfileStore
+    @Binding var settingsVisible: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.25)))
+    private var pull: CGSize = .zero
     let onLocate: () -> Void
+    let onSettings: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
             let screen = ScreenLayout(proxy)
             let frame = railFrame(on: screen)
             let opacity = visibility(below: frame)
+            let button = panel.profileFrame
             ZStack(alignment: .topLeading) {
                 Color.clear
                 if let frame {
@@ -28,6 +35,23 @@ struct RailLayer: View {
                         .animation(.smooth(duration: 0.25), value: panel.size == .peek)
                         .offset(x: frame.minX, y: frame.minY)
                 }
+                if !button.isEmpty {
+                    Button(action: onSettings) {
+                        ProfileAvatar(avatar: profile.current.avatar, size: button.width - 4)
+                            .scaleEffect(settingsVisible && !reduceMotion ? 0.55 : 1)
+                            .rotationEffect(.degrees(settingsVisible && !reduceMotion ? 35 : 0))
+                            .blur(radius: settingsVisible && !reduceMotion ? 1.5 : 0)
+                            .frame(width: button.width, height: button.height)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(ProfileGlassStyle(pull: pull))
+                    .simultaneousGesture(profileDrag(in: button.size), isEnabled: !reduceMotion)
+                    .accessibilityLabel("Profile and settings")
+                    .offset(x: button.minX, y: button.minY)
+                }
+            }
+            .onChange(of: button, initial: true) { _, area in
+                overlay.profileArea = area
             }
             // Lay out in window coordinates, the same ones the panel reports.
             .ignoresSafeArea()
@@ -40,6 +64,22 @@ struct RailLayer: View {
             .onChange(of: panel.hasRail) { overlay.raise() }
             .onChange(of: panel.size) { overlay.raise() }
         }
+    }
+
+    private func profileDrag(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .updating($pull) { value, offset, _ in
+                // Limit travel to six points, leaving the hit area in place.
+                let delta = value.translation
+                let resistance = 6 / (12 + hypot(delta.width, delta.height))
+                offset = CGSize(width: delta.width * resistance, height: delta.height * resistance)
+            }
+            .onEnded { value in
+                // A recognized drag can cancel the button's tap. Only accept
+                // a release inside its original circle, just like a tap.
+                let bounds = CGRect(origin: .zero, size: size)
+                if Circle().path(in: bounds).contains(value.location) { onSettings() }
+            }
     }
 
     /// Where the rail sits, in window coordinates; nil until the panel has been measured.
@@ -75,6 +115,19 @@ struct RailLayer: View {
     }
 }
 
+/// Let the glass move the entire button under the finger without fading the avatar.
+private struct ProfileGlassStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    let pull: CGSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .glassEffect(.regular.interactive(isEnabled), in: .circle)
+            .scaleEffect(x: 1 + abs(pull.width) / 90, y: 1 + abs(pull.height) / 90)
+            .offset(pull)
+    }
+}
+
 /// Puts the rail's layer in the app's window, above the panel's sheet.
 ///
 /// A layer in the same window rather than a window of its own, so it shares the
@@ -84,6 +137,11 @@ final class RailOverlay {
     private weak var window: UIWindow?
     private var host: UIHostingController<AnyView>?
     private let container = PassthroughView()
+
+    /// Keep the space between the two controls available to the map and panel.
+    var profileArea: CGRect = .null {
+        didSet { container.profileArea = profileArea }
+    }
 
     /// The part of the screen the rail answers touches in, in window coordinates.
     var touchArea: CGRect = .null {
@@ -107,19 +165,28 @@ final class RailOverlay {
         raise()
     }
 
+    /// Leave the glass visible beneath the fading cover, without intercepting
+    /// taps or coming to the front during a display change.
+    func setCovered(_ covered: Bool) {
+        container.isUserInteractionEnabled = !covered
+        container.accessibilityElementsHidden = covered
+        if !covered { raise() }
+    }
+
     /// Brings the layer back above anything the system has since added to the window.
     func raise() {
-        guard let window, window.subviews.last !== container else { return }
+        guard container.isUserInteractionEnabled, let window, window.subviews.last !== container else { return }
         window.bringSubviewToFront(container)
     }
 }
 
-/// Only takes touches inside `touchArea`; the rest reach the views below.
+/// Only takes touches on the profile and inside `touchArea`; the rest reach the views below.
 private final class PassthroughView: UIView {
     var touchArea: CGRect = .null
+    var profileArea: CGRect = .null
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        touchArea.contains(point) ? super.hitTest(point, with: event) : nil
+        (profileArea.contains(point) || touchArea.contains(point)) ? super.hitTest(point, with: event) : nil
     }
 }
 

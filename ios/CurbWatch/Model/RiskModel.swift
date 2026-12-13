@@ -76,6 +76,8 @@ final class RiskModel {
     var stayHours = 2
     var now = Date.now
     private(set) var city: CityRiskMap?
+    /// City-wide patterns for the search page, built with the city.
+    private(set) var insights: CityInsights?
     /// Places ticket locations on the city's streets; built with the city.
     private(set) var ticketLocator: TicketLocator?
     private(set) var didFailToLoad = false
@@ -94,11 +96,12 @@ final class RiskModel {
     func load() async {
         guard city == nil else { return }
         do {
-            let (city, locator) = try await Task.detached(priority: .userInitiated) {
+            let (city, locator, insights) = try await Task.detached(priority: .userInitiated) {
                 let city = try CityRiskMap.loadBundled()
-                return (city, TicketLocator(city: city))
+                return (city, TicketLocator(city: city), CityInsights(city: city))
             }.value
             self.city = city
+            self.insights = insights
             ticketLocator = locator
         } catch {
             didFailToLoad = true
@@ -314,9 +317,10 @@ final class RiskModel {
     }
 
     /// Tapping the map checks the block under your finger.
-    func selectBlock(near coordinate: CLLocationCoordinate2D) {
-        guard let candidate = city?.candidates(near: coordinate, within: 40).first else { return }
+    func selectBlock(near coordinate: CLLocationCoordinate2D) -> Int? {
+        guard let candidate = city?.candidates(near: coordinate, within: 40).first else { return nil }
         select(candidate.block)
+        return candidate.block.id
     }
 
     func followLocation() {

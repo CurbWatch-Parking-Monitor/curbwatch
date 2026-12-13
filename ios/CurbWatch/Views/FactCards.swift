@@ -1,23 +1,7 @@
 import SwiftUI
 
-/// Fact cards drawn as the small physical things they describe: a thermal receipt for the fine,
-/// a curbside regulation sign for the usual rule, a parking ticket for the count and a meter
-/// head for the stay. Each is lit from the top left, with a faint paper grain (or sign sheeting,
-/// or brushed metal), a soft contact shadow and a slight curl. Textures are drawn once per size
-/// in a Canvas: nothing runs per frame and nothing animates. Paper stays paper in dark mode,
-/// dimmed as if in shade so it never glares, and every print colour is fixed, not adaptive, so
-/// ink keeps its contrast on it in both modes.
-///
-/// A row shares one height and splits its width by weight, 10 points apart; when a card would be
-/// too narrow for its text (a small phone, larger text sizes) the cards stack instead, and each
-/// object takes the wide form it has in life: a receipt line item, a wide plate, a long ticket.
-///
-///     FactRow { FineFact(dollars: block.typicalFine); CategoryFact(category: block.topCategories.first)
-///               TicketCountFact(count: block.ticketCount) }
-///
-/// Android: each object is a Box with a GenericShape outline (zigzag tear, notched ticket, domed
-/// meter), Modifier.shadow for the lift and a drawBehind for the grain, in a
-/// Row(Modifier.height(IntrinsicSize.Max)).
+/// The Parked page's receipt, sign and meter share a height and stack at narrow
+/// widths. The Risk page shows the block's history on a gradient.
 struct FactRow<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -194,58 +178,115 @@ private func unbreakable(_ rule: String) -> String {
         .joined(separator: " ")
 }
 
-// MARK: - Past year: a parking ticket
+// MARK: - Block history
 
-/// "Past year": a violation notice on envelope stock, its heading reversed out of a black band
-/// on a stub that tears off along a perforation, the count printed large below.
-struct TicketCountFact: View {
+/// Compare the two totals at a glance, with the usual violation underneath.
+struct BlockHistory: View {
     let count: Int
+    let category: String?
+    let fine: Int?
+
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    /// Digits have no descenders (only the comma does), so the unit can sit a point closer.
-    @ScaledMetric(relativeTo: .title2) private var tuck: CGFloat = -1
+    @ScaledMetric(relativeTo: .title2) private var countWidth: CGFloat = 141
+    private let ink = Color(red: 0.14, green: 0.12, blue: 0.26)
+
     var body: some View {
-        let stock = Stock.envelope(scheme, contrast)
-        // A count that has to shrink keeps the line height of one that doesn't, so no count
-        // changes the row's height.
-        let number = ZStack(alignment: .leading) {
-            Text(verbatim: "0").hidden()
-            Text(count, format: .number).lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .font(.title2.weight(.heavy)).monospacedDigit()
-        let unit = (count == 1 ? Text("ticket") : Text("tickets"))
-            .font(.caption2.weight(.semibold)).fixedSize()
-            .foregroundStyle(stock.faint)
-        let barcode = Barcode(trailing: true).foregroundStyle(stock.ink.opacity(0.7))
-        VStack(alignment: .leading, spacing: Ticket.gap) {
-            PrintedHeading("Past year", color: stock.face, weight: .heavy)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .anchorPreference(key: BandFrame.self, value: .bounds) { $0 }
-            // In a row the unit always goes under the count, so the card is the same height for
-            // 0, 1 or 12,345 tickets; a stacked, full-width ticket sets it beside.
-            Wide {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    number; unit
-                    barcode.frame(maxWidth: 30).frame(height: 7).frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            } narrow: {
-                VStack(alignment: .leading, spacing: tuck) {
-                    number
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        unit
-                        barcode.frame(maxWidth: 30).frame(height: 7).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
+        let night = scheme == .dark
+        let reason = category.map { Text(verbatim: $0) } ?? Text("Nothing yet")
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                totals
+                VStack(alignment: .leading, spacing: 10) {
+                    tickets
+                    typicalFine
                 }
             }
-            // Its own height always: offered less, the count would shrink to fit it.
-            .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(stock.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 15)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    reasonLabel
+                    reason
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    reasonLabel
+                    reason
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(.white.opacity(night ? 0.08 : 0.28))
+            .overlay(alignment: .top) {
+                Rectangle().fill(.white.opacity(night ? 0.18 : 0.6)).frame(height: 0.5)
+            }
+            .accessibilityElement(children: .combine)
         }
-        .factPadding()
-        .backgroundPreferenceValue(BandFrame.self) { anchor in
-            GeometryReader { proxy in Ticket(heading: anchor.map { proxy[$0] }, stock: stock) }
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(night ? .white : ink)
+        .background { HistoryGradient(night: night) }
+        .clipShape(.rect(cornerRadius: 19))
+    }
+
+    /// Keep the fine in place when the selected street changes.
+    private var totals: some View {
+        HStack(alignment: .top, spacing: 20) {
+            tickets
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: countWidth, alignment: .leading)
+            typicalFine
         }
-        .factCard("Past year", weight: Share.ticket, value: Text("^[\(count) ticket](inflect: true)"))
+    }
+
+    private var tickets: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Past year").font(.caption.weight(.semibold))
+            Text("^[\(count) ticket](inflect: true)")
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var typicalFine: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Typical fine").font(.caption.weight(.semibold))
+            (fine.map { Text("$\($0)") } ?? Text("None"))
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var reasonLabel: some View {
+        Text("Usually for")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(scheme == .dark ? Color(red: 0.86, green: 0.85, blue: 1) : Color(red: 0.28, green: 0.22, blue: 0.47))
+    }
+}
+
+/// Keep the brightest part of the gradient at the trailing edge, away from the numbers.
+private struct HistoryGradient: View {
+    let night: Bool
+
+    var body: some View {
+        let colors: [Color] = night ? [
+            Color(red: 0.11, green: 0.14, blue: 0.35), Color(red: 0.25, green: 0.19, blue: 0.51), Color(red: 0.49, green: 0.22, blue: 0.55),
+            Color(red: 0.20, green: 0.29, blue: 0.58), Color(red: 0.19, green: 0.15, blue: 0.39), Color(red: 0.68, green: 0.28, blue: 0.43),
+            Color(red: 0.12, green: 0.14, blue: 0.30), Color(red: 0.17, green: 0.13, blue: 0.32), Color(red: 0.36, green: 0.20, blue: 0.48)
+        ] : [
+            Color(red: 0.75, green: 0.8, blue: 1), Color(red: 0.94, green: 0.89, blue: 1), Color(red: 1, green: 0.79, blue: 0.78),
+            Color(red: 0.87, green: 0.93, blue: 1), Color(red: 0.81, green: 0.75, blue: 1), Color(red: 1, green: 0.69, blue: 0.58),
+            Color(red: 0.75, green: 0.82, blue: 1), Color(red: 0.93, green: 0.84, blue: 1), Color(red: 1, green: 0.89, blue: 0.78)
+        ]
+        MeshGradient(width: 3, height: 3, points: [
+            [0, 0], [0.42, 0], [1, 0],
+            [0, 0.66], [0.52, 0.42], [1, 0.31],
+            [0, 1], [0.68, 1], [1, 1]
+        ], colors: colors)
     }
 }
 
@@ -356,14 +397,12 @@ private struct Leader: View {
 /// Code 128-style bars from a real start-B symbol and a few codes, snapped to whole pixels so
 /// they print crisp, ending on a bar.
 private struct Barcode: View {
-    /// Packs the bars against the trailing edge instead of the leading one.
-    var trailing = false
     @Environment(\.displayScale) private var scale
     /// Alternating bar and space widths, in modules.
     private static let modules: [CGFloat] = [2, 1, 1, 2, 1, 4, 1, 1, 3, 1, 2, 2, 2, 2, 1, 2, 1, 2, 1, 3, 1, 1, 2, 2,
                                              2, 1, 2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 3, 1, 1, 1, 2, 3, 2, 1]
     var body: some View {
-        let scale = scale, trailing = trailing
+        let scale = scale
         let module = max(1, (0.6 * scale).rounded()) / scale
         Canvas { context, size in
             var x: CGFloat = 0, bars = Path(), i = 0
@@ -373,7 +412,6 @@ private struct Barcode: View {
                 if i.isMultiple(of: 2) { bars.addRect(CGRect(x: x, y: 0, width: w, height: size.height)) }
                 x += w; i += 1
             }
-            if trailing { context.translateBy(x: ((size.width - bars.boundingRect.maxX) * scale).rounded() / scale, y: 0) }
             context.fill(bars, with: .foreground)
         }
         .accessibilityHidden(true)
@@ -390,8 +428,7 @@ private struct Stock {
     var shadow: Double
     var dark: Bool
 
-    /// Thermal till paper: a smooth white; in dark mode a warm grey, as under a street lamp, about
-    /// as light as the ticket's envelope stock so no one card outshines the others.
+    /// Thermal till paper: a smooth white; in dark mode a warm grey, as under a street lamp.
     static func thermal(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Stock {
         scheme == .dark
             ? Stock(face: Color(red: 0.64, green: 0.625, blue: 0.60), ink: Color(white: 0.07),
@@ -407,16 +444,6 @@ private struct Stock {
                     faint: Color(white: contrast == .increased ? 0.07 : 0.19), shadow: 0.6, dark: true)
             : Stock(face: Color(red: 0.95, green: 0.953, blue: 0.957), ink: Color(white: 0.10),
                     faint: Color(white: contrast == .increased ? 0.10 : 0.38), shadow: 0.16, dark: false)
-    }
-
-    /// Goldenrod envelope stock, the colour of a ticket under a wiper.
-    static func envelope(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Stock {
-        scheme == .dark
-            ? Stock(face: Color(red: 0.72, green: 0.59, blue: 0.30), ink: Color(red: 0.10, green: 0.07, blue: 0.03),
-                    faint: contrast == .increased ? Color(red: 0.10, green: 0.07, blue: 0.03) : Color(red: 0.22, green: 0.16, blue: 0.07),
-                    shadow: 0.6, dark: true)
-            : Stock(face: Color(red: 0.995, green: 0.875, blue: 0.53), ink: Color(red: 0.16, green: 0.11, blue: 0.04),
-                    faint: Color(red: 0.36, green: 0.26, blue: 0.10).opacity(contrast == .increased ? 1 : 0.95), shadow: 0.16, dark: false)
     }
 
     /// A meter's housing: brushed aluminium, gunmetal in dark mode.
@@ -537,35 +564,6 @@ private struct Bolt: View {
     }
 }
 
-/// The ticket: envelope stock with fibres, a black band behind the heading, the stub folding back
-/// a touch at the perforation.
-private struct Ticket: View {
-    /// The heading's frame, which the band runs behind; the perforation sits just below it.
-    let heading: CGRect?
-    let stock: Stock
-    static let gap: CGFloat = 9
-    var body: some View {
-        let top = (heading?.minY ?? 12) - 3, bottom = (heading?.maxY ?? 25) + 2.5
-        let tear = bottom + (Self.gap - 2.5) / 2 + 1
-        let shape = TicketShape(tear: tear)
-        shape.fill(stock.face)
-            .lifted(stock)
-            .overlay {
-                ZStack(alignment: .top) {
-                    light(stock)
-                    Grain(kind: .fibre, dark: stock.dark)
-                    Rectangle().fill(stock.ink).frame(height: bottom - top).offset(y: top)
-                    // The stub bends back along the perforation: shade just below it.
-                    LinearGradient(colors: [.black.opacity(stock.dark ? 0.14 : 0.08), .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 6).offset(y: tear)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .clipShape(shape)
-            }
-            .overlay { shape.stroke(.black.opacity(stock.dark ? 0.25 : 0.08), lineWidth: 0.5) }
-    }
-}
-
 /// The meter: brushed housing with a domed top and a bright rim.
 private struct MeterHead: View {
     let stock: Stock
@@ -614,10 +612,10 @@ private struct CoinSlot: View {
 // MARK: - Texture
 
 /// A fine, fixed texture for each material, drawn once per size from a seeded generator: specks
-/// for thermal paper, short fibres for envelope stock, a lattice for sign sheeting and fine
+/// for thermal paper, a lattice for sign sheeting and fine
 /// horizontal strokes for brushed metal.
 private struct Grain: View {
-    enum Kind { case thermal, fibre, sheeting, brushed }
+    enum Kind { case thermal, sheeting, brushed }
     let kind: Kind, dark: Bool
     var body: some View {
         let kind = kind, dark = dark
@@ -625,20 +623,12 @@ private struct Grain: View {
             var random = SeededRandom(UInt64(size.width.rounded()) &* 977 &+ UInt64(size.height.rounded()))
             func point() -> CGPoint { CGPoint(x: random.unit() * size.width, y: random.unit() * size.height) }
             switch kind {
-            case .thermal, .fibre:
-                var darkSpecks = Path(), lightSpecks = Path(), fibres = Path()
+            case .thermal:
+                var darkSpecks = Path(), lightSpecks = Path()
                 for _ in 0..<Int(size.width * size.height / 7) {
                     let p = point(), s = 0.35 + random.unit() * 0.5
                     if random.next() % 3 == 0 { lightSpecks.addRect(CGRect(x: p.x, y: p.y, width: s, height: s)) }
                     else { darkSpecks.addRect(CGRect(x: p.x, y: p.y, width: s, height: s)) }
-                }
-                if kind == .fibre {
-                    for _ in 0..<Int(size.width * size.height / 45) {
-                        let p = point(), angle = random.unit() * .pi, length = 1 + random.unit() * 2
-                        fibres.move(to: p)
-                        fibres.addLine(to: CGPoint(x: p.x + cos(angle) * length, y: p.y + sin(angle) * length))
-                    }
-                    context.stroke(fibres, with: .color(.black.opacity(dark ? 0.05 : 0.035)), lineWidth: 0.3)
                 }
                 context.fill(darkSpecks, with: .color(.black.opacity(0.035)))
                 context.fill(lightSpecks, with: .color(.white.opacity(dark ? 0.05 : 0.35)))
@@ -781,6 +771,7 @@ struct ReceiptShape: Shape {
 /// A rounded card with a notch bitten from each side at `tear`, joined by punched perforations.
 struct TicketShape: Shape {
     var tear: CGFloat
+
     func path(in rect: CGRect) -> Path {
         let notch: CGFloat = 3.5, pitch: CGFloat = 3.2, corner: CGFloat = 5
         let y = min(max(tear, rect.minY + corner + notch), rect.maxY - corner - notch)
@@ -821,18 +812,8 @@ private extension View {
 
 private struct FactWeight: LayoutValueKey { static let defaultValue: CGFloat = 1 }
 
-/// Each card's share of a row's width. The sign gets more than it used to, so its heading and
-/// pictogram fit side by side; the rest are set so that the narrowest card is the same fraction
-/// of each row as before (0.95 / 3.10 of the Risk row, 0.95 / 2.97 of the Parked row), and each
-/// row stacks at exactly the widths and text sizes it always has.
 private enum Share {
-    static let fine: CGFloat = 0.977, sign: CGFloat = 1.1, ticket: CGFloat = 1.111, stay: CGFloat = 0.977
-}
-
-/// The ticket's heading, which its black band runs behind and its perforation runs under.
-private struct BandFrame: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+    static let fine: CGFloat = 0.977, sign: CGFloat = 1.1, stay: CGFloat = 0.977
 }
 
 /// Splits the width by each card's weight, 10 points apart; every card gets the tallest one's

@@ -97,6 +97,13 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+/// How many tickets of one kind the city wrote. Counts come from each block's
+/// three most common kinds, so rarer kinds on busy blocks are left out.
+struct CategoryTotal: Hashable, Sendable {
+    let name: String
+    let count: Int
+}
+
 struct StreetEntry: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
@@ -118,10 +125,12 @@ struct CityRiskMap: Sendable {
     let attribution: String
     let blocks: [StreetBlock]
     let streets: [StreetEntry]
+    /// Tickets by kind, in the snapshot's category order.
+    let categoryTotals: [CategoryTotal]
 
     init(
         city: String, timeZone: TimeZone, weeks: Int, coverageStart: Date, coverageEnd: Date,
-        attribution: String, blocks: [StreetBlock], streets: [StreetEntry]
+        attribution: String, blocks: [StreetBlock], streets: [StreetEntry], categoryTotals: [CategoryTotal] = []
     ) {
         self.city = city
         self.timeZone = timeZone
@@ -131,6 +140,7 @@ struct CityRiskMap: Sendable {
         self.attribution = attribution
         self.blocks = blocks
         self.streets = streets
+        self.categoryTotals = categoryTotals
         endWeekday = CityClock(timeZone: timeZone).weekday(of: coverageEnd)
     }
 
@@ -142,6 +152,7 @@ struct CityRiskMap: Sendable {
 
         var blocks: [StreetBlock] = []
         var streets: [StreetEntry] = []
+        var categoryCounts = [Int](repeating: 0, count: snapshot.categories.count)
         for street in snapshot.streets {
             var ids: [Int] = []
             for raw in street.blocks {
@@ -153,6 +164,9 @@ struct CityRiskMap: Sendable {
                     }
                     .filter { $0.count >= 2 }
                 guard !lines.isEmpty else { continue }
+                for pair in raw.cats ?? [] where pair.count == 2 && categoryCounts.indices.contains(pair[0]) {
+                    categoryCounts[pair[0]] += max(0, pair[1])
+                }
                 var masks = [UInt64](repeating: 0, count: 7 * 24)
                 for pair in raw.slots ?? [] where pair.count == 2 && masks.indices.contains(pair[0]) {
                     masks[pair[0]] = UInt64(clamping: pair[1])
@@ -176,7 +190,8 @@ struct CityRiskMap: Sendable {
         self.init(
             city: snapshot.city, timeZone: timeZone, weeks: snapshot.weeks,
             coverageStart: start, coverageEnd: end, attribution: snapshot.attribution,
-            blocks: blocks, streets: streets
+            blocks: blocks, streets: streets,
+            categoryTotals: zip(snapshot.categories, categoryCounts).map { CategoryTotal(name: $0, count: $1) }
         )
     }
 

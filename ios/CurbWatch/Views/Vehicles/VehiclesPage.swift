@@ -1,10 +1,6 @@
 import SwiftUI
 
-/// Vehicles' first page, built like the Parked page: a header (all that shows when the panel
-/// is collapsed), a summary laid out to the risk summary's height (what's owed and paid across
-/// every vehicle, and a shelf of their plates), and, at full height, every vehicle as a plate
-/// card, the newest tickets, Check Now and the fine print. With nothing saved it invites you to
-/// add a vehicle.
+/// The overview combines balances across the garage. Each row opens one vehicle's history.
 struct VehiclesPage: View {
     let model: RiskModel
     let panel: PanelModel
@@ -28,14 +24,12 @@ struct VehiclesPage: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                // Ends where the risk page's summary ends, so the panel keeps its size when
-                // you switch sections and the summary's last row meets the rail's foot.
-                FillHeight(minHeight: summaryHeight) {
-                    if isEmpty {
+                if isEmpty {
+                    FillHeight(minHeight: summaryHeight) {
                         EmptyVehiclesSummary(panel: panel)
-                    } else {
-                        VehiclesSummary(garage: garage, panel: panel)
                     }
+                } else {
+                    VehiclesSummary(garage: garage, panel: panel)
                 }
                 Group {
                     if isEmpty {
@@ -100,19 +94,30 @@ private struct VehiclesHeader: View {
 
     var body: some View {
         let isCollapsed = panel.size == .peek
-        let owed = garage.totals.balanceCents
+        let totals = garage.totals
+        let owed = totals.balanceCents
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                PanelCaption(text: "Vehicles", symbol: "licenseplate.fill")
+                PanelCaption(text: garage.vehicles.count == 1 ? "Vehicles" : "Combined totals", symbol: "licenseplate.fill")
                 title
                     .font(.title2.weight(.bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 if showsDetail {
-                    detail
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    let tickets = Text("^[\(totals.ticketCount) ticket](inflect: true) on record")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 7) {
+                            detail
+                            Text("·").accessibilityHidden(true)
+                            tickets
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            detail
+                            tickets
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 }
             }
             .layoutPriority(1)
@@ -189,45 +194,44 @@ private struct VehiclesSummary: View {
 
     var body: some View {
         let totals = garage.totals
-        // Spare height is shared out between the rows; the last one stays at the foot,
-        // level with the rail's foot.
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 16) {
             FactRow {
                 BalanceOwedFact(cents: totals.balanceCents, outstanding: totals.outstandingTicketCount)
                 TotalPaidFact(cents: totals.totalPaidCents)
             }
-            Spacer(minLength: 18)
-            PlateShelf(garage: garage) { id in
-                panel.showVehicles(.vehicle(id))
-            } onAdd: {
-                showAddForm(panel)
-            }
-            Spacer(minLength: 14)
-            moreRow(count: totals.ticketCount)
-        }
-        .animation(.smooth(duration: 0.4), value: totals)
-    }
-
-    /// Pulls the panel up to every vehicle and the newest tickets, like the risk page's.
-    private func moreRow(count: Int) -> some View {
-        let isFull = panel.size == .full
-        return Button {
-            if !isFull { panel.size = .full }
-        } label: {
-            HStack(spacing: 6) {
-                Text("^[\(count) ticket](inflect: true) on record")
-                Spacer()
-                if !isFull {
-                    Text("More")
-                    Image(systemName: "chevron.up")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    VehicleSectionTitle("Your vehicles")
+                    Spacer()
+                    if panel.size != .full {
+                        Button {
+                            panel.size = .full
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("More")
+                                Image(systemName: "chevron.up")
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .contentShape(.rect.inset(by: -8))
+                        }
+                        .accessibilityHint(Text("Shows all vehicles and recent tickets"))
+                    }
+                }
+                ForEach(garage.vehicles) { vehicle in
+                    VehicleCard(
+                        vehicle: vehicle,
+                        summary: garage.summary(for: vehicle.id),
+                        showsAmounts: garage.vehicles.count > 1,
+                        isChecking: garage.isChecking(vehicle.id)
+                    ) {
+                        panel.size = .full
+                        panel.showVehicles(.vehicle(vehicle.id))
+                    }
                 }
             }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(isFull ? Text(verbatim: "") : Text("Shows every vehicle and recent tickets"))
+        .animation(.smooth(duration: 0.4), value: totals)
     }
 }
 
@@ -244,20 +248,6 @@ private struct VehiclesDetails: View {
     var body: some View {
         let recent = recentTickets
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                VehicleSectionTitle("Your vehicles")
-                VStack(spacing: 10) {
-                    ForEach(garage.vehicles) { vehicle in
-                        VehicleCard(
-                            vehicle: vehicle,
-                            summary: garage.summary(for: vehicle.id),
-                            isChecking: garage.isChecking(vehicle.id)
-                        ) {
-                            panel.showVehicles(.vehicle(vehicle.id))
-                        }
-                    }
-                }
-            }
             if !recent.isEmpty {
                 RowGroup(title: "Recent tickets", items: recent) { item in
                     Button {
@@ -269,10 +259,7 @@ private struct VehiclesDetails: View {
                     .accessibilityHint(Text("Shows this ticket and where it was written"))
                 }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { buttons }
-                VStack(spacing: 10) { buttons }
-            }
+            checkButton
             if let report {
                 Text(verbatim: report)
                     .font(.footnote)
@@ -299,8 +286,7 @@ private struct VehiclesDetails: View {
         }
     }
 
-    @ViewBuilder
-    private var buttons: some View {
+    private var checkButton: some View {
         Button(action: checkAll) {
             HStack(spacing: 8) {
                 if garage.isBusy {
@@ -315,7 +301,6 @@ private struct VehiclesDetails: View {
         }
         .buttonStyle(.soft(.large))
         .disabled(garage.isBusy)
-        SecondaryButton(title: "Add a Vehicle") { showAddForm(panel) }
     }
 
     /// The newest five tickets across every vehicle.

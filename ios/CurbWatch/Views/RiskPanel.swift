@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The panel's height and its sheet's margin below it, as one value to watch.
+/// The sheet frame and bottom inset can change independently during a resize.
 private struct SheetRest: Equatable {
-    var height: CGFloat
+    var frame: CGRect
     var bottomInset: CGFloat
 }
 
@@ -72,11 +72,16 @@ struct RiskPanel: View {
             .environment(\.isPanelCollapsed, isCollapsed)
             .environment(\.isPanelFull, panel.size == .full)
             .environment(\.collapsedLift, isCollapsed ? panel.peekTuck / 2 : 0)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                panel.track(frame, bottomMargin: proxy.safeAreaInsets.bottom)
+            .onGeometryChange(for: SheetRest.self) {
+                SheetRest(frame: $0.frame(in: .global), bottomInset: $0.safeAreaInsets.bottom)
+            } action: { rest in
+                panel.track(rest.frame, bottomMargin: rest.bottomInset)
             }
-            .onChange(of: SheetRest(height: proxy.size.height, bottomInset: proxy.safeAreaInsets.bottom), initial: true) { _, rest in
-                panel.noteBottomInset(rest.bottomInset, atHeight: rest.height)
+            .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in
+                panel.noteBottomInset(inset, atHeight: proxy.size.height)
+            }
+            .onChange(of: proxy.size.height) { _, height in
+                panel.noteBottomInset(proxy.safeAreaInsets.bottom, atHeight: height)
             }
         }
         // The iPhone Duo reports its status column as a trailing inset down the whole
@@ -282,6 +287,7 @@ private struct HomePage: View {
     let panel: PanelModel
     let obstruction: PanelObstruction
     @Environment(\.openURL) private var openURL
+    @State private var showsWeek = false
 
     var body: some View {
         PanelPage(obstruction: obstruction, onHeaderHeight: { panel.headerHeight = $0 }) {
@@ -305,6 +311,9 @@ private struct HomePage: View {
             }
         }
         .animation(.smooth(duration: 0.4), value: model.phase)
+        .onChange(of: panel.size) { _, size in
+            if size != .full { showsWeek = false }
+        }
     }
 
     private var searchButton: some View {
@@ -381,14 +390,16 @@ private struct HomePage: View {
                 }
             }
         case .result(let block):
-            ResultSummary(model: model, panel: panel, block: block)
+            ResultSummary(model: model, panel: panel, block: block, showsWeek: $showsWeek)
         }
     }
 
     @ViewBuilder
     private var details: some View {
         if case .result(let block) = model.phase {
-            ResultDetails(model: model, block: block)
+            ResultDetails(model: model, block: block, showsWeek: $showsWeek) {
+                panel.openSearch(cityFirst: true)
+            }
         }
     }
 }
@@ -454,6 +465,7 @@ private struct ResultSummary: View {
     @Bindable var model: RiskModel
     let panel: PanelModel
     let block: StreetBlock
+    @Binding var showsWeek: Bool
 
     var body: some View {
         if let result = model.risk(for: block), let clock = model.clock {
@@ -477,7 +489,7 @@ private struct ResultSummary: View {
                 Spacer(minLength: 18)
                 stayPicker
                 Spacer(minLength: 18)
-                moreRow(clock: clock)
+                moreRow
             }
             .sensoryFeedback(.selection, trigger: model.stayHours)
             .sensoryFeedback(.impact(weight: .light), trigger: block.id)
@@ -499,29 +511,27 @@ private struct ResultSummary: View {
             Text("Parking for")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Picker("Parking for", selection: $model.stayHours) {
-                ForEach(RiskModel.stayOptions, id: \.self) { hours in
-                    Text(hours.hoursText).tag(hours)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            StayDurationPicker(hours: $model.stayHours)
         }
     }
 
     /// The last line of the summary: the chart's title, which pulls the panel up
     /// when tapped so the rest of the details come into view.
-    private func moreRow(clock: CityClock) -> some View {
+    private var moreRow: some View {
         let isFull = panel.size == .full
         return Button {
-            if !isFull { panel.size = .full }
+            if isFull {
+                showsWeek.toggle()
+            } else {
+                panel.size = .full
+            }
         } label: {
             HStack(spacing: 6) {
-                Text("Today, hour by hour")
+                Text(showsWeek ? "This block by weekday" : "Today, hour by hour")
                 Spacer()
                 if isFull {
-                    Text("Typical \(clock.weekdayName(clock.weekday(of: model.now)))")
-                        .foregroundStyle(.tertiary)
+                    Label(showsWeek ? "Today" : "Week", systemImage: showsWeek ? "chart.bar.fill" : "calendar")
+                        .foregroundStyle(.tint)
                 } else {
                     Text("More")
                     Image(systemName: "chevron.up")
@@ -529,28 +539,44 @@ private struct ResultSummary: View {
             }
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
+            // Extend the tap target into the spacing on either side of the row.
+            .padding(.vertical, 15)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint(isFull ? "" : "Shows the hour-by-hour chart and more details")
+        .padding(.vertical, -15)
+        .accessibilityHint(chartHint)
+    }
+
+    private var chartHint: LocalizedStringKey {
+        if panel.size != .full { return "Shows the hour-by-hour chart and more details" }
+        return showsWeek ? "Shows today's hourly chart" : "Shows ticket activity on this block by day and hour"
     }
 }
 
 private struct ResultDetails: View {
     let model: RiskModel
     let block: StreetBlock
+    @Binding var showsWeek: Bool
+    let onExplore: () -> Void
 
     var body: some View {
         if let clock = model.clock {
             VStack(alignment: .leading, spacing: 16) {
-                HourlyRiskChart(points: model.hourlyRisk(for: block), now: hoursSinceMidnight(clock), clock: clock)
+                if let city = model.city {
+                    RiskChartPager(showsWeek: $showsWeek) {
+                        HourlyRiskChart(points: model.hourlyRisk(for: block), now: hoursSinceMidnight(clock), clock: clock)
+                    } week: {
+                        BlockWeek(block: block, city: city, clock: clock, now: model.now)
+                    }
+                    .id(block.id)
+                }
                 if let better = model.betterTime(for: block) {
                     BetterTimeRow(better: better, stayHours: model.stayHours, clock: clock)
                 }
-                FactRow {
-                    FineFact(dollars: block.typicalFine)
-                    CategoryFact(category: block.topCategories.first)
-                    TicketCountFact(count: block.ticketCount)
+                BlockHistory(count: block.ticketCount, category: block.topCategories.first, fine: block.typicalFine)
+                if let insights = model.insights {
+                    ExploreCityRow(insights: insights, onExplore: onExplore)
                 }
                 if !model.alternatives.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {

@@ -42,6 +42,11 @@ final class PanelModel {
     private(set) var vehiclePage: VehiclePage = .list
     private(set) var move: Move = .forward
     var query = ""
+    /// The hour picked in search's week grid; nil follows the clock. Kept while a
+    /// street opened from search shows, cleared with the query.
+    var insightSlot: Int?
+    /// Remember where browsing started while a street is open and on Back.
+    private(set) var showsCityFirst = false
     /// True when the rail sits on the panel, in its bottom-trailing corner (a narrow
     /// screen); on a wide one it floats on the map instead.
     var hasRail = true { didSet { syncDetentHeights() } }
@@ -67,6 +72,8 @@ final class PanelModel {
     /// The panel's width and trailing edge in window coordinates. Neither changes
     /// while the panel is dragged up or down, so the map never redraws mid-drag.
     var placement = PanelPlacement()
+    /// Only the app's root view can see the Duo's camera and status column.
+    var profileFrame: CGRect = .zero
     /// The panel's top edge in window coordinates, live while it's dragged. Only the
     /// rail reads it, to fade as the panel's header closes in.
     private(set) var liveTop: CGFloat = 0
@@ -160,7 +167,13 @@ final class PanelModel {
     // Moving between pages never changes the panel's height: it stays where you left
     // it until you drag it, tap More or start typing.
 
-    func openSearch() {
+    func openSearch(cityFirst: Bool = false) {
+        showsCityFirst = cityFirst
+        if cityFirst {
+            size = .full
+            query = ""
+            insightSlot = nil
+        }
         show(.search)
     }
 
@@ -226,7 +239,7 @@ final class PanelModel {
         switch section {
         case .risk:
             guard let parent = parentPage else { return }
-            if parent == .home { query = "" }
+            if parent == .home { query = ""; insightSlot = nil }
             move = .back
             page = parent
         case .vehicles:
@@ -242,6 +255,7 @@ final class PanelModel {
     func returnHome() {
         guard page != .home || section != .risk else { return }
         query = ""
+        insightSlot = nil
         show(.home)
     }
 

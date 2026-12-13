@@ -4,11 +4,8 @@ import UIKit
 /// Chance of a ticket in each hour of today, drawn along a little ruler of the day,
 /// with the hours of your stay marked on it.
 ///
-/// Slide a finger along the chart to move a knob from now to any hour and read that
-/// hour's record above the bars. The bars under your finger swell a little, like a
-/// lens passing over them, and the knob clicks from hour to hour. Only a sideways
-/// drag moves it, so an up-or-down drag that starts on the chart still scrolls or
-/// moves the panel.
+/// Tap or slide to inspect an hour. The label stays above the bars as they
+/// widen under the finger. Vertical drags still scroll or resize the panel.
 struct HourlyRiskChart: View {
     let points: [RiskModel.HourRisk]
     /// Hours since midnight, e.g. 14.5 for 2:30 PM.
@@ -155,13 +152,7 @@ struct HourlyRiskChart: View {
 
 // MARK: - Ruler
 
-/// The bars on a ruler of the day: a tick at every hour, a longer one every six
-/// hours, the stay as a tinted band between two coloured ticks, now as a blue dot
-/// on the ruler, and, once an hour is picked, a knob riding on top of its bar.
-///
-/// Everything that follows the finger frame by frame (the lens) lives in
-/// `RulerBars`; the band, labels and knob only change when the hour does, so a
-/// slide redraws the bars and ticks and nothing else.
+/// The stay band, moving selection and risk bars share a 24-hour scale.
 private struct HourRuler: View {
     let points: [RiskModel.HourRisk]
     let now: Double
@@ -175,22 +166,15 @@ private struct HourRuler: View {
     /// How strongly the lens swells the bars: 1 while a finger slides, easing back
     /// to 0 after it lifts. Always 0 with Reduce Motion.
     @State private var lensAmount: Double = 0
-    /// Bumped to ripple the now dot once: when the chart appears and when it
-    /// goes back to following now.
-    @State private var nowPing = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room above the bars for the "Your stay" tag and the hour chip.
-    @ScaledMetric(relativeTo: .caption2) private var lane: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption2) private var lane: CGFloat = 26
     /// Room for a line of hour labels under the row of ticks.
     @ScaledMetric(relativeTo: .caption2) private var labelHeight: CGFloat = 13.5
 
     private var ruler: CGFloat { RulerMetrics.tickRow + labelHeight }
-    /// The whole ruler is 98 pt tall at the default text size, 12 more than the
-    /// chart it replaces, and stays 98 up to the largest standard text size: bigger
-    /// labels take their room from the bars. Only at accessibility sizes, where the
-    /// bars reach their floor, does it grow, by 4 pt at the most (its text stops
-    /// growing at the first accessibility size).
+    /// Keep the ruler compact, allowing extra room when the labels grow.
     private var plot: CGFloat { max(40, 98 - lane - ruler) }
 
     private var nowHour: Int { min(23, max(0, Int(now))) }
@@ -198,18 +182,19 @@ private struct HourRuler: View {
     var body: some View {
         GeometryReader { proxy in
             let metrics = RulerMetrics(width: proxy.size.width, lane: lane, plot: plot, ruler: ruler, yMax: yMax)
+            let selection = selected.map { HourAccent(hour: $0, clock: clock) }
             ZStack(alignment: .topLeading) {
                 RulerBackdrop(
                     points: points, metrics: metrics, now: now, clock: clock,
-                    isFollowingNow: selected == nil, isScrubbing: isScrubbing, ping: nowPing
+                    selection: selected
                 )
+                if let selection {
+                    HourSelection(accent: selection, metrics: metrics, isScrubbing: isScrubbing)
+                        .transition(.opacity)
+                }
                 RulerBars(
-                    points: points, metrics: metrics, litHour: selected ?? nowHour, nowHour: nowHour,
+                    points: points, metrics: metrics, selection: selection, nowHour: nowHour,
                     lens: lens, lensAmount: lensAmount
-                )
-                RulerKnob(
-                    point: selected.flatMap { hour in points.first { $0.hour == hour } },
-                    metrics: metrics, clock: clock, isScrubbing: isScrubbing
                 )
                 Rectangle()
                     .fill(.clear)
@@ -220,17 +205,13 @@ private struct HourRuler: View {
                         endSlide()
                     })
                     .onTapGesture { location in
-                        withAnimation(.snappy(duration: 0.12)) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.12)) {
                             select(metrics.time(atX: location.x))
                         }
                     }
             }
         }
         .frame(height: lane + plot + ruler)
-        .onAppear { if !reduceMotion { nowPing += 1 } }
-        .onChange(of: selected) { old, new in
-            if old != nil, new == nil, !reduceMotion { nowPing += 1 }
-        }
     }
 
     private func slide(to x: CGFloat, in metrics: RulerMetrics) {
@@ -247,17 +228,17 @@ private struct HourRuler: View {
 
     private func endSlide() {
         isScrubbing = false
+        if selected == nowHour { selected = nil }
         withAnimation(.smooth(duration: 0.45)) { lensAmount = 0 }
     }
 
     private func select(_ time: Double) {
         let hour = min(23, max(0, Int(time.rounded(.down))))
-        if hour != selected { selected = hour }
+        selected = hour == nowHour && !isScrubbing ? nil : hour
     }
 
     /// Scale to the day's busiest hour so quiet days still show their shape, but never
-    /// so far that a 5% hour looks like a tall bar. The headroom keeps the knob on the
-    /// tallest bar clear of the hour chip above it.
+    /// so far that a 5% hour looks like a tall bar.
     private var yMax: Double {
         max(0.25, (points.map(\.chance).max() ?? 0) * 1.1)
     }
@@ -312,8 +293,7 @@ private struct RulerMetrics: Equatable {
 private struct RulerBars: View {
     @AnimatableIgnored var points: [RiskModel.HourRisk]
     @AnimatableIgnored var metrics: RulerMetrics
-    /// The hour the readout shows: picked, or the current one.
-    @AnimatableIgnored var litHour: Int
+    @AnimatableIgnored var selection: HourAccent?
     @AnimatableIgnored var nowHour: Int
     /// Read in `body`, so a finger moving within an hour redraws these and no more.
     @AnimatableIgnored var lens: LensTracker
@@ -345,24 +325,27 @@ private struct RulerBars: View {
             .position(x: x, y: metrics.baseline + 2 + length / 2)
     }
 
-    /// Each hour's capsule: in its level's colour for the stay and the hour on show, a
-    /// quiet grey for the rest. Under the lens a bar widens and firms up, and past
-    /// hours come back to full strength.
+    /// The inspected bar matches its time label. Stay bars retain their risk
+    /// colours, and the other hours recede as the finger moves away.
     private func bar(_ point: RiskModel.HourRisk) -> some View {
         let lens = RulerMetrics.lens(Double(point.hour) + 0.5 - self.lens.time, amount: lensAmount)
         let height = metrics.barHeight(point.chance)
-        let isLit = point.hour == litHour || point.isInStay
-        let isPast = point.hour < nowHour && point.hour != litHour
+        let picked = selection?.hour == point.hour
+        let isPast = point.hour < nowHour && !picked
         let colors: [Color]
-        if isLit {
+        if let selection, picked {
+            let color = selection.end
+            colors = colorScheme == .dark ? [color.mix(with: .white, by: 0.5), color] : [color, selection.start]
+        } else if point.isInStay || (selection == nil && point.hour == nowHour) {
             colors = litColors(point.level)
         } else {
             let quiet = (colorScheme == .dark ? 0.3 : 0.2) + 0.1 * lens
             colors = [Color.primary.opacity(quiet), Color.primary.opacity(quiet * 0.6)]
         }
-        return Capsule()
+        let width = RulerMetrics.barWidth + RulerMetrics.lensSwell * lens
+        return RoundedRectangle(cornerRadius: picked ? 2.5 : width / 2)
             .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            .frame(width: RulerMetrics.barWidth + RulerMetrics.lensSwell * lens, height: height)
+            .frame(width: picked ? max(width, metrics.slot - 5) : width, height: height)
             .opacity(isPast ? 0.6 + 0.4 * lens : 1)
             .position(x: metrics.center(of: point.hour), y: metrics.baseline - height / 2)
     }
@@ -395,9 +378,7 @@ private struct RulerBackdrop: View {
     let metrics: RulerMetrics
     let now: Double
     let clock: CityClock
-    let isFollowingNow: Bool
-    let isScrubbing: Bool
-    let ping: Int
+    let selection: Int?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -471,145 +452,78 @@ private struct RulerBackdrop: View {
                 .background(stay.color.opacity(colorScheme == .dark ? 0.2 : 0.14), in: .capsule)
                 .placed(leadingAt: start + 1, within: metrics.width)
                 .frame(height: metrics.lane - 1, alignment: .bottom)
-                // Steps aside for the hour chip while a finger slides.
-                .opacity(isScrubbing ? 0 : 1)
-                .animation(.snappy(duration: 0.2), value: isScrubbing)
+                // Keep the stay marked while the time label uses the top lane.
+                .opacity(selection == nil ? 1 : 0)
+                .animation(.smooth(duration: 0.15), value: selection == nil)
         }
     }
 
     // MARK: Now
 
-    /// A blue dot on the ruler at the current time, and, while the chart follows
-    /// now, a dashed line up from it.
+    /// A small notch marks the actual minute, including while exploring another hour.
     private var nowMarker: some View {
         let x = metrics.x(time: min(24, max(0, now)))
-        let y = metrics.baseline + 1 + RulerMetrics.tickRow / 2
-        return ZStack(alignment: .topLeading) {
-            Path { path in
-                path.move(to: CGPoint(x: x, y: metrics.lane))
-                path.addLine(to: CGPoint(x: x, y: metrics.baseline))
-            }
-            .stroke(Color.primary.opacity(0.4), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 3]))
-            .opacity(isFollowingNow ? 1 : 0)
-            .animation(.snappy(duration: 0.25), value: isFollowingNow)
-
-            Circle()
-                .stroke(.tint, lineWidth: 1.5)
-                .frame(width: 6, height: 6)
-                .keyframeAnimator(initialValue: 1.0, trigger: ping) { ring, progress in
-                    ring
-                        .scaleEffect(1 + 1.7 * progress)
-                        .opacity(0.7 * (1 - progress))
-                } keyframes: { _ in
-                    MoveKeyframe(0.0)
-                    LinearKeyframe(1.0, duration: 1.1, timingCurve: .easeOut)
-                    MoveKeyframe(0.0)
-                    LinearKeyframe(1.0, duration: 1.1, timingCurve: .easeOut)
-                }
-                .position(x: x, y: y)
-            Circle()
-                .fill(.tint)
-                .frame(width: 6, height: 6)
-                .position(x: x, y: y)
-        }
+        return Image(systemName: "arrowtriangle.up.fill")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(.tint)
+            .position(x: min(max(4, x), metrics.width - 4), y: metrics.baseline + 5)
     }
 }
 
-/// The picked hour: a knob with a little depth riding on top of its bar, a fine line
-/// rising from it, and, while a finger slides, a chip with the hour above.
-private struct RulerKnob: View {
-    let point: RiskModel.HourRisk?
+/// A consistent blue selection, independent of the risk colours and time of day.
+private struct HourAccent {
+    let hour: Int
+    let label: String
+    let start = Color(red: 0.19, green: 0.22, blue: 0.61)
+    let end = Color(red: 0.18, green: 0.39, blue: 0.78)
+
+    init(hour: Int, clock: CityClock) {
+        self.hour = hour
+        label = clock.hourLabel(hour)
+    }
+}
+
+/// A fixed-height time label glides above the plot while the selected bar
+/// keeps its actual height, including hours with no recorded tickets.
+private struct HourSelection: View {
+    let accent: HourAccent
     let metrics: RulerMetrics
-    let clock: CityClock
     let isScrubbing: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let size: CGFloat = 15
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let x = metrics.center(of: accent.hour)
+        let highlight = scheme == .dark ? accent.end.mix(with: .white, by: 0.4) : accent.end
+        let lift: CGFloat = isScrubbing && !reduceMotion ? 4 : 0
+
         ZStack(alignment: .topLeading) {
-            if let point {
-                knob(point)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.5)))
-            }
+            RoundedRectangle(cornerRadius: 6)
+                .fill(LinearGradient(colors: [highlight.opacity(0.23), highlight.opacity(0.08)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: max(1, metrics.slot - 1), height: metrics.plot)
+                .position(x: x, y: metrics.lane + metrics.plot / 2)
+
+            Text(accent.label)
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(accent.hour)))
+                .font(.system(.caption, design: .rounded, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 9)
+                .frame(height: metrics.lane - 4)
+                .background(LinearGradient(colors: [accent.start, accent.end], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: .capsule)
+                .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75) }
+                .shadow(color: accent.start.opacity(0.24), radius: 2.5, y: 1.5)
+                .placed(centeredAt: x, within: metrics.width)
+                .offset(y: -lift)
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: point?.hour)
-        .animation(.snappy(duration: 0.2), value: isScrubbing)
-    }
-
-    private func knob(_ point: RiskModel.HourRisk) -> some View {
-        let color = point.level.color
-        let x = metrics.center(of: point.hour)
-        let radius = Self.size / 2
-        // Sits on the bar's top, sunk in a touch; on a dash it rests on the ruler.
-        let y = min(metrics.baseline - metrics.barHeight(point.chance) + 1.5, metrics.baseline - radius)
-        let isDark = colorScheme == .dark
-        // Up to the chip while one shows, otherwise to the top of the bars, clear of the stay tag.
-        let top = metrics.lane - (isScrubbing ? 2 : 0)
-        return ZStack(alignment: .topLeading) {
-            // A fine line up from the knob, brightening as it nears it.
-            Rectangle()
-                .fill(LinearGradient(colors: [color.opacity(0), color.opacity(0.85)], startPoint: .top, endPoint: .bottom))
-                .frame(width: 1.5, height: max(0, y - top))
-                .position(x: x, y: (top + y) / 2)
-
-            ZStack {
-                // Glow: a radial wash, not a blur.
-                Circle()
-                    .fill(RadialGradient(
-                        colors: [color.opacity(isDark ? 0.5 : 0.35), color.opacity(0)],
-                        center: .center, startRadius: radius - 2, endRadius: radius + 11
-                    ))
-                    .frame(width: Self.size + 22, height: Self.size + 22)
-                // Contact shadow, also a gradient.
-                Ellipse()
-                    .fill(RadialGradient(
-                        colors: [Color.black.opacity(isDark ? 0.5 : 0.22), .clear],
-                        center: .center, startRadius: 0, endRadius: radius + 1
-                    ))
-                    .frame(width: Self.size + 2, height: Self.size * 0.7)
-                    .offset(y: radius * 0.75)
-                // The knob: a lit bead with a ring in the hour's colour.
-                Circle()
-                    .fill(LinearGradient(
-                        colors: isDark ? [Color(white: 1), Color(white: 0.8)] : [Color(white: 1), Color(white: 0.9)],
-                        startPoint: .top, endPoint: .bottom
-                    ))
-                    .overlay { Circle().strokeBorder(color, lineWidth: 3) }
-                    .overlay {
-                        Circle()
-                            .strokeBorder(Color.white.opacity(0.6), lineWidth: 0.75)
-                            .padding(3)
-                    }
-                    .frame(width: Self.size, height: Self.size)
-            }
-            // Lifts a little under the finger.
-            .scaleEffect(isScrubbing && !reduceMotion ? 1.15 : 1)
-            .position(x: x, y: y)
-
-            if isScrubbing {
-                Text(clock.hourLabel(point.hour))
-                    .font(.caption2.weight(.semibold))
-                    .monospacedDigit()
-                    // Rolls like the readout's hours rather than crossfading two labels.
-                    .contentTransition(.numericText(value: Double(point.hour)))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1.5)
-                    .background {
-                        Capsule()
-                            .fill(isDark ? Color(white: 0.26) : .white)
-                            .overlay { Capsule().strokeBorder(color.opacity(0.55), lineWidth: 1) }
-                    }
-                    .placed(centeredAt: x, within: metrics.width)
-                    .frame(height: metrics.lane - 1, alignment: .bottom)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)))
-            }
-        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.14, extraBounce: 0), value: accent.hour)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isScrubbing)
+        .allowsHitTesting(false)
     }
 }
 
@@ -630,7 +544,7 @@ private extension View {
 private extension CityClock {
     func date(forHour hour: Int) -> Date {
         let day = calendar.startOfDay(for: .now)
-        return calendar.date(byAdding: .hour, value: hour, to: day) ?? day
+        return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
     }
 
     /// "6 AM"

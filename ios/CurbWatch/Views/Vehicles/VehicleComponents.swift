@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Pieces the Vehicles pages share: colours, fact cards, the vehicle card and the plate shelf,
+// Pieces the Vehicles pages share: colours, fact cards, the vehicle card,
 // ticket rows and status chips, the check status card, and the deeper pages' header.
 
 // MARK: - Colours
@@ -12,7 +12,7 @@ import UIKit
 enum VehicleStyle {
     /// A balance owed: the dot on a row, the stroke on its fact card.
     static let owed = RiskLevel.high.color
-    /// Behind white text (the owed tag and pill): a deeper red that keeps the text readable.
+    /// Behind white text (the owed pill): a deeper red that keeps the text readable.
     static let owedFill = Color(red: 0.80, green: 0.11, blue: 0.17)
     static let owedInk = adaptive(light: (0.76, 0.07, 0.14), dark: (1.00, 0.42, 0.45))
     static let paid = RiskLevel.low.color
@@ -242,12 +242,12 @@ enum VehicleFact {
 
 // MARK: - Vehicle card
 
-/// One saved vehicle in the list: its plate, its name and state, the last check, and what's
-/// owed and paid. Opens the vehicle. VoiceOver reads it as one button: "My car, plate A B C 1 2 3
-/// 4, New York", then "Balance owed $85, total paid $120. Checked 3:04 PM".
+/// With multiple vehicles, show the split under each name. For one vehicle the totals
+/// directly above the list already give those amounts.
 struct VehicleCard: View {
     let vehicle: Vehicle
     let summary: VehicleSummary
+    let showsAmounts: Bool
     let isChecking: Bool
     let action: () -> Void
 
@@ -256,35 +256,33 @@ struct VehicleCard: View {
     var body: some View {
         let now = Date.now
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 10) {
-                        plate
-                        names(now: now)
+            HStack(spacing: 10) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 14))
+                layout {
+                    PlateCard(plate: vehicle.plate, state: vehicle.state, kind: vehicle.kind, style: .compact)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: vehicle.displayName)
+                            .font(.headline)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        Text(verbatim: VehicleText.identity(vehicle))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if showsAmounts {
+                            amounts
+                        }
+                        if isChecking || vehicle.lastError != nil {
+                            CheckLine(vehicle: vehicle, isChecking: isChecking, now: now)
+                        }
                     }
-                } else {
-                    HStack(spacing: 14) {
-                        plate
-                        names(now: now)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Divider()
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) {
-                        MoneyFigure(title: "Balance owed", cents: summary.balanceCents, isOwed: summary.balanceCents > 0)
-                        Spacer(minLength: 12)
-                        MoneyFigure(title: "Total paid", cents: summary.totalPaidCents, alignment: .trailing)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        MoneyFigure(title: "Balance owed", cents: summary.balanceCents, isOwed: summary.balanceCents > 0)
-                        MoneyFigure(title: "Total paid", cents: summary.totalPaidCents)
-                    }
-                }
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .padding(14)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.fill.tertiary, in: .rect(cornerRadius: 22))
             .contentShape(.rect(cornerRadius: 22))
@@ -292,25 +290,27 @@ struct VehicleCard: View {
         .buttonStyle(PressableCardStyle())
         .accessibilityLabel(VehicleText.spokenName(vehicle))
         .accessibilityValue(VehicleText.spokenMoney(summary, status: spokenStatus(now: now)))
-        .accessibilityHint(Text("Shows this vehicle's tickets"))
+        .accessibilityHint(Text("Shows this vehicle's balance, payments and tickets"))
     }
 
-    private var plate: some View {
-        PlateCard(plate: vehicle.plate, state: vehicle.state, kind: vehicle.kind, style: .compact)
-    }
-
-    private func names(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: vehicle.displayName)
-                .font(.headline)
-                .lineLimit(1)
-            Text(verbatim: VehicleText.identity(vehicle))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            CheckLine(vehicle: vehicle, isChecking: isChecking, now: now)
+    private var amounts: some View {
+        let owed = Text("\(VehicleFormat.money(cents: summary.balanceCents)) owed")
+            .foregroundStyle(summary.balanceCents > 0 ? VehicleStyle.owedInk : Color.secondary)
+        let paid = Text("\(VehicleFormat.money(cents: summary.totalPaidCents)) paid")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) {
+                owed
+                Text("·")
+                paid
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                owed
+                paid
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.caption.weight(.medium))
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
     }
 
     private func spokenStatus(now: Date) -> String {
@@ -348,28 +348,6 @@ struct CheckLine: View {
     }
 }
 
-/// A caption over an amount: "Balance owed / $85".
-private struct MoneyFigure: View {
-    let title: LocalizedStringKey
-    let cents: Int
-    var isOwed = false
-    var alignment: HorizontalAlignment = .leading
-
-    var body: some View {
-        VStack(alignment: alignment, spacing: 1) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(verbatim: VehicleFormat.money(cents: cents))
-                .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
-                .monospacedDigit()
-                .foregroundStyle(isOwed ? VehicleStyle.owedInk : .primary)
-                .contentTransition(.numericText(value: Double(cents)))
-        }
-    }
-}
-
 /// Dims a card while pressed, and gives a little unless Reduce Motion is on.
 struct PressableCardStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -386,109 +364,6 @@ struct PressableCardStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
                 .animation(.smooth(duration: 0.18), value: configuration.isPressed)
         }
-    }
-}
-
-// MARK: - Plate shelf
-
-/// Every saved plate in a row you can scroll sideways, each opening its vehicle, with the
-/// amount owed tagged on its corner (a spinner while it's being checked), ending in a dashed
-/// "+" plate that adds one.
-struct PlateShelf: View {
-    let garage: VehicleStore
-    let onOpen: (Vehicle.ID) -> Void
-    let onAdd: () -> Void
-
-    var body: some View {
-        let now = Date.now
-        ScrollView(.horizontal) {
-            HStack(spacing: 12) {
-                ForEach(garage.vehicles) { vehicle in
-                    let summary = garage.summary(for: vehicle.id)
-                    let isChecking = garage.isChecking(vehicle.id)
-                    Button {
-                        onOpen(vehicle.id)
-                    } label: {
-                        PlateCard(plate: vehicle.plate, state: vehicle.state, kind: vehicle.kind, style: .compact)
-                            .overlay(alignment: .topTrailing) {
-                                CornerTag(owedCents: summary.balanceCents, isChecking: isChecking, failed: vehicle.lastError != nil)
-                                    .offset(x: 8, y: -8)
-                            }
-                    }
-                    .buttonStyle(PressableCardStyle())
-                    .accessibilityLabel(VehicleText.spokenName(vehicle))
-                    .accessibilityValue(VehicleText.spokenMoney(summary, status: VehicleText.lastCheck(vehicle, isChecking: isChecking, now: now)))
-                    .accessibilityHint(Text("Shows this vehicle's tickets"))
-                }
-                AddPlateTile(action: onAdd)
-            }
-            // Room for the corner tags, which reach above the plates.
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-        }
-        .scrollIndicators(.hidden)
-        .animation(.smooth(duration: 0.3), value: garage.checking)
-    }
-}
-
-/// The amount owed on a plate's corner, a spinner while it's checked, or a warning when its
-/// last check failed. Nothing when all is well.
-private struct CornerTag: View {
-    let owedCents: Int
-    let isChecking: Bool
-    let failed: Bool
-
-    var body: some View {
-        Group {
-            if isChecking {
-                ProgressView()
-                    .controlSize(.mini)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(.background).shadow(color: .black.opacity(0.18), radius: 2, y: 1))
-            } else if owedCents > 0 {
-                Text(verbatim: VehicleFormat.money(cents: owedCents))
-                    .font(.caption2.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(VehicleStyle.owedFill.gradient, in: .capsule)
-                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-            } else if failed {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(VehicleStyle.warningInk)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(.background).shadow(color: .black.opacity(0.18), radius: 2, y: 1))
-            }
-        }
-        // Sized with the fixed-size plate it sits on, so at the largest text sizes it never
-        // covers the plate's characters. The amount is in each plate's VoiceOver value and
-        // in the fact cards above.
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .transition(.opacity)
-        .accessibilityHidden(true)
-    }
-}
-
-/// A narrow dashed outline with a "+": add a vehicle. Narrow, so two plates and it fit across
-/// the summary beside the rail.
-private struct AddPlateTile: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-            Image(systemName: "plus")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.tint)
-                .frame(width: 48, height: PlateCard.compactSize.height)
-                .background(.fill.quaternary, in: shape)
-                .overlay { shape.strokeBorder(.tint.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
-                .contentShape(shape)
-        }
-        .buttonStyle(PressableCardStyle())
-        .accessibilityLabel(Text("Add a vehicle"))
     }
 }
 

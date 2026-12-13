@@ -143,13 +143,7 @@ private struct ReadySummary: View {
                 Text("Staying for")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Picker("Staying for", selection: $model.stayHours) {
-                    ForEach(RiskModel.stayOptions, id: \.self) { hours in
-                        Text(hours.hoursText).tag(hours)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                StayDurationPicker(hours: $model.stayHours)
             }
             Spacer(minLength: 18)
             ParkButton(risk: result?.level) { model.parkHere() }

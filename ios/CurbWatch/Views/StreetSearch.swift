@@ -18,15 +18,18 @@ struct StreetSearchPage: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                if panel.query.isEmpty, !model.nearby.isEmpty {
-                    RowGroup(title: "Near you", items: Array(model.nearby.prefix(5))) { candidate in
-                        Button {
-                            choose(candidate.block)
-                        } label: {
-                            BlockRow(block: candidate.block, result: model.risk(for: candidate.block), distance: candidate.distance)
+                if panel.query.isEmpty {
+                    if !panel.showsCityFirst { nearby }
+                    if let insights = model.insights, let clock = model.clock {
+                        CityInsightsSections(
+                            insights: insights, clock: clock, now: model.now,
+                            weekFirst: panel.showsCityFirst, pickedSlot: $panel.insightSlot
+                        ) { street in
+                            isSearchFocused = false
+                            panel.open(street)
                         }
-                        .buttonStyle(RowButtonStyle())
                     }
+                    if panel.showsCityFirst { nearby }
                 }
                 if streets.isEmpty {
                     ContentUnavailableView.search(text: panel.query)
@@ -51,6 +54,24 @@ struct StreetSearchPage: View {
         }
         .onChange(of: panel.size) { _, size in
             if size != .full { isSearchFocused = false }
+        }
+        // The insights, and their picked hour, are only for browsing without a query.
+        .onChange(of: panel.query.isEmpty) { _, isEmpty in
+            if !isEmpty { panel.insightSlot = nil }
+        }
+    }
+
+    @ViewBuilder
+    private var nearby: some View {
+        if !model.nearby.isEmpty {
+            RowGroup(title: "Near you", items: Array(model.nearby.prefix(5))) { candidate in
+                Button {
+                    choose(candidate.block)
+                } label: {
+                    BlockRow(block: candidate.block, result: model.risk(for: candidate.block), distance: candidate.distance)
+                }
+                .buttonStyle(RowButtonStyle())
+            }
         }
     }
 
@@ -97,12 +118,12 @@ struct StreetBlocksPage: View {
                     .padding(.trailing, -4)
             }
         } content: {
-            RowGroup(title: "Chance of a ticket for your stay", items: blocks) { block in
+            RowGroup(title: title, items: blocks) { block in
                 Button {
                     model.select(block)
                     panel.returnHome()
                 } label: {
-                    BlockRow(block: block, result: model.risk(for: block), showsStreetName: false)
+                    BlockRow(block: block, result: result(for: block), showsStreetName: false)
                 }
                 .buttonStyle(RowButtonStyle())
             }
@@ -112,5 +133,21 @@ struct StreetBlocksPage: View {
     private var blocks: [StreetBlock] {
         guard let city = model.city else { return [] }
         return street.blockIDs.map { city.blocks[$0] }
+    }
+
+    /// Opened from an hour picked in search's week grid, the street shows that
+    /// hour, matching the busiest-streets list; otherwise your stay.
+    private var pickedWindow: HourWindow? {
+        panel.insightSlot.map { HourWindow(weekday: $0 / 24, startHour: $0 % 24, hourCount: 1) }
+    }
+
+    private var title: LocalizedStringKey {
+        guard let window = pickedWindow, let clock = model.clock else { return "Chance of a ticket for your stay" }
+        return "Chance of a ticket, \(clock.shortWeekday(window.weekday)) \(clock.hourText(window.startHour))"
+    }
+
+    private func result(for block: StreetBlock) -> RiskResult? {
+        guard let window = pickedWindow, let city = model.city else { return model.risk(for: block) }
+        return city.risk(for: block, in: window)
     }
 }

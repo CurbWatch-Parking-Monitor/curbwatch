@@ -66,6 +66,10 @@ struct PanelRail: View {
         let isSelected = panel.section == section
         return Button {
             panel.showSection(section)
+            // Make room to compare saved vehicles as soon as the list opens.
+            if section == .vehicles, panel.vehiclePage == .list, model.garage.vehicles.count > 1 {
+                panel.size = .full
+            }
         } label: {
             // The chosen page's icon lights up in the tint, with a soft glow of it.
             Image(systemName: symbol)

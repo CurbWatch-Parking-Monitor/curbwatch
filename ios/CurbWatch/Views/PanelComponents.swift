@@ -82,7 +82,7 @@ struct PanelPage<Header: View, Content: View>: View {
     @Environment(\.isPanelFull) private var isFull
     @State private var headerHeight: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
-    @State private var isScrolled = false
+    @State private var fadeHeight: CGFloat = 0
 
     /// With a rail, the content sits beside its column at every height: the column
     /// is wider than any hardware reaching into the top corner, so pulling the panel up
@@ -106,7 +106,8 @@ struct PanelPage<Header: View, Content: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, PanelMetrics.inset + collapsedInset)
-                .padding(.trailing, max(PanelMetrics.inset + collapsedInset / 2, obstruction.width + 10))
+                .padding(.trailing, max(PanelMetrics.inset + collapsedInset / 2, obstruction.width + 10,
+                                        isFull && railWidth > 0 ? contentTrailing : 0))
                 .padding(.top, 18)
                 .padding(.bottom, 18)
                 .animation(.smooth(duration: 0.25), value: obstruction.width)
@@ -129,22 +130,24 @@ struct PanelPage<Header: View, Content: View>: View {
             // Below full height the page always starts at its top, however far it
             // was scrolled, as when the panel is pulled down by its handle.
             .onChange(of: isFull) { _, full in
-                guard !full else { return }
+                guard !full, fadeHeight > 0 else { return }
                 withAnimation(.smooth(duration: 0.35)) { position.scrollTo(edge: .top) }
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .scrollBounceBehavior(.always, axes: .vertical)
             .scrollDismissesKeyboard(.immediately)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 2
-            } action: { _, scrolled in
-                withAnimation(.easeOut(duration: 0.2)) { isScrolled = scrolled }
+            // Follow the actual scroll distance through the last few points.
+            // A separate fade animation can keep moving after the scroll has bounced.
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                min(28, max(0, geometry.contentOffset.y + geometry.contentInsets.top))
+            } action: { _, height in
+                fadeHeight = height
             }
             // Content scrolled past the top fades out softly under the header. The
             // mask runs on past the bottom so rows still scroll to the panel's edge.
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: isScrolled ? 28 : 0)
+                        .frame(height: fadeHeight)
                     Rectangle()
                 }
                 .padding(.bottom, -200)
@@ -512,5 +515,67 @@ struct Message: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Keep the native segmented control, including sliding and VoiceOver.
+/// On first use, also handle a completed tap if the native selection event
+/// was missed. Once the duration changes, leave all input to the control.
+struct StayDurationPicker: UIViewRepresentable {
+    @Binding var hours: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(hours: $hours) }
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = UISegmentedControl(items: RiskModel.stayOptions.map(\.hoursText))
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed), for: .valueChanged)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        control.addGestureRecognizer(tap)
+        context.coordinator.firstTap = tap
+        return control
+    }
+
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.hours = $hours
+        if let index = RiskModel.stayOptions.firstIndex(of: hours), index != control.selectedSegmentIndex {
+            control.selectedSegmentIndex = index
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        weak var firstTap: UITapGestureRecognizer?
+        var hours: Binding<Int>
+        init(hours: Binding<Int>) { self.hours = hours }
+
+        @objc func changed(_ control: UISegmentedControl) {
+            let options = RiskModel.stayOptions
+            guard options.indices.contains(control.selectedSegmentIndex) else { return }
+            let value = options[control.selectedSegmentIndex]
+            guard hours.wrappedValue != value else { return }
+            firstTap?.isEnabled = false
+            hours.wrappedValue = value
+        }
+
+        @objc func tapped(_ tap: UITapGestureRecognizer) {
+            guard let control = tap.view as? UISegmentedControl else { return }
+            let point = tap.location(in: control)
+            let bounds = control.bounds
+            guard bounds.contains(point) else { return }
+            // The control uses equal-width segments in visual order.
+            let count = control.numberOfSegments
+            let column = Int((point.x - bounds.minX) / bounds.width * CGFloat(count))
+            guard column < count else { return }
+            let index = control.effectiveUserInterfaceLayoutDirection == .rightToLeft ? count - 1 - column : column
+            if control.selectedSegmentIndex != index { control.selectedSegmentIndex = index }
+            changed(control)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }

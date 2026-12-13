@@ -19,6 +19,26 @@ add in Xcode need no project changes. If you edit `project.yml`, run `xcodegen` 
 
 To run on your own iPhone, choose your team under Signing & Capabilities.
 
+## Pull request checks
+
+For changes to `ios/` or its workflow, GitHub Actions tests the bundled risk data and snapshot
+builder offline, runs the shared CurbWatch scheme with coverage, then builds an unsigned Release
+for iPhone. The same checks run on relevant pushes to main, merge groups and manual runs.
+A simulator run with no passing tests fails. The job summary reports test counts and the
+`CurbWatch.xcresult` artifact retains results and coverage for seven days.
+
+Run the checks from the repository root with Python 3.10+ and Xcode 27 on a Mac.
+
+```sh
+python3 -m unittest discover -s ios/Tools -v
+cd ios
+xcodebuild test -project CurbWatch.xcodeproj -scheme CurbWatch \
+  -destination 'platform=iOS Simulator,name=iPhone Duo,OS=latest' \
+  -parallel-testing-enabled NO -enableCodeCoverage YES
+xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
+  -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+```
+
 ## What's built
 
 ### Risk

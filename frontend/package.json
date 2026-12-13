@@ -13,17 +13,17 @@
     "format:check": "prettier --check src scripts *.html *.js"
   },
   "dependencies": {
-    "@lucide/vue": "1.73.0",
+    "@lucide/vue": "1.88.0",
     "@tesseract.js-data/eng": "1.0.0",
-    "maplibre-gl": "6.18.0",
+    "maplibre-gl": "6.21.0",
     "tesseract.js": "7.0.0",
-    "vue": "3.5.45"
+    "vue": "3.5.47"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "6.0.11",
-    "prettier": "3.10.1",
-    "sharp": "0.35.5",
-    "vite": "8.3.8"
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.2",
+    "sharp": "0.35.6",
+    "vite": "8.4.1"
   },
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": "github:DEADSEC-SECURITY/curbwatch"

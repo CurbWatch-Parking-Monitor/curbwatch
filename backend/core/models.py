@@ -1,0 +1,148 @@
+import uuid
+
+from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.contrib.gis.db import models
+from django.db.models.functions import Lower
+from django.utils import timezone
+
+
+class UserManager(BaseUserManager):
+    def create_user(self, email, password=None, **fields):
+        if not email or not fields.get("first_name") or not fields.get("last_name"):
+            raise ValueError("Email, first and last name are required.")
+        user = self.model(email=email.strip().lower(), **fields)
+        user.set_password(password)
+        user.save(using=self._db)
+        return user
+
+    def create_superuser(self, email, password, **fields):
+        return self.create_user(email, password, is_staff=True, is_superuser=True, **fields)
+
+    def get_by_natural_key(self, username):
+        return self.get(email=username.strip().lower())
+
+
+class User(AbstractUser):
+    username = None
+    email = models.EmailField(unique=True)
+    first_name = models.CharField(max_length=150)
+    last_name = models.CharField(max_length=150)
+    USERNAME_FIELD = "email"
+    REQUIRED_FIELDS = ["first_name", "last_name"]
+    objects = UserManager()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(Lower("email"), name="unique_normalized_email")]
+
+    def save(self, *args, **kwargs):
+        self.email = self.email.strip().lower()
+        super().save(*args, **kwargs)
+
+
+class Session(models.Model):
+    digest = models.CharField(max_length=64, primary_key=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    password_tag = models.CharField(max_length=64)
+    expires_at = models.DateTimeField(db_index=True)
+
+
+class Refreshable(models.Model):
+    next_check = models.DateTimeField(default=timezone.now, db_index=True)
+    last_success = models.DateTimeField(null=True)
+    failures = models.PositiveIntegerField(default=0)
+    lease = models.UUIDField(null=True)
+
+    class Meta:
+        abstract = True
+
+
+class City(Refreshable):
+    code = models.SlugField(primary_key=True)
+    state = models.CharField(max_length=2, db_index=True)
+    name = models.CharField(max_length=150)
+    timezone = models.CharField(max_length=64)
+    coverage_start = models.DateField()
+    coverage_end = models.DateField()
+    weeks = models.PositiveIntegerField()
+    generated_at = models.DateTimeField()
+    revision = models.CharField(max_length=64)
+    snapshot = models.BinaryField()
+    summary = models.JSONField()
+
+    def __str__(self):
+        return self.code
+
+
+class Block(models.Model):
+    city = models.ForeignKey(City, on_delete=models.CASCADE)
+    key = models.CharField(max_length=32)
+    street = models.CharField(max_length=180)
+    number = models.IntegerField()
+    geometry = models.MultiLineStringField(geography=True, srid=4326)
+    tickets = models.PositiveIntegerField()
+    slots = models.JSONField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["city", "key"], name="unique_city_block")]
+
+
+class Stay(models.Model):
+    user = models.ForeignKey(User, on_delete=models.PROTECT)
+    client_id = models.UUIDField()
+    city = models.ForeignKey(City, on_delete=models.PROTECT)
+    block_key = models.CharField(max_length=32, blank=True)
+    start = models.DateTimeField()
+    hours = models.PositiveSmallIntegerField()
+    latitude = models.FloatField()
+    longitude = models.FloatField()
+    location_source = models.CharField(
+        max_length=12, choices=[(s, s) for s in ["gps", "blockCenter", "unknown"]]
+    )
+    left_at = models.DateTimeField(null=True)
+    saved_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "client_id"], name="unique_user_stay")
+        ]
+        ordering = ["-start", "-id"]
+
+
+class Vehicle(Refreshable):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    city = models.ForeignKey(City, on_delete=models.PROTECT)
+    plate = models.CharField(max_length=12)
+    state = models.CharField(max_length=2)
+    confirmed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "city", "state", "plate"], name="unique_user_vehicle"
+            )
+        ]
+        ordering = ["-confirmed_at", "id"]
+
+
+class Ticket(models.Model):
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE)
+    number = models.CharField(max_length=80)
+    details = models.JSONField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["vehicle", "number"], name="unique_vehicle_ticket")
+        ]
+        ordering = ["-updated_at", "id"]
+
+
+class Notification(models.Model):
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE)
+    event = models.CharField(max_length=16)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]

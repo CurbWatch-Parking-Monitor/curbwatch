@@ -1,0 +1,22 @@
+name: Mobile backend
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['backend/**', 'compose.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
+  pull_request:
+    paths: ['backend/**', 'compose.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the Compose stack with isolated fixtures
+        run: |
+          python3 backend/bootstrap.py
+          sh backend/test.sh

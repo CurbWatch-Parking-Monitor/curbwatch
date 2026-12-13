@@ -1,0 +1,62 @@
+# Running CurbWatch on your server
+
+Use Docker Compose v2 or newer and Python 3 for one-time key generation. Run commands at the repository root. Give this stack a separate checkout from the legacy edition.
+
+~~~sh
+python3 backend/bootstrap.py
+docker compose up --build -d --wait
+docker compose ps
+curl -fsS http://127.0.0.1:8086/health/
+curl -fsS http://127.0.0.1:8086/api/v1/cities/
+~~~
+
+Bootstrap refuses to overwrite an existing .env. Protect this file and back it up separately. The PostgreSQL and RabbitMQ passwords initialize their volumes only once. Changing .env alone will not rotate an existing database or broker credential.
+
+The one-shot init container runs migrations and seeds Syracuse from the bundled iOS data only if the city is missing. An exited init container with code 0 is expected. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
+
+## Server setup
+
+- Only the API binds to the host at 127.0.0.1 on PORT (default 8086). Add your hostname to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.
+- Put a TLS reverse proxy on the same host. Forward Host and overwrite X-Forwarded-Proto and X-Forwarded-For with the actual scheme and client address. The API expects one trusted proxy. Redirect HTTP to HTTPS, apply request limits at the proxy, and keep authorization headers and request bodies out of logs.
+- Create a staff account with `docker compose exec api python manage.py createsuperuser`. Use /admin/ over HTTPS for account administration and import status. Restrict admin access to trusted operators.
+- See the [mobile API](API.md) and the generated schema at /api/schema/. Signup works immediately. Before public launch plan for email verification, password recovery, account removal and the disclosures for location retention and third-party lookups.
+- Back up .env and the database to protected storage. Test a restore separately before upgrades. Database dumps include private locations and ticket history.
+
+~~~sh
+umask 077
+mkdir -p data
+docker compose exec -T db pg_dump -U postgres -Fc curbwatch > "data/curbwatch-$(date -u +%Y%m%dT%H%M%SZ).dump"
+~~~
+
+Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks`.
+
+## Scheduled jobs
+
+Both external connections default off. Change .env and recreate services with the same up command. One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
+
+| Setting | Effect when true |
+| --- | --- |
+| SYNC_PUBLIC | The imports worker fetches public records for registered cities when due, then daily after success. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
+| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. The checks worker queries the city's read-only portal approximately every 30 minutes after success. New and changed tickets produce private in-app notifications. |
+
+Run one checks worker with concurrency one for Syracuse request spacing. Keep checks off until the app presents explicit consent and confirms results. Syracuse searches by plate alone. The local state field cannot disambiguate matching plate numbers across states. The server does not verify vehicle ownership. The broker receives IDs and claim tokens only. No payment or push messaging service is connected.
+
+## Adding a city
+
+Start with a trusted, aggregate-only JSON file following the [synthetic example](examples/us-ca-example.json). For a local development stack, the example can be loaded without a rebuild.
+
+~~~sh
+docker compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api python manage.py import_city us-ca-example /input/us-ca-example.json
+~~~
+
+1. Use a stable code like `us-ca-example`, the corresponding two-letter suffix in the city name, an IANA time zone, attribution, inclusive coverage dates spanning 1–52 whole weeks and an offset-aware generation time. Check that the source actually covers all those dates.
+2. Include street names, block numbers, cross streets and flattened longitude/latitude line strings in WGS84. Each street name and number pair must be unique within a city. Omit ticket fields on unobserved blocks. Use category index/count pairs. Counts missing from a truncated source are reported as uncategorized.
+3. For each hour with activity, encode [slot, mask]. Monday midnight is slot 0, Sunday 23:00 is 167. Bit zero is that weekday's latest date on or before coverageEnd. Set a bit once for any number of tickets in that hour on that date. Keep full counts separately in tickets.
+4. Run import_city with the new code and file. The importer validates and swaps the city's blocks and snapshot in a transaction. It refuses older coverage. Saved parking uses an independent key and survives replacement.
+5. For automatic refresh, implement a trusted zero-argument adapter returning the same dictionary under [core/providers](core/providers/) and register the code in IMPORTERS. Register an optional plate checker independently in CHECKERS. Add synthetic tests for parsing, time conversion, source completeness and failure behavior. Rebuild after code changes.
+
+## Development
+
+Run `sh backend/test.sh` with .env present. It builds a random isolated Compose project, checks migrations and OpenAPI, exercises the bundled seed, runs Django tests on a temporary database and removes the test project's volumes. Its test override uses the database administrator only to provision the disposable test database. Never use the test override to serve the API. Public downloads and plate searches are disabled during tests.
+
+Python dependencies are locked in requirements.txt. Change requirements.in and run the uv compile command in the lockfile header to refresh it. Lint and format with `ruff check backend` and `ruff format --check backend`. Keep Rust optional until profiling identifies a CPU bottleneck.

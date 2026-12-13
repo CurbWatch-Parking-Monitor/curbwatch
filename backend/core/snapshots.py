@@ -1,0 +1,167 @@
+"""Validate a public aggregate completely before atomically replacing the active city."""
+
+import json
+import re
+from collections import Counter
+from datetime import date, datetime
+from hashlib import sha256
+from zoneinfo import ZoneInfo
+
+from django.contrib.gis.geos import LineString, MultiLineString
+from django.db import transaction
+from django.utils import timezone
+
+from .models import Block, City
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def pairs(entries, size, limit):
+    result = {}
+    for index, value in entries:
+        require(
+            type(index) is int
+            and 0 <= index < size
+            and index not in result
+            and type(value) is int
+            and 0 < value <= limit,
+            "Invalid index or count",
+        )
+        result[index] = value
+    return result
+
+
+def geometry(lines):
+    result = []
+    for line in lines:
+        require(len(line) >= 4 and len(line) % 2 == 0, "Invalid line")
+        points = list(zip(line[::2], line[1::2], strict=True))
+        require(all(-180 <= x <= 180 and -90 <= y <= 90 for x, y in points), "Invalid coordinates")
+        result.append(LineString(points))
+    require(result, "No street geometry")
+    return MultiLineString(*result, srid=4326)
+
+
+def prepare(code, data):
+    require(
+        re.fullmatch(r"us-[a-z]{2}-[a-z0-9]+(?:-[a-z0-9]+)*", code) and len(code) <= 50,
+        "Expected us-xx-city",
+    )
+    state = code.split("-")[1].upper()
+    require(
+        set(data)
+        == set(
+            "version city timeZone weeks coverageStart coverageEnd generatedAt attribution categories streets".split()
+        )
+        and data["version"] == 1,
+        "Expected a public v1 snapshot",
+    )
+    require(
+        data["city"].endswith(", " + state)
+        and isinstance(data["attribution"], str)
+        and data["attribution"].strip(),
+        "Missing attribution or wrong state",
+    )
+    ZoneInfo(data["timeZone"])
+    start, end = date.fromisoformat(data["coverageStart"]), date.fromisoformat(data["coverageEnd"])
+    generated = datetime.fromisoformat(data["generatedAt"])
+    weeks = data["weeks"]
+    require(
+        timezone.is_aware(generated)
+        and type(weeks) is int
+        and 1 <= weeks <= 52
+        and (end - start).days + 1 == weeks * 7,
+        "Invalid date coverage",
+    )
+    categories = data["categories"]
+    require(isinstance(categories, list), "Expected a category list")
+    require(
+        len(categories) == len(set(categories)) and all(isinstance(c, str) for c in categories),
+        "Invalid categories",
+    )
+    totals = Counter()
+    blocks = []
+    keys = set()
+    for street in data["streets"]:
+        require(set(street) == {"name", "blocks"} and street["name"].strip(), "Invalid street")
+        for b in street["blocks"]:
+            require(
+                set(b) <= set("block from to lines tickets fine cats slots".split()),
+                "Unexpected block data",
+            )
+            number = b["block"]
+            require(
+                type(number) is int and all(isinstance(b[x], str) for x in ("from", "to")),
+                "Invalid block",
+            )
+            key = sha256(f"{code}/{street['name'].casefold()}/{number}".encode()).hexdigest()[:32]
+            require(key not in keys, "Duplicate block")
+            keys.add(key)
+            tickets = b.get("tickets", 0)
+            require(
+                type(tickets) is int
+                and tickets >= 0
+                and (b.get("fine") is None or type(b["fine"]) is int),
+                "Invalid tickets",
+            )
+            slots = pairs(b.get("slots", []), 168, (1 << weeks) - 1)
+            counts = pairs(b.get("cats", []), len(categories), tickets)
+            require(
+                sum(counts.values()) <= tickets
+                and bool(slots) == bool(tickets)
+                and sum(mask.bit_count() for mask in slots.values()) <= tickets,
+                "Inconsistent ticket counts",
+            )
+            totals.update(counts)
+            blocks.append(
+                Block(
+                    city_id=code,
+                    key=key,
+                    street=street["name"],
+                    number=number,
+                    geometry=geometry(b["lines"]),
+                    tickets=tickets,
+                    slots=slots,
+                )
+            )
+    require(blocks, "Empty street collection")
+    total = sum(b.tickets for b in blocks)
+    summary = {
+        "blocks": len(blocks),
+        "tickets": total,
+        "categories": {name: totals[i] for i, name in enumerate(categories)},
+        "uncategorized": total - sum(totals.values()),
+        "attribution": data["attribution"],
+    }
+    raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    return dict(
+        state=state,
+        name=data["city"],
+        timezone=data["timeZone"],
+        coverage_start=start,
+        coverage_end=end,
+        weeks=weeks,
+        generated_at=generated,
+        revision=sha256(raw).hexdigest(),
+        summary=summary,
+        snapshot=raw,
+    ), blocks
+
+
+@transaction.atomic
+def publish(code, prepared, lease=None):
+    values, blocks = prepared
+    city = City.objects.select_for_update().defer("snapshot").filter(pk=code).first()
+    if lease and (city is None or city.lease != lease):
+        return False
+    if city:
+        require(values["coverage_end"] >= city.coverage_end, "Refusing older coverage")
+        if city.revision == values["revision"]:
+            return True
+    City.objects.update_or_create(code=code, defaults=values)
+    Block.objects.filter(city_id=code).delete()
+    Block.objects.bulk_create(blocks, batch_size=300)
+    return True

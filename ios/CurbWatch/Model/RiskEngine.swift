@@ -51,6 +51,12 @@ struct CityClock: Sendable {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
+    /// Advice about "this hour" always uses the current city clock hour.
+    /// Only a planned stay can skip a short partial hour.
+    func currentHour(at date: Date) -> HourWindow {
+        HourWindow(weekday: weekday(of: date), startHour: calendar.component(.hour, from: date), hourCount: 1)
+    }
+
     /// The hour slots a stay of `hours` starting at `date` really covers. An hour
     /// counts when the stay overlaps it by at least 15 minutes, so a 1-hour stay
     /// from 2:50 is judged on the 3 PM hour, and from 2:05 on the 2 PM hour.
@@ -93,6 +99,13 @@ struct CityClock: Sendable {
 
 extension CityRiskMap {
     var allDatesMask: UInt64 { weeks >= 64 ? .max : (UInt64(1) << UInt64(weeks)) - 1 }
+
+    /// The evidence threshold applies to the block across the complete
+    /// snapshot. A quiet window on an observed block still has a valid zero.
+    func activity(for block: StreetBlock, in window: HourWindow) -> RiskResult? {
+        guard block.ticketCount > 0, weeks >= 4 else { return nil }
+        return risk(for: block, in: window)
+    }
 
     /// Share of the last `weeks` same-weekday dates on which this block got at least
     /// one ticket during the window. Exact for multi-hour windows (no independence

@@ -29,6 +29,17 @@ final class LocationService {
         }
     }
 
+    /// A denial stops the stream. Returning from Settings must restart it, but
+    /// foregrounding alone should never trigger a new permission prompt.
+    func resumeIfAuthorized() {
+        refreshAuthorization()
+        if authorization == .allowed {
+            start()
+        } else if authorization == .denied {
+            stop()
+        }
+    }
+
     /// Starts updates. The first call shows the system permission prompt.
     func start() {
         guard updates == nil else { return }
@@ -37,12 +48,13 @@ final class LocationService {
         updates = Task { [weak self] in
             do {
                 for try await update in CLLocationUpdate.liveUpdates() {
-                    guard let self else { return }
+                    guard let self, !Task.isCancelled else { return }
                     self.handle(update)
                 }
             } catch {
-                self?.isRequesting = false
+                // A transient error must leave Locate free to retry.
             }
+            if !Task.isCancelled { self?.stop() }
         }
     }
 
@@ -51,6 +63,7 @@ final class LocationService {
         updates = nil
         session?.invalidate()
         session = nil
+        location = nil
         isRequesting = false
     }
 

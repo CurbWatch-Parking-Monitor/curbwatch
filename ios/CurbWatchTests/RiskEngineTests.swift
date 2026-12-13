@@ -13,20 +13,30 @@ import Testing
     }
 
     /// A one-block city whose newest complete day is Wednesday 9 Dec 2026.
-    private func city(masks: [Int: UInt64]) -> (CityRiskMap, StreetBlock) {
+    private func city(masks: [Int: UInt64], ticketCount: Int = 1, weeks: Int = 52) -> (CityRiskMap, StreetBlock) {
         var slots = [UInt64](repeating: 0, count: 168)
         for (slot, mask) in masks { slots[slot] = mask }
         let line = [CLLocationCoordinate2D(latitude: 43.04, longitude: -76.13), CLLocationCoordinate2D(latitude: 43.041, longitude: -76.13)]
         let block = StreetBlock(
             id: 0, streetID: 0, streetName: "Test St", number: 100, from: "A", to: "B",
-            lines: [line], ticketCount: 1, typicalFine: 30, topCategories: [], masks: slots
+            lines: [line], ticketCount: ticketCount, typicalFine: 30, topCategories: [], masks: slots
         )
         let map = CityRiskMap(
-            city: "Test", timeZone: timeZone, weeks: 52,
+            city: "Test", timeZone: timeZone, weeks: weeks,
             coverageStart: date(2025, 12, 11, 0), coverageEnd: date(2026, 12, 9, 0),
             attribution: "Test", blocks: [block], streets: [StreetEntry(id: 0, name: "Test St", blockIDs: [0])]
         )
         return (map, block)
+    }
+
+    @Test func noBlockHistoryDiffersFromAnEmptyHour() {
+        let window = HourWindow(weekday: 0, startHour: 9, hourCount: 1)
+        let (empty, unobserved) = city(masks: [:], ticketCount: 0)
+        #expect(empty.activity(for: unobserved, in: window) == nil)
+        let (short, limited) = city(masks: [10: 1], weeks: 3)
+        #expect(short.activity(for: limited, in: window) == nil)
+        let (map, observed) = city(masks: [10: 1], weeks: 4)
+        #expect(map.activity(for: observed, in: window)?.chance == 0)
     }
 
     @Test func coverageEndIsWednesday() {

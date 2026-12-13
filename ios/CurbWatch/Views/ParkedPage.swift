@@ -13,6 +13,11 @@ struct ParkedPage: View {
             header
         } content: {
             VStack(alignment: .leading, spacing: 22) {
+                if model.parking.historyUnavailable {
+                    Text("Couldn’t access parking history. Your change wasn’t saved. Try again or reopen CurbWatch.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
                 // As tall as the risk page's summary, so the panel keeps its size when
                 // you switch pages and the summary's last row meets the rail's foot.
                 FillHeight(minHeight: panel.summaryContentHeight) { summary }
@@ -66,7 +71,7 @@ struct ParkedPage: View {
         } else if model.focusedBlock != nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
-                Text("CurbWatch saves where you parked, counts down your stay and can remind you before it ends, or before tickets usually pick up on your block. It all stays on this iPhone.")
+                Text("Saving a spot keeps its location and times in your parking history on this iPhone. Ending a timer removes the pin and keeps the history.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -131,12 +136,16 @@ private struct ReadySummary: View {
                         Text(result.level.title)
                             .font(.headline)
                             .foregroundStyle(result.level.color)
-                        Text("Chance of a ticket for a \(model.stayHours.hoursText) stay")
+                        Text("Past ticket activity for a \(model.stayHours.hoursText) stay")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 }
                 .accessibilityElement(children: .combine)
+                Spacer(minLength: 18)
+            } else {
+                Text("Insufficient data for this block")
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 18)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -282,7 +291,7 @@ private struct ParkedSummary: View {
             if !isFull { panel.size = .full }
         } label: {
             HStack(spacing: 6) {
-                Text("Your stay, hour by hour")
+                Text(outlook.stay == nil ? "Stay details" : "Your stay, hour by hour")
                 Spacer()
                 if !isFull {
                     Text("More")
@@ -294,7 +303,7 @@ private struct ParkedSummary: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint(isFull ? "" : "Shows the hour-by-hour chart and more details")
+        .accessibilityHint(isFull ? "" : "Shows stay details and reminder settings")
     }
 }
 
@@ -306,21 +315,25 @@ private struct ParkedDetails: View {
         if let clock = model.clock {
             let block = outlook.block
             VStack(alignment: .leading, spacing: 16) {
-                HourlyRiskChart(
-                    points: model.hourlyRisk(for: block, highlighting: outlook.window),
-                    now: hoursSinceMidnight(clock),
-                    clock: clock
-                )
+                if outlook.stay != nil {
+                    HourlyRiskChart(
+                        points: model.hourlyRisk(for: block, highlighting: outlook.window),
+                        now: hoursSinceMidnight(clock),
+                        clock: clock
+                    )
+                }
                 TimelineView(.explicit([outlook.session.end])) { _ in
                     AdviceRow(advice: Advice(outlook: outlook, isOver: Date.now >= outlook.session.end, clock: clock))
                 }
-                FactRow {
-                    StayFact(percentText: outlook.stay.chance.percentText, color: outlook.stay.level.color)
-                    FineFact(dollars: block.typicalFine)
-                    CategoryFact(category: block.topCategories.first)
+                if let stay = outlook.stay {
+                    FactRow {
+                        StayFact(percentText: stay.chance.percentText, color: stay.level.color)
+                        FineFact(dollars: block.typicalFine)
+                        CategoryFact(category: block.topCategories.first)
+                    }
                 }
                 RemindersRow(model: model)
-                Text("Times and chances come from \(model.city?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
+                Text("Historical activity comes from \(model.city?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -351,6 +364,11 @@ private struct Advice {
             color = RiskLevel.high.color
             title = String(localized: "Your stay is over")
             detail = String(localized: "Move your car, or start your timer again if you're staying.")
+        } else if outlook.stay == nil {
+            symbol = "chart.bar"
+            color = .secondary
+            title = String(localized: "Insufficient data")
+            detail = String(localized: "There isn’t enough ticket history for this block. Check posted signs for current restrictions.")
         } else if let rise = outlook.rise {
             symbol = "chart.line.uptrend.xyaxis"
             color = rise.result.level.color

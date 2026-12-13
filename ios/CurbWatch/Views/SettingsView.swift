@@ -8,7 +8,6 @@ struct SettingsView: View {
     @Binding var visible: Bool
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
 
     private var transitionAnimation: Animation {
@@ -126,9 +125,6 @@ struct SettingsView: View {
                 guard !Task.isCancelled else { return }
                 withAnimation(transitionAnimation) { visible = true }
             }
-            .task(id: phase) {
-                if phase == .active { await model.parking.refreshAlerts() }
-            }
         }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
@@ -158,6 +154,9 @@ private struct DataDetails: View {
             }
             Section("Location") {
                 Text("Your phone uses your location to find your block. You can also tap a street to explore it.")
+            }
+            Section("Parking history") {
+                Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
                 Text("CurbWatch saves vehicles on this device. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")

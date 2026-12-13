@@ -3,9 +3,9 @@ import SwiftUI
 extension RiskLevel {
     var title: LocalizedStringResource {
         switch self {
-        case .low: "Low risk"
-        case .moderate: "Moderate risk"
-        case .high: "High risk"
+        case .low: "Low activity"
+        case .moderate: "Moderate activity"
+        case .high: "High activity"
         }
     }
 

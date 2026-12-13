@@ -27,7 +27,7 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
   than 60 m never pick a block on their own).
 - When it can't tell which block you're on (intersections, weak GPS), it lists the closest blocks
   with their risk and lets you pick.
-- Shows the chance of a ticket for your whole stay (1, 2, 4, 8 or 12 hours), today's hour-by-hour
+- Shows historical ticket activity for your whole stay (1, 2, 4, 8 or 12 hours), today's hour-by-hour
   pattern, a safer start time if there is one, typical fine and the most common violation.
 - Slide a finger along the hour-by-hour chart to move its line to any hour and read that hour's
   record (for example "Ticketed on 4 of the last 52 Saturdays"); tap Now to go back. Only a
@@ -35,7 +35,7 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
   keeps a fixed height, so nothing below moves while you slide.
 - The typical fine, the most common violation and the past year's tickets sit on cards shaped
   like what they are (`FactCards`): a torn receipt, a curbside sign in that rule's colour and a
-  perforated parking ticket; on Parked, the stay's chance sits under a meter's domed head. They
+  perforated parking ticket; on Parked, the historical rate sits under a meter's domed head. They
   share one height in a row, and stack when a card would be too narrow (small phones, larger
   text sizes).
 - Tap any street on the map, or search every Syracuse street. Pan or zoom and the streets around
@@ -62,7 +62,13 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
   same thing; tap it to open Parked.
 - Reminders (local notifications, asked for the first time you park): before ticketing picks up,
   15 minutes before your time is up, and when it's up. They can be turned off on the page.
-- The session stays on the phone (`UserDefaults`) and is forgotten a day after it ends.
+- SwiftData keeps each manually saved stay on this iPhone without automatic deletion. Extending
+  updates the planned duration. Restarting creates a new stay. Only **I've Left** records a
+  reported departure. An old pin is dismissed on launch or return a day after the timer ends.
+  Locations distinguish GPS fixes from block midpoints. Existing timers migrate from
+  `UserDefaults` with an unknown location source. There is no server upload or CloudKit sync.
+- Returning from Settings restarts permitted location updates and restores future reminders for
+  a running stay when notifications are re-enabled. Returning alone never asks for permission.
 
 ### Vehicles
 
@@ -113,9 +119,14 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
 
 `Tools/build_risk_snapshot.py` downloads the last 52 weeks of Syracuse's public parking tickets and
 the city's block-level street map, then stores, for every block and every weekday-hour, which of the
-last 52 same-weekday dates had at least one ticket (a 52-bit mask). The chance for a stay is:
+last 52 same-weekday dates had at least one ticket (a 52-bit mask). The historical activity rate for a stay is:
 
 > dates with at least one ticket on this block during those hours ÷ 52
+
+The percentage describes how often the block was ticketed. It cannot predict an individual
+driver’s odds. A block needs at least one mapped ticket in the snapshot and four comparable
+dates. A quiet hour on a block with history still shows 0%. Parking advice uses the current
+Syracuse clock hour even in its last few minutes. Planned stays use the overlap rule.
 
 It is the same measure as `backend/activity.py` (share of comparable dates with a ticket), but per
 block instead of per street, and exact for multi-hour stays. Levels use the backend's cutoffs:

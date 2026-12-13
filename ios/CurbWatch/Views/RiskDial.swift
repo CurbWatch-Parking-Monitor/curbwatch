@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A 270° gauge with the chance of a ticket in the middle.
+/// A 270° gauge with historical ticket activity in the middle.
 struct RiskDial: View {
     let chance: Double
     let level: RiskLevel
@@ -31,7 +31,7 @@ struct RiskDial: View {
                     .contentTransition(.numericText(value: chance))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
-                Text("chance")
+                Text("activity")
                     .font(.caption2.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
@@ -42,7 +42,7 @@ struct RiskDial: View {
         .frame(width: diameter, height: diameter)
         .animation(.spring(duration: 0.7, bounce: 0.18), value: chance)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Chance of a ticket")
+        .accessibilityLabel("Share of comparable days with tickets")
         .accessibilityValue(Text("\(chance.percentText), \(Text(level.title))"))
     }
 }

@@ -176,7 +176,7 @@ struct RiskHomeView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { cancelStreetFocus(); return }
             model.now = .now
-            model.location.refreshAuthorization()
+            Task { await model.resumeParking() }
             if panel.section == .vehicles { checkVehiclesIfStale() }
         }
     }

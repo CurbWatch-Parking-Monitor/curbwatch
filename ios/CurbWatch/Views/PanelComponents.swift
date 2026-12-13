@@ -382,6 +382,10 @@ struct BlockRow: View {
                         .font(.body.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(result.level.color)
+                } else {
+                    Text("Insufficient data")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 if let distance {
                     Text(Measurement(value: distance, unit: UnitLength.meters).formatted(.measurement(width: .abbreviated, usage: .road)))

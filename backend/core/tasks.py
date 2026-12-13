@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from .archive import synchronize
 from .models import City, Notification, Session, Ticket, Vehicle
+from .partitions import maintain_archive
 from .providers import CHECKERS, IMPORTERS
 
 log = logging.getLogger(__name__)
@@ -96,3 +97,8 @@ def refresh(queue, pk, claim):
         )
         # Remote payloads may include identifiers. Log only the exception type.
         log.error("%s job failed (%s), retry in %d min", queue, type(exc).__name__, delay)
+
+
+@shared_task
+def maintain_partitions():
+    maintain_archive()

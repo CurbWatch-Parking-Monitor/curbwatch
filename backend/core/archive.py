@@ -10,6 +10,7 @@ from django.utils import timezone
 from psycopg.types.json import Jsonb
 
 from .models import City, PublicViolation
+from .partitions import prepare_months
 from .providers import IMPORTERS
 from .snapshots import prepare, publish
 
@@ -30,26 +31,37 @@ def merge_feed(city, provider, stream):
                 if not isinstance(number, str) or not number.strip():
                     raise ValueError("Missing source ticket number")
                 copy.write_row((number, day, status, Jsonb(feature)))
+        cursor.execute("ANALYZE incoming")
+        prepare_months(cursor)
+        # The city row lock serializes syncs. The registry's unique key spans
+        # every partition, even when a corrected issue date crosses a month.
         cursor.execute(
             """
-            INSERT INTO core_publicviolation AS saved
-                (city_id,ticket_number,issued_on,status,feature,in_feed,first_seen,updated_at)
-            SELECT %s,number,issued_on,status,feature,true,now(),now() FROM incoming
-            ON CONFLICT (city_id,ticket_number) DO UPDATE
-            SET issued_on=excluded.issued_on,status=excluded.status,feature=excluded.feature,
-                in_feed=true,updated_at=now()
-            WHERE NOT saved.in_feed OR saved.feature IS DISTINCT FROM excluded.feature
+            INSERT INTO core_violationkey AS k (city_id, ticket_number, route)
+            SELECT %s, number, coalesce(issued_on, '-infinity'::date) FROM incoming
+            ON CONFLICT (city_id,ticket_number) DO UPDATE SET route=excluded.route
+            WHERE k.route IS DISTINCT FROM excluded.route
         """,
             [city.pk],
         )
-        # Retain removed source rows for audit without publishing withdrawn data.
         cursor.execute(
             """
-            UPDATE core_publicviolation AS saved SET in_feed=false,updated_at=now()
-            WHERE city_id=%s AND in_feed AND NOT EXISTS
-                (SELECT 1 FROM incoming WHERE number=saved.ticket_number)
+            MERGE INTO core_publicviolation AS saved
+            USING (
+                SELECT k.id, k.city_id, i.* FROM incoming i
+                JOIN core_violationkey k ON k.ticket_number=i.number AND k.city_id=%s
+            ) AS src ON saved.id=src.id AND saved.city_id=%s
+            WHEN MATCHED AND (NOT saved.in_feed OR saved.feature IS DISTINCT FROM src.feature
+                OR saved.issued_on IS DISTINCT FROM src.issued_on OR saved.status IS DISTINCT FROM src.status)
+                THEN UPDATE SET issued_on=src.issued_on,status=src.status,feature=src.feature,
+                    in_feed=true,updated_at=now()
+            WHEN NOT MATCHED BY TARGET THEN
+                INSERT (id,city_id,ticket_number,issued_on,status,feature,in_feed,first_seen,updated_at)
+                VALUES (src.id,src.city_id,src.number,src.issued_on,src.status,src.feature,true,now(),now())
+            WHEN NOT MATCHED BY SOURCE AND saved.city_id=%s AND saved.in_feed THEN
+                UPDATE SET in_feed=false,updated_at=now()
         """,
-            [city.pk],
+            [city.pk, city.pk, city.pk],
         )
         cursor.execute("DROP TABLE incoming")
 

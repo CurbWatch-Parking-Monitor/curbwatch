@@ -2,12 +2,13 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.archive import synchronize
 from core.models import Block, City, PublicViolation
+from core.partitions import maintain_archive
 from core.providers import syracuse
 from core.snapshots import prepare, publish
 from core.tasks import dispatch, refresh
@@ -129,3 +130,72 @@ class FullHistory(TestCase):
             refresh(*args)
         self.assertEqual(City.objects.get().failures, 0)
         self.assertIsNotNone(City.objects.get().last_success)
+
+    def test_date_correction_repartitions_without_changing_ticket_identity(self):
+        with mock_feed():
+            synchronize(CODE)
+        original = PublicViolation.objects.get(ticket_number="TEST-2")
+        unknown = PublicViolation.objects.get(ticket_number="TEST-9")
+        rows = records()
+        rows[1] = feature(2, "2025-12-31", "Void Approved")
+        rows[8] = feature(9, "2018-03-10", "Issued")
+        with mock_feed(rows):
+            synchronize(CODE)
+        original.refresh_from_db()
+        unknown.refresh_from_db()
+        self.assertEqual(str(original.issued_on), "2025-12-31")
+        self.assertEqual(str(unknown.issued_on), "2018-03-10")
+        self.assertEqual(PublicViolation.objects.count(), 9)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM core_publicviolation_default")
+            self.assertEqual(cursor.fetchone()[0], 0)
+        rows[1] = feature(2, None, "Void Approved")
+        with mock_feed(rows):
+            synchronize(CODE)
+        original.refresh_from_db()
+        self.assertIsNone(original.issued_on)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM core_publicviolation_default")
+            self.assertEqual(cursor.fetchall(), [(original.id,)])
+
+    def test_partition_policy_and_pruning(self):
+        maintain_archive()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+              SELECT (partition_interval::interval=interval '1 month'), premake,
+                     infinite_time_partitions,retention
+              FROM partman.part_config WHERE parent_table='public.core_publicviolation'
+            """)
+            self.assertEqual(cursor.fetchone(), (True, 4, True, None))
+            cursor.execute("SELECT current_date")
+            day = cursor.fetchone()[0]
+            cursor.execute(
+                "EXPLAIN SELECT feature FROM core_publicviolation WHERE issued_on = %s", [day]
+            )
+            plan = " ".join(line[0] for line in cursor)
+            self.assertIn(f"core_publicviolation_p{day:%Y%m}01", plan)
+            self.assertNotIn("Append", plan)
+
+    def test_same_ticket_numbers_across_cities_are_independent(self):
+        other = "us-ca-example"
+        publish(
+            other,
+            prepare(other, fixture() | {"city": "Example, CA", "timeZone": "America/Los_Angeles"}),
+        )
+        build = syracuse.build
+
+        def example_map(*args):
+            return build(*args) | {"city": "Example, CA", "timeZone": "America/Los_Angeles"}
+
+        with mock_feed():
+            with (
+                patch.dict("core.archive.IMPORTERS", {other: syracuse}),
+                patch.object(syracuse, "build", side_effect=example_map),
+            ):
+                synchronize(other)
+            synchronize(CODE)
+        with mock_feed([row for row in records() if row["attributes"]["ObjectId"] != 2]):
+            synchronize(CODE)
+        self.assertEqual(PublicViolation.objects.filter(ticket_number="TEST-2").count(), 2)
+        self.assertTrue(PublicViolation.objects.get(city_id=other, ticket_number="TEST-2").in_feed)
+        self.assertFalse(PublicViolation.objects.get(city_id=CODE, ticket_number="TEST-2").in_feed)

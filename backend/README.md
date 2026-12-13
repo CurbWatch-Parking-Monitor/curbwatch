@@ -12,7 +12,7 @@ curl -fsS http://127.0.0.1:8086/api/v1/cities/
 
 Bootstrap refuses to overwrite an existing .env. Protect this file and back it up separately. The PostgreSQL and RabbitMQ passwords initialize their volumes only once. Changing .env alone will not rotate an existing database or broker credential.
 
-The one-shot init container runs migrations and seeds Syracuse from the bundled iOS data only if the city is missing. An exited init container with code 0 is expected. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
+The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and seeds Syracuse from the bundled iOS map only if the city is missing. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
 
 ## Server setup
 
@@ -30,6 +30,18 @@ docker compose exec -T db pg_dump -U postgres -Fc curbwatch > "data/curbwatch-$(
 
 Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks`.
 
+### Upgrading an existing archive
+
+Take a database dump first. The first migration to monthly partitions copies the archive inside a transaction and needs space for both tables, indexes and write-ahead logs. Schedule a maintenance window because it locks the archive. Stop the old application containers before migrating to avoid running the old importer against the new table.
+
+~~~sh
+docker compose stop scheduler imports checks api
+docker compose up --build -d --wait
+docker compose logs extensions init
+~~~
+
+Keep the same project name and volume. To restore a dump into a fresh test instance, use an empty database created from template0 with the application role and extension files available. The PostGIS image preinstalls schemas in its default database that otherwise conflict with a full restore.
+
 ## Scheduled jobs
 
 Bootstrap enables daily public imports and leaves private vehicle monitoring off. Set SYNC_PUBLIC=false before startup for offline use. Existing .env files keep their previous settings. Change .env and recreate services with the same up command. One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
@@ -46,6 +58,30 @@ A new installation serves the bundled map while its first full sync runs. For an
 Syracuse reconciles the full [municipal feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) on every sync to catch corrections to older tickets. The archive stores each public feature, its geometry when supplied, issue day, status and stable municipal ticket number. That number is unique per city. Updates replace the latest feature in place. If the source withdraws a record, it stays in the archive with in_feed=false and drops out of future maps. No retention timer applies. The archive is independent of account-linked ticket lookups.
 
 Every status counts toward issuance activity, including dismissals, voids and approved appeals. The map uses the most recent 52 weeks ending the day before the newest reported issue date. Older tickets, unplaced locations, undated rows and partial-day data remain available in PostgreSQL. The API publishes only aggregate totals for this dataset. Check summary.history in the city response for coverage. Downloads complete before database locks are taken. A partial page, changed source revision, duplicate ticket number or rejected map rolls back the refresh.
+
+### Querying monthly partitions
+
+The PostgreSQL 17 image bundles [pg_partman](https://pgxn.org/dist/pg_partman/doc/pg_partman.html) 5.5.1. Celery Beat schedules daily maintenance on the imports queue. PostgreSQL keeps four months ready ahead of time. Imports also create missing calendar months before writing any historic or future-dated records. Only undated tickets need the default partition. Retention stays disabled.
+
+Query the parent table directly. Use the city code and a range on the original issued_on column so PostgreSQL can skip unrelated months. For example, this query returns all outcomes for October.
+
+~~~sql
+SELECT status, count(*)
+FROM core_publicviolation
+WHERE city_id = 'us-ny-syracuse' AND in_feed
+  AND issued_on >= DATE '2026-10-01' AND issued_on < DATE '2026-11-01'
+GROUP BY status;
+~~~
+
+PostgreSQL requires [unique constraints on a partitioned table](https://www.postgresql.org/docs/17/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-LIMITATIONS) to include the partition key. The unpartitioned core_violationkey registry assigns a stable ID to each city and ticket number. A deferred foreign key ties each feature to that ID and its current issue date. The importer can move a corrected record between months without changing its ID. Use sync_city for writes. The Django PublicViolation model is a read projection and its global uniqueness is enforced across these two tables.
+
+To check the schedule and routing, run the following in `docker compose exec db psql -U postgres -d curbwatch`.
+
+~~~sql
+SELECT partition_interval, premake, retention, maintenance_last_run
+FROM partman.part_config WHERE parent_table = 'public.core_publicviolation';
+SELECT count(*) AS misplaced FROM core_publicviolation_default WHERE issued_on IS NOT NULL;
+~~~
 
 ### Private ticket checks
 

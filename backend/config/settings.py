@@ -109,7 +109,12 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_SOFT_TIME_LIMIT = 1500
 CELERY_TASK_TIME_LIMIT = 1560
 CELERY_BEAT_SCHEDULE = {
-    "dispatch": {"task": "core.tasks.dispatch", "schedule": 60.0, "options": {"expires": 55}}
+    "archive-partitions": {
+        "task": "core.tasks.maintain_partitions",
+        "schedule": 86400.0,
+        "options": {"queue": "imports", "expires": 86400},
+    },
+    "dispatch": {"task": "core.tasks.dispatch", "schedule": 60.0, "options": {"expires": 55}},
 }
 SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "false").lower() == "true"
 ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "false").lower() == "true"

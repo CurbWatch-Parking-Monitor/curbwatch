@@ -22,12 +22,15 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-frontend/node_modules/
-frontend/dist/
+node_modules/
+
+# Generated files left by the retired web app
 frontend/public/ocr/
 frontend/public/icons/
 frontend/src/ocr-assets.json
 frontend/src/plate-states.json
+frontend/public/licenses/
+
 # Infrastructure state may contain secrets
 **/.terraform/
 *.tfstate*
@@ -39,4 +42,3 @@ frontend/src/plate-states.json
 .DS_Store
 .idea/
 .vscode/
-frontend/public/licenses/

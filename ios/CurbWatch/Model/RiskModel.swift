@@ -1,0 +1,372 @@
+import CoreLocation
+import Foundation
+import Observation
+
+/// Everything the Risk screen shows: which block you're on and how likely a ticket is.
+@MainActor
+@Observable
+final class RiskModel {
+    enum Phase: Equatable {
+        case loading
+        case failed
+        case needsPermission
+        case denied
+        case locating
+        /// Location works, but no covered block is nearby.
+        case outside
+        /// Several blocks are about equally close; ask which one.
+        case choosing([BlockCandidate])
+        case result(StreetBlock)
+    }
+
+    struct HourRisk: Identifiable {
+        let hour: Int
+        /// The record for this one hour on today's weekday.
+        let result: RiskResult
+        let isInStay: Bool
+        var chance: Double { result.chance }
+        var level: RiskLevel { result.level }
+        var id: Int { hour }
+    }
+
+    struct BetterTime {
+        let start: Date
+        let result: RiskResult
+    }
+
+    /// What the ticket record says about your parking session.
+    struct ParkingOutlook {
+        let session: ParkingSession
+        let block: StreetBlock
+        /// The hours the stay covers.
+        let window: HourWindow
+        /// Chance of a ticket over the whole stay.
+        let stay: RiskResult?
+        /// The hour you're in, while the stay is running.
+        let current: RiskResult?
+        /// The first hour still ahead when ticketing clearly picks up.
+        let rise: RiskRise?
+    }
+
+    struct MapSegment: Identifiable {
+        let id: String
+        let coordinates: [CLLocationCoordinate2D]
+        let level: RiskLevel
+        let hasHistory: Bool
+        let isFocused: Bool
+        /// Part of the street open in the panel.
+        let isOnStreet: Bool
+        /// Where the ticket open in the panel was written.
+        let isTicketPlace: Bool
+    }
+
+    static let stayOptions = [1, 2, 4, 8, 12]
+    /// GPS fixes worse than this are never trusted to pick a block on their own.
+    static let maxTrustedAccuracy = 60.0
+
+    let location = LocationService()
+    let parking = ParkingStore()
+    #if DEBUG
+    /// Saved vehicles and their tickets (sample ones with `-CWVehiclesDemo`; see `VehiclesDemo`).
+    let garage = VehiclesDemo.store() ?? VehicleStore()
+    #else
+    /// Saved vehicles and their tickets.
+    let garage = VehicleStore()
+    #endif
+    var stayHours = 2
+    var now = Date.now
+    private(set) var city: CityRiskMap?
+    /// City-wide patterns for the search page, built with the city.
+    private(set) var insights: CityInsights?
+    /// Places ticket locations on the city's streets; built with the city.
+    private(set) var ticketLocator: TicketLocator?
+    private(set) var didFailToLoad = false
+    private(set) var nearby: [BlockCandidate] = []
+    private(set) var manualBlockID: Int?
+    /// Where the person was when they picked a block by hand. Walking well away
+    /// from it hands control back to GPS.
+    @ObservationIgnored private var manualAnchor: CLLocation?
+
+    init() {
+        location.onUpdate = { [weak self] location in self?.locationChanged(location) }
+    }
+
+    // MARK: - Loading
+
+    func load() async {
+        guard city == nil else { return }
+        do {
+            let (city, locator, insights) = try await Task.detached(priority: .userInitiated) {
+                let city = try CityRiskMap.loadBundled()
+                return (city, TicketLocator(city: city), CityInsights(city: city))
+            }.value
+            self.city = city
+            self.insights = insights
+            ticketLocator = locator
+        } catch {
+            didFailToLoad = true
+            return
+        }
+        if let current = location.location { locationChanged(current) }
+        await resumeParking()
+    }
+
+    func resumeParking() async {
+        parking.dismissOldPin()
+        location.resumeIfAuthorized()
+        if location.authorization != .allowed { nearby = [] }
+        guard city != nil else { return }
+        await parking.refreshAlerts {
+            self.parkingReminders()
+        }
+    }
+
+    // MARK: - What to show
+
+    var phase: Phase {
+        guard let city else { return didFailToLoad ? .failed : .loading }
+        if let manualBlockID { return .result(city.blocks[manualBlockID]) }
+        switch location.authorization {
+        case .denied: return .denied
+        case .notDetermined: return location.isRequesting ? .locating : .needsPermission
+        case .allowed: break
+        }
+        guard let current = location.location else { return .locating }
+        let radius = Self.matchRadius(for: current)
+        let close = nearby.filter { $0.distance <= radius }
+        guard let best = close.first else { return .outside }
+        if Self.isConfident(close, accuracy: current.horizontalAccuracy) { return .result(best.block) }
+        return .choosing(Array(close.prefix(4)))
+    }
+
+    var isFollowingLocation: Bool { manualBlockID == nil }
+
+    /// True when the block shown is where you are: found by GPS, or picked from
+    /// the blocks right around you (rather than looked up somewhere else).
+    var isShowingYourBlock: Bool {
+        guard let manualBlockID else { return location.authorization == .allowed }
+        return nearby.contains { $0.block.id == manualBlockID && $0.distance <= 120 }
+    }
+
+    var focusedBlock: StreetBlock? {
+        if case .result(let block) = phase { block } else { nil }
+    }
+
+    var clock: CityClock? { city.map { CityClock(timeZone: $0.timeZone) } }
+
+    var stayWindow: HourWindow? { clock?.window(startingAt: now, hours: stayHours) }
+
+    func risk(for block: StreetBlock) -> RiskResult? {
+        guard let city, let stayWindow else { return nil }
+        return city.activity(for: block, in: stayWindow)
+    }
+
+    /// Other blocks close to you, for a quick "not this one?" switch.
+    var alternatives: [BlockCandidate] {
+        guard isFollowingLocation, let focused = focusedBlock else { return [] }
+        return Array(nearby.filter { $0.block.id != focused.id && $0.distance <= 120 }.prefix(3))
+    }
+
+    /// One-hour risk for every hour of today, highlighting the hours of `window`,
+    /// or of the stay you're planning.
+    func hourlyRisk(for block: StreetBlock, highlighting window: HourWindow? = nil) -> [HourRisk] {
+        guard let city, let clock, let stayWindow = window ?? stayWindow else { return [] }
+        let today = clock.weekday(of: now)
+        return (0..<24).map { hour in
+            let result = city.risk(for: block, in: HourWindow(weekday: today, startHour: hour, hourCount: 1))
+            let offset = (hour - stayWindow.startHour + 24) % 24
+            let inStay = stayWindow.weekday == today && hour >= stayWindow.startHour
+                && offset < stayWindow.hourCount
+            return HourRisk(hour: hour, result: result, isInStay: inStay)
+        }
+    }
+
+    /// A start time in the next 8 hours that makes the same stay clearly safer.
+    func betterTime(for block: StreetBlock) -> BetterTime? {
+        guard let city, let clock, let current = risk(for: block) else { return nil }
+        let hourStart = clock.calendar.dateInterval(of: .hour, for: now)?.start ?? now
+        var best: BetterTime?
+        for hoursLater in 1...8 {
+            guard let start = clock.calendar.date(byAdding: .hour, value: hoursLater, to: hourStart) else { continue }
+            let result = city.risk(for: block, in: clock.window(startingAt: start, hours: stayHours))
+            if result.chance < (best?.result.chance ?? current.chance) {
+                best = BetterTime(start: start, result: result)
+            }
+        }
+        guard let best, current.chance - best.result.chance >= 0.1 else { return nil }
+        return best
+    }
+
+    /// The most blocks the map draws at once, the ones nearest the middle of the
+    /// view first. Every line is its own map overlay, and MapKit slows down and
+    /// balloons in memory with many more than this.
+    static let maxMapBlocks = 200
+    /// Zoomed out wider than this (in degrees of longitude), streets are too small
+    /// to read, so the map shows only your block. Syracuse is about 0.12° across.
+    static let maxStreetMapSpan = 0.3
+
+    /// Map lines for the blocks in `area`, or, before the map has reported what it
+    /// shows, for the blocks around you, coloured by their risk for this stay. Your
+    /// block, every block of `street` and the blocks of `ticket`'s place are always
+    /// included. Only blocks the data covers are drawn.
+    func mapSegments(in area: MapArea?, street: StreetEntry? = nil, ticket: TicketPlace? = nil) -> [MapSegment] {
+        guard let city, let stayWindow else { return [] }
+        var blocks: [StreetBlock] = []
+        if let area {
+            blocks = area.longitudeSpan > Self.maxStreetMapSpan ? [] : city.blocks(in: area, limit: Self.maxMapBlocks)
+        } else if let center = focusedBlock?.center ?? location.location?.coordinate {
+            blocks = city.candidates(near: center, within: 450).map(\.block)
+        }
+        let focusedID = focusedBlock?.id
+        let streetIDs = Set(street?.blockIDs ?? [])
+        let ticketIDs = ticket?.highlightedBlockIDs ?? []
+        var shown = Set(blocks.map(\.id))
+        for id in (street?.blockIDs ?? []) + ticketIDs + [focusedID].compactMap(\.self) where shown.insert(id).inserted {
+            blocks.append(city.blocks[id])
+        }
+        let ticketSet = Set(ticketIDs)
+        return blocks.flatMap { block in
+            let activity = city.activity(for: block, in: stayWindow)
+            return block.lines.enumerated().map { index, line in
+                MapSegment(
+                    id: "\(block.id)-\(index)", coordinates: line, level: activity?.level ?? .low,
+                    hasHistory: activity != nil, isFocused: block.id == focusedID,
+                    isOnStreet: streetIDs.contains(block.id), isTicketPlace: ticketSet.contains(block.id)
+                )
+            }
+        }
+    }
+
+    // MARK: - Vehicles
+
+    /// Where a saved ticket was written, on the city's streets.
+    func place(for ticket: SavedTicket) -> TicketPlace {
+        ticketLocator?.place(for: ticket.locationName) ?? .unplaced
+    }
+
+    // MARK: - Parking
+
+    /// The block you parked on.
+    var parkedBlock: StreetBlock? {
+        guard let city, let id = parking.session?.blockID, city.blocks.indices.contains(id) else { return nil }
+        return city.blocks[id]
+    }
+
+    var parkingOutlook: ParkingOutlook? {
+        guard let city, let clock, let session = parking.session, let block = parkedBlock else { return nil }
+        let window = clock.window(startingAt: session.start, hours: session.hours)
+        let isRunning = (session.start..<session.end).contains(now)
+        return ParkingOutlook(
+            session: session,
+            block: block,
+            window: window,
+            stay: city.activity(for: block, in: window),
+            current: isRunning ? city.activity(for: block, in: clock.currentHour(at: now)) : nil,
+            rise: city.riskRise(for: block, from: max(now, session.start), to: session.end, clock: clock)
+        )
+    }
+
+    /// Starts a session on the block shown, for the stay picked. The car's pin goes
+    /// where you are when GPS puts you on that block, otherwise mid-block.
+    func parkHere() {
+        guard let block = focusedBlock else { return }
+        var spot = block.center
+        var source = ParkingSession.Source.blockCenter
+        if let here = location.location, here.horizontalAccuracy >= 0, here.horizontalAccuracy <= Self.maxTrustedAccuracy,
+           nearby.contains(where: { $0.block.id == block.id && $0.distance <= 75 }) {
+            spot = here.coordinate
+            source = .gps
+        }
+        now = .now
+        startParking(ParkingSession(
+            blockID: block.id, start: now, hours: stayHours, latitude: spot.latitude, longitude: spot.longitude,
+            source: source
+        ))
+    }
+
+    /// Starts the same stay again from now, in the same spot.
+    func restartParking() {
+        guard var session = parking.session else { return }
+        now = .now
+        session.start = now
+        startParking(session)
+    }
+
+    func extendParking() {
+        parking.extend(byHours: 1)
+        scheduleParkingReminders()
+    }
+
+    func leaveParking() {
+        parking.leave()
+    }
+
+    func setParkingReminders(_ on: Bool) {
+        parking.setRemindersOn(on)
+        if on { scheduleParkingReminders() }
+    }
+
+    private func startParking(_ session: ParkingSession) {
+        parking.park(session)
+        scheduleParkingReminders()
+    }
+
+    private func scheduleParkingReminders() {
+        parking.schedule(parkingReminders())
+    }
+
+    private func parkingReminders() -> [ParkingReminder] {
+        guard let city, let clock, let session = parking.session, let block = parkedBlock else { return [] }
+        return ParkingReminders.make(for: session, block: block, city: city, clock: clock, now: .now)
+    }
+
+    // MARK: - Actions
+
+    func requestLocation() {
+        location.start()
+    }
+
+    func select(_ block: StreetBlock) {
+        manualBlockID = block.id
+        manualAnchor = location.location
+    }
+
+    /// Tapping the map checks the block under your finger.
+    func selectBlock(near coordinate: CLLocationCoordinate2D) -> Int? {
+        guard let candidate = city?.candidates(near: coordinate, within: 40).first else { return nil }
+        select(candidate.block)
+        return candidate.block.id
+    }
+
+    func followLocation() {
+        manualBlockID = nil
+        manualAnchor = nil
+        if location.authorization != .denied { location.start() }
+    }
+
+    func exploreBusiestBlock() {
+        guard let block = city?.busiestBlock else { return }
+        manualBlockID = block.id
+        manualAnchor = nil
+    }
+
+    private func locationChanged(_ current: CLLocation) {
+        guard let city else { return }
+        nearby = city.candidates(near: current.coordinate, within: 250)
+        if let manualAnchor, current.distance(from: manualAnchor) > 250 {
+            manualBlockID = nil
+            self.manualAnchor = nil
+        }
+    }
+
+    static func matchRadius(for location: CLLocation) -> Double {
+        location.horizontalAccuracy <= maxTrustedAccuracy ? 75 : min(200, location.horizontalAccuracy * 1.5)
+    }
+
+    /// Confident when the fix is precise and the runner-up block is clearly farther.
+    static func isConfident(_ candidates: [BlockCandidate], accuracy: Double) -> Bool {
+        guard accuracy >= 0, accuracy <= maxTrustedAccuracy, let first = candidates.first else { return false }
+        guard candidates.count > 1 else { return true }
+        return candidates[1].distance - first.distance > max(12, accuracy / 2)
+    }
+}

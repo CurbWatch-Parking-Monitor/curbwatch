@@ -1,0 +1,282 @@
+import CoreLocation
+import Foundation
+import Observation
+import UserNotifications
+
+/// Where and when you parked, and how long you meant to stay.
+struct ParkingSession: Codable, Equatable, Sendable {
+    var blockID: Int
+    var start: Date
+    var hours: Int
+    /// Where the car is: your GPS fix when you parked, or the block's middle.
+    var latitude: Double
+    var longitude: Double
+    enum Source: String, Codable, Sendable { case gps, blockCenter }
+    /// Nil on timers migrated from the first build, which did not record this.
+    var source: Source? = nil
+
+    var end: Date { start.addingTimeInterval(TimeInterval(hours) * 3600) }
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
+
+    /// The longest stay you can add hours up to.
+    static let maxHours = 24
+}
+
+/// The first hour of a stay when ticketing on a block clearly picks up.
+struct RiskRise: Equatable, Sendable {
+    let start: Date
+    /// The record for that one hour.
+    let result: RiskResult
+}
+
+/// A local notification about a parking session.
+struct ParkingReminder: Equatable, Sendable {
+    let id: String
+    let date: Date
+    let title: String
+    let body: String
+}
+
+extension CityRiskMap {
+    /// The first whole hour after the one `from` falls in, and before `end`, when this
+    /// block's ticketing is at least moderate and a level above the hour `from` is in.
+    /// An hour counts only if the stay covers at least 15 minutes of it.
+    func riskRise(for block: StreetBlock, from: Date, to end: Date, clock: CityClock) -> RiskRise? {
+        let calendar = clock.calendar
+        guard var start = calendar.dateInterval(of: .hour, for: from)?.start else { return nil }
+        guard let baseline = activity(for: block, in: clock.currentHour(at: from))?.level else { return nil }
+        while true {
+            guard let next = calendar.date(byAdding: .hour, value: 1, to: start) else { return nil }
+            start = next
+            guard start.addingTimeInterval(15 * 60) <= end else { return nil }
+            let result = risk(for: block, in: clock.currentHour(at: start))
+            if result.level > baseline, result.level >= .moderate {
+                return RiskRise(start: start, result: result)
+            }
+        }
+    }
+}
+
+enum ParkingReminders {
+    static let ids = ["parking.rise", "parking.ending", "parking.ended"]
+
+    /// Reminders still ahead of `now`: before ticketing picks up, 15 minutes before
+    /// the stay ends, and when it ends.
+    static func make(
+        for session: ParkingSession, block: StreetBlock, city: CityRiskMap, clock: CityClock, now: Date
+    ) -> [ParkingReminder] {
+        var time = Date.FormatStyle(date: .omitted, time: .shortened)
+        time.timeZone = clock.calendar.timeZone
+        let street = block.streetName
+        let stay = session.hours.hoursText
+        var reminders: [ParkingReminder] = []
+        if let rise = city.riskRise(for: block, from: max(now, session.start), to: session.end, clock: clock) {
+            let days = clock.weekdayName(rise.result.window.weekday) + "s"
+            reminders.append(ParkingReminder(
+                id: "parking.rise",
+                date: rise.start.addingTimeInterval(-15 * 60),
+                title: String(localized: "Tickets pick up soon on \(street)"),
+                body: String(localized: "This block was ticketed around \(rise.start.formatted(time)) on \(rise.result.ticketedDays) of the last \(rise.result.comparableDays) \(days). Think about moving your car.")
+            ))
+        }
+        reminders.append(ParkingReminder(
+            id: "parking.ending",
+            date: session.end.addingTimeInterval(-15 * 60),
+            title: String(localized: "15 minutes left on \(street)"),
+            body: String(localized: "Your \(stay) stay ends at \(session.end.formatted(time)).")
+        ))
+        reminders.append(ParkingReminder(
+            id: "parking.ended",
+            date: session.end,
+            title: String(localized: "Your time's up on \(street)"),
+            body: String(localized: "Your \(stay) stay is over. Move your car to avoid a ticket.")
+        ))
+        return reminders.filter { $0.date > now }
+    }
+}
+
+/// Your current parking session, kept on this iPhone, and its reminders.
+@MainActor
+@Observable
+final class ParkingStore {
+    enum Alerts: Equatable { case unknown, allowed, denied }
+
+    private(set) var session: ParkingSession?
+    private(set) var remindersOn: Bool
+    private(set) var alerts: Alerts = .unknown
+
+    private(set) var historyUnavailable = false
+    @ObservationIgnored private var history: ParkingHistory?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let notifications: any ParkingNotifications
+    @ObservationIgnored private var scheduleRevision = 0
+    private static let sessionKey = "parking.session"
+    private static let remindersKey = "parking.reminders"
+
+    init(
+        defaults: UserDefaults = .standard, notifications: (any ParkingNotifications)? = nil,
+        openHistory: @MainActor () throws -> ParkingHistory = { try ParkingHistory() }
+    ) {
+        self.notifications = notifications ?? LocalParkingNotifications()
+        self.defaults = defaults
+        remindersOn = defaults.object(forKey: Self.remindersKey) as? Bool ?? true
+        do {
+            let database = try openHistory()
+            history = database
+            var saved = try database.current()?.session
+            if let data = defaults.data(forKey: Self.sessionKey) {
+                // Migrate before expiring the pin. A launch interrupted after save
+                // can safely repeat this step without creating a second record.
+                if saved == nil {
+                    let legacy = try JSONDecoder().decode(ParkingSession.self, from: data)
+                    try database.start(legacy)
+                    saved = legacy
+                }
+                defaults.removeObject(forKey: Self.sessionKey)
+            }
+            session = saved
+            dismissOldPin()
+        } catch {
+            history = nil
+            historyUnavailable = true
+        }
+    }
+
+    private func persist(_ change: (ParkingHistory) throws -> Void) -> Bool {
+        guard let history else { return false }
+        do {
+            try change(history)
+            historyUnavailable = false
+            return true
+        } catch {
+            historyUnavailable = true
+            return false
+        }
+    }
+
+    func park(_ new: ParkingSession) {
+        guard persist({ try $0.start(new) }) else { return }
+        session = new
+    }
+
+    func extend(byHours hours: Int) {
+        guard var current = session else { return }
+        current.hours = min(current.hours + hours, ParkingSession.maxHours)
+        guard persist({ try $0.update(hours: current.hours) }) else { return }
+        session = current
+    }
+
+    func leave() {
+        guard session != nil, persist({ try $0.update(leftAt: .now) }) else { return }
+        session = nil
+        cancelReminders()
+    }
+
+    func dismissOldPin(now: Date = .now) {
+        guard let session, session.end.addingTimeInterval(24 * 3600) <= now,
+              persist({ try $0.update(dismiss: true) }) else { return }
+        self.session = nil
+        cancelReminders()
+    }
+
+    func setRemindersOn(_ on: Bool) {
+        remindersOn = on
+        defaults.set(on, forKey: Self.remindersKey)
+        if !on { cancelReminders() }
+    }
+
+    /// Called on launch and return from Settings. Rebuild only future reminders
+    /// for the current stay. Never prompt just because the app became active.
+    func refreshAlerts(reminders: () -> [ParkingReminder]) async {
+        let status = await notifications.status()
+        // Read the session and preferences after the await in case either changed.
+        let previous = alerts
+        alerts = status
+        guard status != previous else { return }
+        if status == .allowed, remindersOn, let session, session.end > .now {
+            schedule(reminders())
+        } else if status == .denied {
+            cancelReminders()
+        }
+    }
+
+    func schedule(_ reminders: [ParkingReminder]) {
+        scheduleRevision &+= 1
+        guard remindersOn, session != nil, !reminders.isEmpty, alerts != .denied else {
+            notifications.replace(with: [])
+            return
+        }
+        if alerts == .allowed {
+            notifications.replace(with: reminders)
+        } else {
+            notifications.replace(with: [])
+            let revision = scheduleRevision
+            Task {
+                let granted = await notifications.requestAccess()
+                guard revision == scheduleRevision else { return }
+                alerts = granted ? .allowed : .denied
+                if granted { notifications.replace(with: reminders) }
+            }
+        }
+    }
+
+    private func cancelReminders() {
+        scheduleRevision &+= 1
+        notifications.replace(with: [])
+    }
+}
+
+@MainActor
+protocol ParkingNotifications {
+    func status() async -> ParkingStore.Alerts
+    func requestAccess() async -> Bool
+    func replace(with reminders: [ParkingReminder])
+}
+
+@MainActor
+private struct LocalParkingNotifications: ParkingNotifications {
+    private let center = UNUserNotificationCenter.current()
+
+    init() {
+        center.delegate = NotificationPresenter.shared
+    }
+
+    func status() async -> ParkingStore.Alerts {
+        let settings = await center.notificationSettings()
+        return switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: .allowed
+        case .denied: .denied
+        default: .unknown
+        }
+    }
+
+    func requestAccess() async -> Bool {
+        (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+    }
+
+    func replace(with reminders: [ParkingReminder]) {
+        center.removePendingNotificationRequests(withIdentifiers: ParkingReminders.ids)
+        for reminder in reminders {
+            let delay = reminder.date.timeIntervalSinceNow
+            guard delay > 1 else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = reminder.title
+            content.body = reminder.body
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+            let request = UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
+            center.add(request, withCompletionHandler: nil)
+        }
+    }
+}
+
+/// Shows parking reminders as banners even while CurbWatch is open.
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    static let shared = NotificationPresenter()
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+}

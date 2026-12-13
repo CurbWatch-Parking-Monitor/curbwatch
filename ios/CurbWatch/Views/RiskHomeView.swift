@@ -1,0 +1,502 @@
+import MapKit
+import SwiftUI
+
+/// The main screen: a full-screen map with the panel over it.
+///
+/// The panel is a system sheet that never goes away. On a narrow screen (iPhone,
+/// folded iPhone Duo) it floats at the bottom with the rail (Risk, Parked, locate,
+/// search) on its bottom-trailing corner, hidden while the panel is collapsed so the
+/// map is clear. On a wide one (unfolded iPhone Duo) it floats along the leading edge
+/// and the rail floats in the map's bottom-trailing corner. The rail has a layer of
+/// its own above the sheet, so it never moves while the panel does. Drag the panel down to see more of
+/// the map, up for every detail, exactly like Apple Maps. Folding keeps all state.
+struct RiskHomeView: View {
+    @State private var model = RiskModel()
+    @AppStorage("mapAppearance") private var mapAppearance = MapAppearance.curbWatch
+    @State private var panel = PanelModel()
+    @State private var camera: MapCameraPosition = .region(.syracuse)
+    /// The map was moved to show a street or your car, so it goes back to your
+    /// block after.
+    @State private var isMapAway = false
+    @State private var liveCamera = CameraHolder()
+    @State private var streetFocus: StreetFocus?
+    @State private var railOverlay = RailOverlay()
+    @State private var showsSettings = false
+    @State private var settingsVisible = false
+    @State private var profile = ProfileStore()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            let screen = ScreenLayout(proxy)
+            let insets = mapInsets(on: screen)
+            ZStack(alignment: .bottomTrailing) {
+                RiskMapView(
+                    model: model, camera: $camera, appearance: mapAppearance,
+                    street: panel.openStreet, ticket: openTicketPlace,
+                    car: model.parking.session?.coordinate, onCarTap: { panel.showSection(.parked) },
+                    onCameraChange: { liveCamera.camera = $0 }
+                ) { coordinate in
+                    if let id = model.selectBlock(near: coordinate) {
+                        isMapAway = false
+                        streetFocus = StreetFocus(blockID: id)
+                    }
+                    panel.returnHome()
+                }
+                .gesture(ObserveTouch(action: cancelStreetFocus))
+                .safeAreaPadding(insets)
+                // During a fold, the window, status area and sheet update in
+                // separate passes. Don't cross-fade the map through those
+                // intermediate layouts. Camera moves keep their own animation.
+                .transaction(value: screen.window) { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+                .transaction(value: insets) { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
+            // While the panel is collapsed, your stay's countdown floats in the top
+            // corner; opening the panel shows it there instead.
+            .overlay(alignment: isPanelAtBottom(on: screen) ? .topLeading : .topTrailing) {
+                parkingCountdown(on: screen)
+            }
+            // Lay out in window coordinates: the map runs edge to edge, and the
+            // buttons are placed against the real screen corners.
+            .ignoresSafeArea()
+            .onChange(of: screen.profileFrame, initial: true) { _, frame in
+                panel.profileFrame = frame
+            }
+            .onChange(of: summaryLimit(on: screen), initial: true) { _, limit in
+                panel.maxSummaryHeight = limit
+            }
+            .onChange(of: isPanelAtBottom(on: screen), initial: true) { _, atBottom in
+                panel.peekTuck = atBottom ? Self.bottomPanelTuck : 0
+                panel.hasRail = atBottom
+            }
+            // A narrow screen has no map beside the list, so opening a street shows it
+            // on the map above the panel (the panel keeps its height).
+            .onChange(of: panel.openStreet) { _, street in
+                if let street, isPanelAtBottom(on: screen) {
+                    show(street)
+                } else if street == nil, isMapAway, panel.openTicket == nil {
+                    recenter()
+                }
+            }
+        }
+        // The keyboard belongs to the panel; the map must not move for it.
+        .ignoresSafeArea(.keyboard)
+        // The rail gets a layer of its own above the panel's sheet.
+        .background {
+            WindowReader { window in
+                railOverlay.attach(to: window, content: RailLayer(
+                    model: model, panel: panel, overlay: railOverlay, profile: profile,
+                    settingsVisible: $settingsVisible, onLocate: locate
+                ) {
+                    guard !showsSettings else { return }
+                    cancelStreetFocus()
+                    railOverlay.setCovered(true)
+                    setSettingsPresented(true)
+                })
+            }
+        }
+        .sheet(isPresented: .constant(true)) {
+            RiskPanel(model: model, panel: panel, onLocate: locate, onShowCar: showCar) { place in
+                showPlace(place, lowersPanel: true)
+            }
+                .gesture(ObserveTouch(action: cancelStreetFocus))
+                .presentationDetents(panel.detents, selection: $panel.detent)
+                // The map stays live and undimmed at every height, as in Maps.
+                .presentationBackgroundInteraction(.enabled(upThrough: .large))
+                // Once expanded, let the scroll view handle both edges. The
+                // header and grabber remain available for changing sheet height.
+                .presentationContentInteraction(panelResizes ? .resizes : .scrolls)
+                .presentationDragIndicator(.visible)
+                .presentationBackground { PanelBackdrop() }
+                .background {
+                    PanelSheetGlass(generation: panel.detentGeneration, size: panel.size, resizes: panelResizes, colorScheme: colorScheme)
+                }
+                .interactiveDismissDisabled()
+                .modifier(LeadingPanelPlacement())
+                .fullScreenCover(isPresented: $showsSettings, onDismiss: {
+                    settingsVisible = false
+                    railOverlay.setCovered(false)
+                }) {
+                    SettingsView(model: model, profile: profile, appearance: $mapAppearance,
+                                 visible: $settingsVisible) {
+                        setSettingsPresented(false)
+                    }
+                    .presentationBackground(.clear)
+                }
+        }
+        .task {
+            await model.load()
+            #if DEBUG
+            VehiclesDemo.open(in: panel)
+            #endif
+        }
+        .task { await keepTime() }
+        .task(id: streetFocus?.id) {
+            if let streetFocus { await focusStreet(streetFocus) }
+        }
+        .onChange(of: model.focusedBlock?.id) { _, id in
+            // A direct map tap updates the panel and highlight immediately.
+            if let streetFocus, streetFocus.blockID == id { return }
+            streetFocus = nil
+            recenter()
+        }
+        .onChange(of: panel.page) { _, page in
+            if page != .home { cancelStreetFocus() }
+        }
+        // The Parked section shows your car, moving the map only if the car is out
+        // of view; leaving it, or the spot, comes back to you.
+        .onChange(of: panel.section) { _, section in
+            if section != .risk { cancelStreetFocus() }
+            if section == .parked, let car = model.parking.session?.coordinate, !isInView(car) {
+                showCar()
+            } else if section == .risk, isMapAway {
+                recenter()
+            } else if section == .vehicles {
+                checkVehiclesIfStale()
+            }
+        }
+        // Opening a ticket shows where it was written. Going back leaves the map where
+        // it is, ready for the next ticket; leaving Vehicles for Risk comes back to you.
+        .onChange(of: panel.openTicket) { _, ref in
+            if ref != nil, let place = openTicketPlace { showPlace(place) }
+        }
+        .onChange(of: model.parking.session == nil) { _, isGone in
+            if isGone, isMapAway { recenter() }
+        }
+        .onChange(of: model.location.location == nil) {
+            if model.isFollowingLocation { recenter() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { cancelStreetFocus(); return }
+            model.now = .now
+            Task { await model.resumeParking() }
+            if panel.section == .vehicles { checkVehiclesIfStale() }
+        }
+    }
+
+    /// The cover itself must not slide the close control away from the avatar.
+    /// Settings animates its contents over the live map in both directions.
+    private func setSettingsPresented(_ presented: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { showsSettings = presented }
+    }
+
+    private func parkingCountdown(on screen: ScreenLayout) -> some View {
+        let session = panel.size == .peek ? model.parking.session : nil
+        let narrow = isPanelAtBottom(on: screen)
+        return ZStack {
+            if let session {
+                ParkingTimerChip(session: session, timeZone: model.clock?.calendar.timeZone) {
+                    panel.showSection(.parked)
+                }
+                .padding(.top, narrow ? max(screen.safe.top, 12) + 6 : screen.profileFrame.minY)
+                .padding(.leading, max(screen.safe.leading, mapInsets(on: screen).leading) + 16)
+                .padding(.trailing, narrow ? max(screen.safe.trailing, screen.column.width) + 16
+                                           : screen.window.width - screen.profileFrame.minX + 10)
+                .transition(.blurReplace.combined(with: .scale(0.85, anchor: .topLeading)))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: session == nil)
+    }
+
+    /// Whether dragging the panel's content resizes it (risk and parked pages) or scrolls
+    /// it (lists).
+    private var panelResizes: Bool {
+        guard panel.size != .full else { return false }
+        return switch panel.section {
+        case .risk: panel.page == .home
+        case .parked: true
+        case .vehicles: panel.vehiclePage == .list
+        }
+    }
+
+    /// Where the ticket open in the panel was written.
+    private var openTicketPlace: TicketPlace? {
+        guard let ref = panel.openTicket, let ticket = model.garage.ticket(ref) else { return nil }
+        return model.place(for: ticket)
+    }
+
+    /// Checks saved vehicles that haven't been checked for a while, when Vehicles opens or
+    /// the app comes back to it. Not tied to a view, so leaving the page doesn't stop it.
+    private func checkVehiclesIfStale() {
+        let garage = model.garage
+        Task { await garage.refreshIfStale() }
+    }
+
+    /// How much shorter the collapsed panel is along the bottom of a narrow screen;
+    /// see `PanelModel.peekTuck`. Just short enough that iOS shows it as the compact
+    /// floating bar, as it does on the wide screen, with no empty band under the header.
+    private static let bottomPanelTuck: CGFloat = 8
+
+    /// True when the panel spans the bottom of the screen rather than its leading side.
+    private func isPanelAtBottom(on screen: ScreenLayout) -> Bool {
+        let width = panel.placement.width
+        guard width > 0 else { return screen.window.width < screen.window.height }
+        return width > screen.window.width * 0.7
+    }
+
+    /// Keeps the map's centre, logo and legal link in the part you can see.
+    ///
+    /// Use resting dimensions, never the moving edge of the sheet. A collapsed
+    /// side panel only covers the bottom corner, leaving the left map interactive.
+    private func mapInsets(on screen: ScreenLayout) -> EdgeInsets {
+        if isPanelAtBottom(on: screen) {
+            let limit = summaryLimit(on: screen)
+            // Centre the street blade in the exposed map. Use the resting
+            // summary height so dragging the sheet doesn't move the street.
+            let cover = mapAppearance == .classic ? limit : min(limit, panel.summaryHeight + 16)
+            let summaryCover = cover + screen.safe.bottom + 8
+            return EdgeInsets(top: screen.safe.top, leading: 0, bottom: summaryCover, trailing: 0)
+        }
+        if panel.size == .peek {
+            return EdgeInsets(top: screen.safe.top, leading: 0,
+                              bottom: panel.peekHeight + screen.safe.bottom + 8, trailing: 0)
+        }
+        let leading = panel.placement.maxX > 0 ? panel.placement.maxX + 8 : 0
+        return EdgeInsets(top: screen.safe.top, leading: leading, bottom: screen.safe.bottom, trailing: 0)
+    }
+
+    /// On a narrow screen the summary leaves a band of map at the top.
+    private func summaryLimit(on screen: ScreenLayout) -> CGFloat {
+        let window = screen.window
+        guard isPanelAtBottom(on: screen) else { return (window.height * 0.7).rounded() }
+        let panelBottomInset = screen.safe.bottom + 8
+        return (window.height - screen.summaryCeiling - 12 - panelBottomInset).rounded()
+    }
+
+    private struct StreetFocus: Identifiable {
+        // Each tap gets its own delay, even on the same block.
+        let id = UUID()
+        let blockID: Int
+    }
+
+    /// Drive just this move in small steps so a touch can hand control straight
+    /// back to MapKit, with no outstanding camera animation to finish.
+    private func focusStreet(_ request: StreetFocus) async {
+        try? await Task.sleep(for: .seconds(10), tolerance: .milliseconds(30))
+        guard !Task.isCancelled, streetFocus?.id == request.id,
+              let block = model.focusedBlock, block.id == request.blockID,
+              let start = liveCamera.camera else { return }
+
+        let clock = ContinuousClock()
+        let began = clock.now
+        let origin = start.centerCoordinate
+        let target = block.center
+        let heading = start.heading > 180 ? start.heading - 360 : start.heading
+        while !Task.isCancelled, streetFocus?.id == request.id {
+            let t = min(1, (clock.now - began) / .milliseconds(1100))
+            let progress = t * t * (3 - 2 * t)
+            let center = CLLocationCoordinate2D(
+                latitude: origin.latitude + (target.latitude - origin.latitude) * progress,
+                longitude: origin.longitude + (target.longitude - origin.longitude) * progress
+            )
+            camera = .camera(MapCamera(
+                centerCoordinate: center, distance: start.distance + (1100 - start.distance) * progress,
+                heading: heading * (1 - progress), pitch: start.pitch + (35 - start.pitch) * progress
+            ))
+            if t == 1 {
+                streetFocus = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(16), tolerance: .milliseconds(1))
+        }
+    }
+
+    private func cancelStreetFocus() {
+        streetFocus = nil
+    }
+
+    private func locate() {
+        streetFocus = nil
+        model.followLocation()
+        if panel.section == .risk { panel.returnHome() }
+        recenter()
+    }
+
+    /// Pans to your car at the usual zoom and tilt, so the map only slides.
+    private func showCar() {
+        guard let car = model.parking.session?.coordinate else { return }
+        isMapAway = true
+        withAnimation(.smooth(duration: 1.1)) {
+            camera = .camera(MapCamera(centerCoordinate: car, distance: 1100, heading: 0, pitch: 35))
+        }
+    }
+
+    /// True when `coordinate` is near the middle of the map as it rests now.
+    private func isInView(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        guard let resting = liveCamera.camera else { return false }
+        let center = resting.centerCoordinate
+        let distance = CLLocation(latitude: center.latitude, longitude: center.longitude)
+            .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+        return distance < resting.distance * 0.35
+    }
+
+    /// Shows where a ticket was written: its corner, its block or its whole street. From
+    /// Show on Map, a panel pulled all the way up comes down to its middle height first.
+    private func showPlace(_ place: TicketPlace, lowersPanel: Bool = false) {
+        if lowersPanel, place.isMappable, panel.size == .full { panel.size = .summary }
+        switch place {
+        case .corner(_, _, let point):
+            isMapAway = true
+            withAnimation(.smooth(duration: 1.1)) {
+                camera = .camera(MapCamera(centerCoordinate: point, distance: 900, heading: 0, pitch: 35))
+            }
+        case .block(let block):
+            fit([block])
+        case .street(let street):
+            show(street)
+        case .unplaced:
+            break
+        }
+    }
+
+    /// Fits every block of `street` in the part of the map you can see.
+    private func show(_ street: StreetEntry) {
+        guard let city = model.city else { return }
+        fit(street.blockIDs.map { city.blocks[$0] })
+    }
+
+    /// Fits `blocks` in the part of the map you can see.
+    private func fit(_ blocks: [StreetBlock]) {
+        let points = blocks.flatMap { $0.lines.joined() }.map(MKMapPoint.init)
+        guard let first = points.first else { return }
+        var rect = MKMapRect(origin: first, size: MKMapSize())
+        for point in points.dropFirst() {
+            rect = rect.union(MKMapRect(origin: point, size: MKMapSize()))
+        }
+        // A margin around it, and never closer in than a couple of blocks.
+        let margin = max(rect.width, rect.height) * 0.12 + 150 * MKMapPointsPerMeterAtLatitude(first.coordinate.latitude)
+        isMapAway = true
+        withAnimation(.smooth(duration: 1.1)) {
+            camera = .rect(rect.insetBy(dx: -margin, dy: -margin))
+        }
+    }
+
+    private func recenter() {
+        isMapAway = false
+        guard let target = model.focusedBlock?.center ?? model.location.location?.coordinate else { return }
+        withAnimation(.smooth(duration: 1.1)) {
+            camera = .camera(MapCamera(centerCoordinate: target, distance: 1100, heading: 0, pitch: 35))
+        }
+    }
+
+    /// Risk depends on the hour, so keep "now" fresh while the screen is open.
+    private func keepTime() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(30))
+            model.now = .now
+        }
+    }
+}
+
+/// Observe touch-down without claiming the touch from MapKit or the panel.
+private struct ObserveTouch: UIGestureRecognizerRepresentable {
+    let action: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
+        let tap = UITapGestureRecognizer()
+        tap.delegate = context.coordinator
+        return tap
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UITapGestureRecognizer, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var action: (() -> Void)?
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            action?()
+            return false
+        }
+    }
+}
+
+/// Holds the live camera without making the screen redraw on every frame.
+private final class CameraHolder {
+    var camera: MapCamera?
+}
+
+/// The window's real shape, including hardware in its corners.
+struct ScreenLayout {
+    let window: CGSize
+    let safe: EdgeInsets
+    /// A camera-and-status column in the top-trailing corner, like the iPhone Duo's;
+    /// zero when there isn't one.
+    let column: CGSize
+
+    init(_ proxy: GeometryProxy) {
+        let safe = proxy.safeAreaInsets
+        self.safe = safe
+        window = CGSize(
+            width: proxy.size.width + safe.leading + safe.trailing,
+            height: proxy.size.height + safe.top + safe.bottom
+        )
+        // A rounded screen corner reports a square inset; the column is taller than wide.
+        let corner = proxy.containerCornerInsets.topTrailing
+        column = corner.height > corner.width + 8 ? corner : .zero
+    }
+
+    /// On a narrow screen the summary stops this far below the top, leaving a band
+    /// of map under the status bar or the camera column.
+    var summaryCeiling: CGFloat {
+        (column == .zero ? safe.top + 8 : column.height + 10) + 97
+    }
+
+    /// The floating rail lines up under the camera column when there is one.
+    var railTrailing: CGFloat {
+        column == .zero ? safe.trailing + 16 : max(12, (column.width - PanelRail.width) / 2)
+    }
+
+    var profileFrame: CGRect {
+        // On both Duo displays, the native navigation controls occupy a
+        // 48-point glass circle directly below the status column.
+        if column != .zero {
+            let diameter: CGFloat = 48
+            return CGRect(x: window.width - diameter - 24, y: column.height,
+                          width: diameter, height: diameter)
+        }
+        let top = safe.top + 16
+        let besideRail = top + 44 + 10 > window.height - railBottom - PanelRail.height
+        let shift = besideRail ? PanelRail.width + 10 : 0
+        return CGRect(x: window.width - railTrailing - PanelRail.width / 2 - 22 - shift,
+                      y: top, width: 44, height: 44)
+    }
+
+    var railBottom: CGFloat { max(safe.bottom, 12) + 8 }
+}
+
+/// On a wide screen, float the panel along the leading edge at a comfortable
+/// reading width instead of stretching it across the map.
+private struct LeadingPanelPlacement: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content
+                .presentationPlacement(.leading)
+                .presentationSizing(PanelSizing())
+        } else {
+            content
+        }
+    }
+}
+
+private struct PanelSizing: PresentationSizing {
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        ProposedViewSize(width: 390, height: nil)
+    }
+}
+
+#Preview {
+    RiskHomeView()
+}

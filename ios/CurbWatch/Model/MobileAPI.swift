@@ -3,7 +3,7 @@ import Foundation
 /// Keep credentials and coordinates on the configured HTTPS origin, even on redirects.
 private final class MobileRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
-        _ session: URLSession, task: URLSession, willPerformHTTPRedirection response: HTTPURLResponse,
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? { nil }
 }

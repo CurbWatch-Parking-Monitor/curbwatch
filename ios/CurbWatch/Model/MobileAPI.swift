@@ -43,8 +43,11 @@ struct MobileAPI: Sendable {
     }
 
     @discardableResult
-    func send(_ path: String, method: String = "POST", token: String? = nil, body: Data? = nil) async throws -> Data {
-        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+    func send(_ path: String, method: String = "POST", token: String? = nil, body: Data? = nil,
+              query: [URLQueryItem] = []) async throws -> Data {
+        var url = Self.base.appendingPathComponent(path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -92,4 +95,11 @@ struct MobileAPI: Sendable {
         let area = try JSONDecoder().decode(Area.self, from: data)
         return (try area.map(), area.code, area.truncated)
     }
+}
+
+/// Never include a saved plate or VIN in an external URL.
+enum DCTicketServices {
+    static let code = "us-dc-washington"
+    static let lookup = URL(string: "https://prodpci.etimspayments.com/pbw/include/dc_parking/input.jsp?ticketType=P")!
+    static let alerts = URL(string: "https://dmv.dc.gov/service/registration-ticket-alert-service-tas")!
 }

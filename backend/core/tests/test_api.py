@@ -307,7 +307,7 @@ class CityTests(APITestCase):
             with patch.dict(
                 "core.tasks.CHECKERS",
                 {
-                    CODE: lambda _plate, amount=amount: [
+                    CODE: lambda _plate, state=None, amount=amount: [
                         {"ticket_number": "SYN1", "balance": amount}
                     ]
                 },

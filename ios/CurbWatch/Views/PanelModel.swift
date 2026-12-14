@@ -167,6 +167,18 @@ final class PanelModel {
     // Moving between pages never changes the panel's height: it stays where you left
     // it until you drag it, tap More or start typing.
 
+    /// Search results reference block indices in a particular nearby snapshot.
+    func resetMapSelection() {
+        if case .street = page { page = .home }
+        query = ""
+        insightSlot = nil
+        showsCityFirst = false
+    }
+
+    func resetVehicleSelection() {
+        vehiclePage = .list
+    }
+
     func openSearch(cityFirst: Bool = false) {
         showsCityFirst = cityFirst
         if cityFirst {

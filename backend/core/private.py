@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Block, City, Notification, Stay, Ticket, Vehicle
-from .providers import CHECKERS
+from .providers import enabled_checkers, new_york_city, nyc_finance, washington_dc
 from .public import Coordinates, Timestamp
 
 
@@ -109,12 +109,14 @@ class VehicleData(serializers.ModelSerializer):
             "city",
             "plate",
             "state",
+            "license_type",
+            "source_updated_at",
             "confirmed",
             "confirmed_at",
             "last_success",
             "failures",
         ]
-        read_only_fields = ["last_success", "failures"]
+        read_only_fields = ["last_success", "failures", "source_updated_at"]
 
     def validate_plate(self, plate):
         value = re.sub(r"[\s-]", "", plate.upper())
@@ -123,8 +125,21 @@ class VehicleData(serializers.ModelSerializer):
         return value
 
     def validate(self, data):
-        if not settings.ENABLE_CHECKS or data["city"].pk not in CHECKERS:
+        if not settings.ENABLE_CHECKS or data["city"].pk not in enabled_checkers():
             raise serializers.ValidationError({"city": "Ticket checks unavailable."})
+        kind = data.get("license_type", "").upper()
+        if data["city"].pk == new_york_city.CODE:
+            if kind not in nyc_finance.LICENSE_TYPES:
+                raise serializers.ValidationError({"license_type": "Select an NYC license type."})
+            if data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(
+                data["plate"]
+            ):
+                raise serializers.ValidationError(
+                    {"plate": "Check the registration state and plate."}
+                )
+        elif kind:
+            raise serializers.ValidationError({"license_type": "Only used for NYC."})
+        data["license_type"] = kind
         data.pop("confirmed")
         return data
 
@@ -147,6 +162,42 @@ class Vehicles(generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+
+class GarageRegistration(serializers.Serializer):
+    plate = serializers.CharField(max_length=18)
+    state = serializers.ChoiceField(choices=sorted(nyc_finance.STATES))
+    license_type = serializers.CharField(max_length=3, required=False)
+    confirmed = ExplicitConsent()
+
+
+class GarageMonitoring(APIView):
+    """One signed-in save authorizes the named garage cities. Retrying preserves history."""
+
+    throttle_scope = "vehicles"
+
+    @extend_schema(request=GarageRegistration, responses={200: VehicleData(many=True)})
+    @transaction.atomic
+    def post(self, request):
+        registration = GarageRegistration(data=request.data)
+        registration.is_valid(raise_exception=True)
+        fields = registration.validated_data
+        # Do not silently enroll drivers in future cities outside the save disclosure.
+        supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE}
+        enabled = supported.intersection(enabled_checkers()) if settings.ENABLE_CHECKS else set()
+        cities = City.objects.filter(pk__in=enabled).order_by("pk").values_list("pk", flat=True)
+        vehicles = []
+        for code in cities:
+            payload = dict(fields, city=code)
+            if code != new_york_city.CODE:
+                payload.pop("license_type", None)
+            entry = VehicleData(data=payload)
+            entry.is_valid(raise_exception=True)
+            vehicle, _ = Vehicle.objects.get_or_create(user=request.user, **entry.validated_data)
+            vehicles.append(vehicle)
+        if not vehicles:
+            raise serializers.ValidationError({"city": "Ticket monitoring is unavailable."})
+        return Response(VehicleData(vehicles, many=True).data)
 
 
 class StopMonitoring(generics.DestroyAPIView):

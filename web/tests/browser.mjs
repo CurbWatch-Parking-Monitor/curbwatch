@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import assert from "node:assert/strict";
 let lookups = 0;
+let signedIn = false;
+let enrollments = 0;
 const fixture = {
   tickets: [
     {
@@ -19,13 +21,34 @@ const fixture = {
 };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/api/v1/web/vehicles/garage/") {
+    assert.equal(req.headers["x-curbwatch-owner"], "71");
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    assert.deepEqual(JSON.parse(body), {
+      plate: "NEW731",
+      state: "PA",
+      license_type: "COM",
+      confirmed: true,
+    });
+    enrollments++;
+    res.setHeader("Content-Type", "application/json");
+    if (enrollments === 1) {
+      res.statusCode = 503;
+      return res.end(JSON.stringify({ detail: "Retry enrollment" }));
+    }
+    return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
+  }
   if (path === "/api/v1/web/lookup/") {
     let body = "";
     for await (const chunk of req) body += chunk;
-    assert.deepEqual(JSON.parse(body), { plate: "TEST482", confirmed: true });
+    assert.deepEqual(JSON.parse(body), {
+      plate: signedIn ? "NEW731" : "TEST482",
+      confirmed: true,
+    });
     lookups++;
     res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify(fixture));
+    return res.end(JSON.stringify(signedIn ? { tickets: [] } : fixture));
   }
   if (path === "/api/v1/cities/") {
     res.setHeader("Content-Type", "application/json");
@@ -34,7 +57,18 @@ const server = createServer(async (req, res) => {
   if (path === "/api/v1/web/bootstrap/") {
     res.setHeader("Content-Type", "application/json");
     return res.end(
-      JSON.stringify({ user: null, push_key: "", ticket_push: false }),
+      JSON.stringify({
+        user: signedIn
+          ? {
+              id: 71,
+              first_name: "Test",
+              last_name: "Driver",
+              email: "garage@example.invalid",
+            }
+          : null,
+        push_key: "",
+        ticket_push: false,
+      }),
     );
   }
   try {
@@ -273,6 +307,26 @@ try {
   await click("Vehicles");
   await page.locator(".cardrow").first().waitFor();
   assert.equal(lookups, 1);
+  if (!process.env.PWA_URL) {
+    assert.equal(enrollments, 0);
+    signedIn = true;
+    await page.reload();
+    await page.locator(".cardrow").first().waitFor();
+    await click("Add");
+    await page.getByLabel("Plate number").fill("new-731");
+    await page.getByLabel("Registration state").selectOption("PA");
+    await page.getByLabel("NYC license type").selectOption("COM");
+    await page.getByRole("checkbox").check();
+    await click("Check, save and monitor");
+    await see("No tickets found. Confirm that NEW731 is correct.");
+    assert.equal(enrollments, 0);
+    await click("Confirm, save and monitor");
+    await see("Retry enrollment");
+    await click("Confirm, save and monitor");
+    await see("No tickets on record.");
+    assert.equal(enrollments, 2);
+    assert.equal(lookups, 2);
+  }
   const paths = await page.evaluate(async () =>
     Promise.all(
       (await (await caches.open((await caches.keys())[0])).keys()).map(

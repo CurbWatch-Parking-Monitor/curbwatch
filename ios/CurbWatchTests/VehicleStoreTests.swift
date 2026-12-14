@@ -624,6 +624,42 @@ import Testing
         #expect(!draft.canSave)
     }
 
+    @Test func signedInSaveMonitorsBothKindsAndRetriesWithoutAnotherLookup() async throws {
+        for kind in Vehicle.Kind.allCases {
+            let store = makeStore()
+            await portal.always("TEST123", .success([]))
+            let draft = VehicleDraft(kind: kind, plate: "test-123")
+            draft.state = PlateState(code: "PA")
+            draft.licenseType = "COM"
+            await draft.runCheck(in: store)
+            do {
+                _ = try await draft.saveAndMonitor(in: store) { _ in
+                    Issue.record("Unconfirmed empty lookup reached enrollment")
+                }
+                Issue.record("Accepted an unconfirmed plate")
+            } catch {
+                #expect((error as? VehicleStoreError) == .noTicketsNotConfirmed)
+            }
+            draft.confirmedNoTickets = true
+            do {
+                _ = try await draft.saveAndMonitor(in: store) { _ in throw URLError(.timedOut) }
+                Issue.record("Saved after enrollment failed")
+            } catch {
+                #expect((error as? URLError)?.code == .timedOut)
+            }
+            #expect(store.vehicles.isEmpty)
+            #expect(!draft.saving)
+            let saved = try await draft.saveAndMonitor(in: store) { request in
+                #expect(request.plate == "TEST123")
+                #expect(request.state == "PA")
+                #expect(request.license_type == "COM")
+                #expect(request.confirmed)
+            }
+            #expect(saved.plate == "TEST123")
+            #expect(store.vehicles.count == 1)
+        }
+    }
+
     @Test func savesThroughTheStore() async throws {
         let store = makeStore()
         await portal.always("TEST123", .success([Support.ticket("A1")]))

@@ -127,8 +127,10 @@ CELERY_BEAT_SCHEDULE = {
     },
     "dispatch": {"task": "core.tasks.dispatch", "schedule": 60.0, "options": {"expires": 55}},
 }
-SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "false").lower() == "true"
-ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "false").lower() == "true"
+SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "true").lower() == "true"
+ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "true").lower() == "true"
+ENABLE_NYC_CHECKS = os.getenv("ENABLE_NYC_CHECKS", "true").lower() == "true"
+ENABLE_DC_CHECKS = os.getenv("ENABLE_DC_CHECKS", "true").lower() == "true"
 
 # Only the delivery worker receives the actual provider credentials.
 MAIL_ENABLED = os.getenv("MAIL_ENABLED", "false").lower() == "true"

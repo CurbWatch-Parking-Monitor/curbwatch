@@ -15,6 +15,10 @@ import { Store, Car, Ticket, merge, owed, paid, message } from "./store";
 import { City, DC, NYC, SYR, money, locateTicket, hr } from "./risk.ts";
 import { normalizePlate } from "./candidates.js";
 
+export const licenseTypes =
+  "PAS COM OMT OMS SRF APP MOT ORG IRP TRC LMB OMR CMB MED SPO PSD OML".split(
+    " ",
+  );
 export const states =
   "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI".split(
     " ",
@@ -51,6 +55,9 @@ export class Garage {
   page = "list";
   local = false;
   states = states;
+  types = licenseTypes;
+  license = "PAS";
+  pendingLookup?: { plate: string; tickets: Ticket[]; checked: number };
   services = services;
   money = money;
   dc = DC;
@@ -121,6 +128,8 @@ export class Garage {
     this.error = "";
   }
   addPage() {
+    this.license = "PAS";
+    this.pendingLookup = undefined;
     this.plate = "";
     this.name = "";
     this.confirmed = false;
@@ -149,28 +158,56 @@ export class Garage {
       this.error = "This plate is already in Vehicles.";
       return;
     }
+    const owner = this.store.user?.id;
+    const state = this.state,
+      license_type = this.license;
     this.busy = true;
     this.error = "";
     try {
       const verified =
         this.emptyPlate === plate && Date.now() - this.checked < 600000;
-      const tickets = verified ? [] : await this.lookup(plate);
+      // Keep the completed lookup for retries if enrollment fails.
+      const cached = this.pendingLookup;
+      const tickets =
+        cached?.plate === plate && Date.now() - cached.checked < 600000
+          ? cached.tickets
+          : await this.lookup(plate);
+      if (
+        this.destroyed ||
+        this.page !== "add" ||
+        normalizePlate(this.plate) !== plate
+      )
+        return;
+      if (owner !== this.store.user?.id) {
+        this.confirmed = false;
+        throw Error("Account changed. Confirm the plate again.");
+      }
+      if (tickets !== cached?.tickets)
+        this.pendingLookup = { plate, tickets, checked: Date.now() };
       if (!verified && !tickets.length) {
         this.emptyPlate = plate;
         this.checked = Date.now();
         return;
       }
-      if (this.destroyed || this.page !== "add") return;
       const c = {
         plate,
         name: this.name.trim(),
-        state: this.state,
+        state,
         tickets: merge([], tickets),
         checked: Date.now(),
         success: Date.now(),
       };
+      if (owner !== undefined) {
+        await this.store.private("vehicles/garage/", "POST", {
+          plate,
+          state,
+          license_type,
+          confirmed: true,
+        });
+      }
       await this.store.garage(plate, c);
-      this.detail(c);
+      this.pendingLookup = undefined;
+      if (!this.destroyed && this.page === "add") this.detail(c);
     } catch (e) {
       this.error = message(e);
     } finally {

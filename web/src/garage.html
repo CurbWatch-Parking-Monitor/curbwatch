@@ -28,7 +28,7 @@
       </p>
     }
   </div>
-  @if (page === "list" && localGarage) {
+  @if (page === "list") {
     <button class="soft" [disabled]="busy" (click)="addPage()">Add</button>
   }
 </header>
@@ -44,7 +44,7 @@
           NYC ticket history
         </button>
       }
-      <p>Check the official services below or enroll in account monitoring.</p>
+      <p>Add a vehicle while signed in to start automatic ticket monitoring.</p>
       <button class="row" (click)="local = true; refresh(true)">
         View Syracuse vehicles <cw-icon name="right" />
       </button>
@@ -137,8 +137,7 @@
   }
   @if (page === "detail" && car; as c) {
     <div class="plate large">
-      <small>{{ c.state === "NY" ? "New York" : c.state }}</small
-      >{{ c.plate
+      <small>{{ c.state === "NY" ? "New York" : c.state }}</small>{{ c.plate
       }}<small>{{ c.state === "NY" ? "Empire State" : c.state }}</small>
     </div>
     <h2>{{ money(owed(c)) }} owed · {{ money(paid(c)) }} paid</h2>
@@ -167,18 +166,42 @@
       >Vehicle name (optional)<input [(ngModel)]="name" maxlength="80"
     /></label>
     <label
-      >Registration state<select [(ngModel)]="state">
+      >Registration state<select [(ngModel)]="state" [disabled]="busy">
         @for (s of states; track s) {
           <option>{{ s }}</option>
         }
       </select></label
     >
     @if (page === "add") {
+      @if (store.user) {
+        <label
+          >NYC license type
+          <select [(ngModel)]="license" [disabled]="busy">
+            @for (type of types; track type) {
+              <option [value]="type">
+                {{
+                  type === "PAS"
+                    ? "PAS · Passenger"
+                    : type === "COM"
+                      ? "COM ·
+        Commercial"
+                      : type
+                }}
+              </option>
+            }
+          </select>
+        </label>
+        <p class="fine">
+          Saving starts account monitoring in Syracuse, Washington, DC and New
+          York City where available. Check that the license type matches your
+          registration. Manage checks in Settings → Ticket monitoring.
+        </p>
+      }
       <label class="agree"
-        ><input type="checkbox" [(ngModel)]="confirmed" />I’m authorized to
-        check this plate. CurbWatch sends the plate to Syracuse when I add it,
-        refresh or open Vehicles after an hour. Syracuse matches by plate
-        alone.</label
+        ><input type="checkbox" [(ngModel)]="confirmed" [disabled]="busy" />I’m
+        authorized to {{ store.user ? "monitor" : "check" }} this plate.
+        CurbWatch sends the plate to Syracuse when I add it, refresh or open
+        Vehicles after an hour. Syracuse matches by plate alone.</label
       >
       @if (emptyPlate) {
         <p>No tickets found. Confirm that {{ emptyPlate }} is correct.</p>
@@ -191,15 +214,22 @@
         {{
           busy
             ? "Checking…"
-            : emptyPlate
-              ? "Confirm and save"
-              : "Check and save"
+            : store.user
+              ? emptyPlate
+                ? "Confirm, save and
+    monitor"
+                : "Check, save and monitor"
+              : emptyPlate
+                ? "Confirm and save"
+                : "Check and save"
         }}
       </button>
-      <p class="fine">
-        Tickets stay in this browser. Recurring account monitoring is a separate
-        choice.
-      </p>
+      @if (!store.user) {
+        <p class="fine">
+          This vehicle stays in this browser. Sign in before saving for
+          automatic ticket monitoring.
+        </p>
+      }
     } @else if (car; as c) {
       <div class="pair">
         <button class="soft" (click)="edit(c)" [disabled]="busy">Save</button

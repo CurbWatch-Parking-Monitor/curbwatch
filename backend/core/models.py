@@ -40,8 +40,8 @@ class User(AbstractUser):
 
 
 class Session(models.Model):
-    browser = models.BooleanField(default=False)
     digest = models.CharField(max_length=64, primary_key=True)
+    browser = models.BooleanField(default=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     password_tag = models.CharField(max_length=64)
     expires_at = models.DateTimeField(db_index=True)
@@ -127,6 +127,8 @@ class Vehicle(Refreshable):
     city = models.ForeignKey(City, on_delete=models.PROTECT)
     plate = models.CharField(max_length=12)
     state = models.CharField(max_length=2)
+    license_type = models.CharField(max_length=3, blank=True, default="")
+    source_updated_at = models.DateTimeField(null=True, blank=True)
     confirmed_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -136,7 +138,8 @@ class Vehicle(Refreshable):
         verbose_name = "monitored vehicle"
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "city", "state", "plate"], name="unique_user_vehicle"
+                fields=["user", "city", "state", "plate", "license_type"],
+                name="unique_user_vehicle",
             )
         ]
         ordering = ["-confirmed_at", "id"]

@@ -83,9 +83,10 @@ final class MobileAccount {
         setPreference(false)
     }
 
-    func privateRequest(_ path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+    func privateRequest(_ path: String, method: String = "GET", body: Data? = nil,
+                        query: [URLQueryItem] = []) async throws -> Data {
         guard let token else { throw URLError(.userAuthenticationRequired) }
-        let data = try await api.send(path, method: method, token: token, body: body)
+        let data = try await api.send(path, method: method, token: token, body: body, query: query)
         guard token == self.token else { throw CancellationError() }
         return data
     }

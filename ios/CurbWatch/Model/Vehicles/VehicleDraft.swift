@@ -29,6 +29,8 @@ final class VehicleDraft: Hashable {
     }
 
     var state: PlateState?
+    var licenseType = "PAS"
+    private(set) var saving = false
     var nickname = ""
     /// "I checked the plate text and want to save it even though no tickets were found."
     var confirmedNoTickets = false
@@ -120,6 +122,27 @@ final class VehicleDraft: Hashable {
         // The plate changed while the city answered: that answer is for another plate.
         guard mine == generation else { return }
         check = result
+    }
+
+    /// The user authorizes recurring checks with the signed-in save button.
+    /// Keep the checked draft for a retry until the server confirms the registration.
+    func saveAndMonitor(in store: VehicleStore,
+                        enroll: @MainActor (GarageRegistration) async throws -> Void) async throws -> Vehicle {
+        guard !saving else { throw CancellationError() }
+        guard let state else { throw VehicleStoreError.stateRequired }
+        guard case .checked(let lookup) = check, lookup.plate == normalizedPlate else {
+            throw VehicleStoreError.lookupRequired
+        }
+        _ = try store.validatedTickets(lookup, confirmedNoTickets: confirmedNoTickets)
+        saving = true
+        defer { saving = false }
+        let registration = GarageRegistration(plate: lookup.plate, state: state.code, license_type: licenseType)
+        let savedKind = kind
+        let name = savedKind == .car ? nickname : nil
+        let confirmed = confirmedNoTickets
+        try await enroll(registration)
+        return try store.add(lookup, kind: savedKind, nickname: name, state: state,
+                             confirmedNoTickets: confirmed)
     }
 
     /// Saves through `store.add`.

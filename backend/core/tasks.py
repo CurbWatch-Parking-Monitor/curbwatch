@@ -18,7 +18,7 @@ from .developer.queries import ticket_data
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
-from .providers import CHECKERS, IMPORTERS
+from .providers import CHECKERS, IMPORTERS, enabled_checkers, new_york_city, nyc_finance
 from .schedule import next_night, nightly_window
 
 log = logging.getLogger(__name__)
@@ -59,7 +59,9 @@ def dispatch(self):
         imports = enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
     if settings.ENABLE_CHECKS:
         checks = enqueue(
-            Vehicle.objects.filter(city_id__in=CHECKERS, next_check__lte=now, user__is_active=True),
+            Vehicle.objects.filter(
+                city_id__in=enabled_checkers(), next_check__lte=now, user__is_active=True
+            ),
             "checks",
         )
     self.outcome(State.SUCCESS, f"Queued {imports} imports and {checks} checks")
@@ -75,7 +77,10 @@ def reconcile(vehicle, rows):
         status_changed = any(
             ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
         )
+        status_event = status_changed
         balance_event = ticket.details.get("balance_cents") != row.get("balance_cents")
+        if vehicle.city_id == new_york_city.CODE:
+            status_changed |= ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
             if ticket.details == row:
                 continue
@@ -91,7 +96,7 @@ def reconcile(vehicle, rows):
             if created:
                 hooks.emit(vehicle, "ticket.created", ticket.public_id)
             else:
-                if status_changed:
+                if status_event:
                     hooks.emit(vehicle, "ticket.status_changed", ticket.public_id)
                 if balance_event:
                     hooks.emit(vehicle, "ticket.balance_changed", ticket.public_id)
@@ -117,8 +122,8 @@ def refresh(self, queue, pk, claim):
     if not importing:
         if not settings.ENABLE_CHECKS:
             return
-        query = query.filter(user__is_active=True)
-    target = query.first()
+        query = query.filter(user__is_active=True, city_id__in=enabled_checkers())
+    target = query.defer("snapshot").first() if importing else query.first()
     if not target:
         return
     try:
@@ -131,17 +136,52 @@ def refresh(self, queue, pk, claim):
             if synchronize(pk, claim=claim) is not None:
                 self.outcome(State.SUCCESS, f"Imported {target.code}")
             return
-        # A single checks worker serializes searches across accounts.
+        interval = timedelta(hours=1)
+        release = None
+        options = {"state": target.state}
+        if target.city_id == new_york_city.CODE:
+            interval = timedelta(hours=6)
+            release = nyc_finance.release_time()
+            now = timezone.now()
+            if target.source_updated_at and release < target.source_updated_at:
+                raise ValueError("Stale NYC release")
+            if (
+                target.source_updated_at == release
+                and target.last_success
+                and (requested or now - target.last_success < timedelta(days=7))
+            ):
+                with transaction.atomic():
+                    if (
+                        query.update(lease=None, next_check=now + interval, failures=0)
+                        and requested
+                    ):
+                        manual.finish(
+                            claim,
+                            "unchanged",
+                            {
+                                "last_success": target.last_success.isoformat(),
+                                "source_updated_at": release.isoformat(),
+                            },
+                        )
+                manual.observe(target.city_id, True)
+                self.outcome(State.SKIPPED, "NYC release unchanged")
+                return
+            options["license_type"] = target.license_type
         time.sleep(1.1)
-        rows = CHECKERS[target.city_id](target.plate)
+        rows = CHECKERS[target.city_id](target.plate, **options)
         with transaction.atomic():
             current = query.select_for_update(of=("self",)).first()
             if not current:
                 return
             result = reconcile(current, rows)
             now = timezone.now()
-            interval = timedelta(hours=1)
-            query.update(lease=None, last_success=now, next_check=now + interval, failures=0)
+            query.update(
+                lease=None,
+                last_success=now,
+                source_updated_at=release,
+                next_check=now + interval,
+                failures=0,
+            )
             if requested:
                 from .developer.contracts import TicketInfo
 
@@ -150,7 +190,7 @@ def refresh(self, queue, pk, claim):
                 ]
                 result.update(
                     last_success=now.isoformat(),
-                    source_updated_at=None,
+                    source_updated_at=release.isoformat() if release else None,
                 )
                 manual.finish(claim, "succeeded", result)
         manual.observe(target.city_id, True)

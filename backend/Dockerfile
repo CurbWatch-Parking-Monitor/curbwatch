@@ -9,7 +9,7 @@ RUN mkdir -p core/static/scalar && tar xzf /tmp/scalar.tgz -C core/static/scalar
     tar xOf /tmp/scalar.tgz package/LICENSE > core/static/scalar/LICENSE.txt && rm /tmp/scalar.tgz
 COPY backend/ .
 COPY landing/ /landing/
-COPY ios/CurbWatch/Resources/syracuse-risk.json /seed/syracuse.json
+COPY ios/CurbWatch/Resources/syracuse-risk.json seeds/syracuse.json
 RUN SECRET_KEY=build-only DB_PASSWORD=unused BROKER_PASSWORD=unused python manage.py collectstatic --noinput
 RUN groupadd -g 10001 curbwatch && useradd -u 10001 -g curbwatch -m -s /usr/sbin/nologin curbwatch
 ENV HOME=/home/curbwatch

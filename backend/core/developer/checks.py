@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from core.auth import digest
 from core.models import Vehicle
-from core.providers import CHECKERS
+from core.providers import enabled_checkers
 
 from .access import Problem, missing, require_capacity
 from .hooks import emit
@@ -25,13 +25,13 @@ def accepting(city):
     return (
         settings.DEVELOPER_CHECKS
         and settings.ENABLE_CHECKS
-        and city in CHECKERS
+        and city in enabled_checkers()
         and ("*" in settings.DEVELOPER_CHECK_CITIES or city in settings.DEVELOPER_CHECK_CITIES)
     )
 
 
 def provider_status(city):
-    if not settings.ENABLE_CHECKS or city not in CHECKERS:
+    if not settings.ENABLE_CHECKS or city not in enabled_checkers():
         return {"provider": "disabled", "observed_at": None}
     return cache.get("developer-health:" + city) or {"provider": "unknown", "observed_at": None}
 
@@ -137,7 +137,7 @@ def authorized(job):
     return bool(
         job.vehicle_id
         and settings.ENABLE_CHECKS
-        and job.vehicle.city_id in CHECKERS
+        and job.vehicle.city_id in enabled_checkers()
         and job.key.active
         and "checks:run" in job.key.scopes
         and job.key.vehicles.filter(pk=job.vehicle_id, user_id=job.key.user_id).exists()

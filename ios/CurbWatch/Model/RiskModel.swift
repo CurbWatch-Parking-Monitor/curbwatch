@@ -96,6 +96,10 @@ final class RiskModel {
     private(set) var truncated = false
     private var noCoverage = false
     private var cityCode: String?
+    var isWashingtonDC: Bool { cityCode == DCTicketServices.code }
+    var isNewYorkCity: Bool { cityCode == NYCTicketServices.code }
+    var ticketCity: String? { cityCode }
+    var shouldRefreshSyracuseVehicles: Bool { !online || (city != nil && cityCode == "us-ny-syracuse") }
     @ObservationIgnored private var queryCenter: CLLocation?
     @ObservationIgnored private var queriedAt = Date.distantPast
     @ObservationIgnored private var download: Task<Void, Never>?
@@ -110,10 +114,10 @@ final class RiskModel {
         Task { await load() }
     }
 
-    private func replaceMap(_ map: CityRiskMap?) {
+    private func replaceMap(_ map: CityRiskMap?, code: String? = nil) {
         mapRevision += 1
         city = map
-        cityCode = nil
+        cityCode = code
         ticketLocator = nil
         insights = nil
         nearby = []
@@ -136,14 +140,14 @@ final class RiskModel {
         queryCenter = fix
         queriedAt = .now
         download?.cancel()
-        if city != nil || noCoverage || didFailToLoad { replaceMap(nil) }
+        // Keep the previous ticket jurisdiction while loading a new map.
+        if city != nil || noCoverage || didFailToLoad { replaceMap(nil, code: cityCode) }
         let point = MobileAPI.Radius(fix.coordinate.latitude, fix.coordinate.longitude)
         download = Task {
             do {
                 let (map, code, clipped) = try await MobileAPI.shared.nearby(point)
                 guard !Task.isCancelled, online, location.authorization == .allowed else { return }
-                replaceMap(map)
-                cityCode = code
+                replaceMap(map, code: code)
                 noCoverage = map == nil
                 truncated = clipped
                 if let map, code == "us-ny-syracuse" { ticketLocator = TicketLocator(city: map) }

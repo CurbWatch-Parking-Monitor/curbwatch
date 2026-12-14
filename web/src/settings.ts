@@ -21,7 +21,7 @@ import {
 } from "./store";
 import { Icon } from "./icons";
 import { Developer } from "./developer";
-import { states, services } from "./garage";
+import { states, services, licenseTypes } from "./garage";
 import { City, SYR, DC, NYC, places, money } from "./risk.ts";
 @Component({
   selector: "cw-settings",
@@ -65,10 +65,7 @@ export class Settings {
     ["Plus", "Everything in Free, favorite blocks and street comparisons"],
     ["Family", "Everything in Plus, household garage and family reminders"],
   ];
-  types =
-    "PAS COM OMT OMS SRF APP MOT ORG IRP TRC LMB OMR CMB MED SPO PSD OML".split(
-      " ",
-    );
+  types = licenseTypes;
   current = "login";
   email = "";
   first = "";

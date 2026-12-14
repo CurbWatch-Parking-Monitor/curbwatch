@@ -57,7 +57,7 @@ struct SettingsView: View {
                         Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
                     }
                 } footer: {
-                    Text("Nearby streets sends your approximate location to CurbWatch to load blocks within 1 km. Turn it off to use the offline Syracuse map.")
+                    Text("Turn on Nearby streets for New York City and Washington, DC. This sends your approximate location to CurbWatch to load streets within 1 km. Turn it off to use the offline Syracuse map.")
                 }
                 .onChange(of: MobileAccount.shared.signedIn) { _, signedIn in
                     if signedIn { model.useNearby(UserDefaults.standard.bool(forKey: "onlineStreets")) }
@@ -194,7 +194,7 @@ private struct DataDetails: View {
                 Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. With account saving enabled, new stays also go to CurbWatch. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
-                Text("Vehicles stay on this device unless enrolled in account monitoring. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")
+                Text("Saving a vehicle while signed in starts account monitoring. Signed-out saves stay on this device. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
             }
             LegalLinks()
         }

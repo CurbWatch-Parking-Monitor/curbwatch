@@ -196,6 +196,6 @@ class SyracusePortal:
         return payload
 
 
-def check(plate):
+def check(plate, state=None):
     with SyracusePortal() as portal:
         return [normalize_ticket(raw, plate) for raw in portal.search(plate)]

@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.test import override_settings
 from rest_framework.test import APIClient, APITestCase
 
-from core.models import Ticket, User, Vehicle
+from core.models import PushDevice, Session, Ticket, User, Vehicle
 from core.providers import new_york_city, washington_dc
 from core.snapshots import prepare, publish
 from core.tasks import dispatch
@@ -83,6 +83,23 @@ class GarageTests(APITestCase):
             self.assertEqual(self.client.post(URL, DATA, format="json").status_code, 200)
             self.assertEqual(Vehicle.objects.get().city_id, CODE)
 
+    def test_document_versions_and_device_scope(self):
+        client = APIClient()
+        body = dict(PROFILE, privacy_version="2026-12-14", terms_version="2026-12-14")
+        login = API + "auth/login/"
+        auth = client.post(login, body, format="json")
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + auth.json()["token"])
+        session = Session.objects.get(user=self.user)
+        PushDevice.objects.create(session=session, platform="ios", token="synthetic")
+        result = client.get(API + "account-data/").json()
+        assert result["profile"]["acceptance"]["privacy"] == body["privacy_version"]
+        assert result["profile"]["acceptance"]["terms"] == body["terms_version"]
+        assert result["profile"]["acceptance"]["date"]
+        assert result["pushRegistered"]
+        auth = client.post(login, PROFILE, format="json")
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + auth.json()["token"])
+        assert not client.get(API + "account-data/").json()["pushRegistered"]
+
     def test_browser_owner_and_guest(self):
         client = APIClient(enforce_csrf_checks=True)
         self.assertEqual(client.post(URL, DATA, format="json").status_code, 401)
@@ -149,7 +166,9 @@ class GarageTests(APITestCase):
         self.client.force_authenticate(
             User.objects.create_user(**(PROFILE | {"email": "another@example.invalid"}))
         )
-        assert self.client.get(url).json() == {"profile": {}, "cars": [], "current": None}
+        assert self.client.get(url).json() == {
+            "profile": {}, "cars": [], "current": None, "pushRegistered": False
+        }
         assert self.client.put(detail, edit, format="json").status_code == 404
         assert self.client.delete(detail + "?revision=2").status_code == 404
         self.client.force_authenticate(self.user)

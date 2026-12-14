@@ -2,6 +2,8 @@
 
 The Angular PWA uses the iPhone icon, risk data and adaptive panel layout. Log in or sign up to open the map. The landing page links to `/#login` and `/#signup` on the app origin. A valid session skips these forms. Direct links such as `/#vehicles` or `/#settings/inbox` open their destination after authentication. Click a street or use search to check a block. Use the car button to save a stay. Tap the grab handle for details, drag to change panel height, or focus the handle and press ↑ or ↓. Escape steps back. The five map controls move inside the sheet below 730 CSS pixels.
 
+In **Today, hour by hour** or **Your stay, hour by hour**, tap a bar to inspect an hour or drag across bars to select a range. You can also hold Shift and click another hour or use Shift with the arrow keys. Each date with a ticket during the selected hours counts once. **Now** returns to the current hour. Exploring history leaves your parking duration and timer unchanged.
+
 ## Run locally
 
 From the repository root, with Docker Compose and the [backend configuration](../backend/README.md) in place, run the following. On a new checkout, create the ignored environment file first with `python3 backend/bootstrap.py`.

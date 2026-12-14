@@ -599,7 +599,6 @@ header button {
 .more,
 .row,
 .pair,
-.axis,
 .agree {
   display: flex;
   align-items: center;
@@ -876,8 +875,8 @@ label {
   color: white;
 }
 .bars {
+  position: relative;
   display: flex;
-  gap: 3px;
   height: 110px;
   align-items: end;
   background: repeating-linear-gradient(
@@ -887,27 +886,37 @@ label {
   );
   margin-top: 14px;
   touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
   cursor: crosshair;
+}
+.bars .selection {
+  position: absolute;
+  inset-block: 0 -3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  border-bottom: 3px solid var(--blue);
 }
 .bars i {
   flex: 1;
+  margin-inline: 1.5px;
   border-radius: 4px;
   background: var(--mark, var(--border));
   min-height: 3px;
   position: relative;
 }
-.bars i.current:after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 48%;
-  height: 112px;
-  border-left: 2px solid var(--blue);
-}
 .axis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   font-size: 0.7rem;
   color: var(--muted);
-  padding-top: 5px;
+  padding-top: 7px;
+}
+.chart-hint {
+  margin-top: 8px;
+}
+.week .axis {
+  padding-left: 4%;
 }
 .week > div:not(.axis) {
   display: grid;

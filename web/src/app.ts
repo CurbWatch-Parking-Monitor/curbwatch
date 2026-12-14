@@ -9,6 +9,7 @@ import {
 import { FormsModule } from "@angular/forms";
 import { NgTemplateOutlet } from "@angular/common";
 import { StreetMap } from "./map";
+import { HourlyChart } from "./hourly-chart";
 import { cityAt, streetZoom } from "./region.ts";
 import { Icon } from "./icons";
 import { Settings } from "./settings";
@@ -40,7 +41,15 @@ type Size = "peek" | "summary" | "full";
 const empty: Block[] = [];
 @Component({
   selector: "cw-parking",
-  imports: [FormsModule, NgTemplateOutlet, StreetMap, Icon, Settings, Garage],
+  imports: [
+    FormsModule,
+    NgTemplateOutlet,
+    StreetMap,
+    HourlyChart,
+    Icon,
+    Settings,
+    Garage,
+  ],
   templateUrl: "./app.html",
   changeDetection: ChangeDetectionStrategy.Default,
 })
@@ -83,7 +92,6 @@ export class App {
   hour = hour;
   week = false;
   slot = 0;
-  scrub = -1;
   grid = Array.from({ length: 168 }, (_, i) => i);
   ticks = this.grid.slice(0, 24);
   search = "";
@@ -146,9 +154,6 @@ export class App {
   }
   get better() {
     return this.block && this.city.better(this.block, this.now, this.hours);
-  }
-  get reading() {
-    return this.scrub < 0 ? this.date.hour : this.scrub;
   }
   get timeLeft() {
     const min = Math.max(
@@ -411,10 +416,7 @@ export class App {
   }
   resize(s: Size) {
     this.size = s;
-    if (s !== "full") {
-      this.week = false;
-      this.scrub = -1;
-    }
+    if (s !== "full") this.week = false;
     this.scrollTop();
   }
   dragStart(e: PointerEvent) {
@@ -461,7 +463,6 @@ export class App {
     this.block = b;
     this.onBlock =
       this.accuracy <= 60 && !!this.pin && !!nearest(this.pin, [b], 120).length;
-    this.scrub = -1;
     this.week = false;
     this.slot = this.date.day * 24 + this.date.hour;
     this.options = [];
@@ -745,15 +746,6 @@ export class App {
       this.resize("summary");
       this.map?.fly(place.pin || place.blocks[0].center);
     } else this.store.notify("No matching Syracuse location.");
-  }
-  chart(e: PointerEvent) {
-    if (e.type === "pointermove" && e.pointerType !== "mouse" && !e.buttons)
-      return;
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    this.scrub = Math.min(
-      23,
-      Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * 24)),
-    );
   }
   shade(i: number) {
     if (this.tab === "search")

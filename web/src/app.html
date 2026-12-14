@@ -155,8 +155,11 @@
                   @if (week) {
                     <ng-container *ngTemplateOutlet="weekGrid" />
                   } @else {
-                    <ng-container
-                      *ngTemplateOutlet="chartView; context: { $implicit: b }"
+                    <cw-hourly-chart
+                      [city]="city"
+                      [block]="b"
+                      [day]="date.day"
+                      [now]="date.hour"
                     />
                   }
                   @if (better; as alt) {
@@ -275,9 +278,13 @@
               </button>
               @if (size === "full") {
                 @if (stayBlock; as b) {
+                  <cw-hourly-chart
+                    [city]="city"
+                    [block]="b"
+                    [day]="date.day"
+                    [now]="date.hour"
+                  />
                   <ng-container
-                    *ngTemplateOutlet="chartView; context: { $implicit: b }"
-                  /><ng-container
                     *ngTemplateOutlet="facts; context: { $implicit: b }"
                   />
                 } @else {
@@ -543,48 +550,6 @@
         </div>
       </div></ng-template
     >
-    <ng-template #chartView let-b>
-      <div class="chart">
-        @let r = city.rate(b, date.day, reading);
-        <div class="more">
-          {{ hour(reading) }} – {{ hour(reading + 1) }} ·
-          {{ r?.percent ?? "—" }}%
-          <button class="soft" (click)="scrub = -1">Now</button>
-        </div>
-        <p class="fine">
-          Ticketed on {{ r?.n ?? "—" }} of {{ city.data.weeks }}
-          {{ days[date.day] }}s
-        </p>
-        <div
-          class="bars"
-          (pointermove)="chart($event)"
-          (pointerdown)="chart($event)"
-          (keydown.arrowleft)="scrub = reading ? reading - 1 : 23"
-          (keydown.arrowright)="scrub = (reading + 1) % 24"
-          role="slider"
-          tabindex="0"
-          aria-label="Hour"
-          aria-valuemin="0"
-          aria-valuemax="23"
-          [attr.aria-valuenow]="reading"
-          [attr.aria-valuetext]="
-            hour(reading) + ' · ' + (r?.percent ?? 'No data') + '%'
-          "
-        >
-          @for (h of ticks; track h) {
-            @let rate = city.rate(b, date.day, h);
-            ><i
-              [attr.data-level]="rate?.level"
-              [style.height.%]="rate?.percent || 1"
-              [class.current]="reading === h"
-            ></i>
-          }
-        </div>
-        <div class="axis">
-          <span>12 AM</span><span>6 AM</span><span>Noon</span><span>6 PM</span>
-        </div>
-      </div>
-    </ng-template>
     <ng-template #weekGrid>
       <div class="week">
         <b>{{ days[(slot - (slot % 24)) / 24] }} · {{ hour(slot % 24) }}</b>
@@ -602,7 +567,7 @@
             <small>{{ d[0] }}</small>
             @for (h of ticks; track h) {
               @let idx = i * 24 + h;
-              ><button
+              <button
                 [attr.aria-label]="d + ' ' + hour(h)"
                 [class.chosen]="slot === idx"
                 [style.--value]="shade(idx)"

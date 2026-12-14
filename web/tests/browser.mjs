@@ -369,14 +369,55 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".more").click();
-  await page.getByRole("slider").press("ArrowRight");
-  assert.equal(
-    await page.getByRole("slider").getAttribute("aria-valuenow"),
-    "11",
-  );
+  const chart = page.getByRole("slider", { name: "Hour" });
+  const checkRange = (time) =>
+    chart.and(page.locator(`[aria-valuetext^="${time} · "]`)).waitFor();
+  await chart.press("ArrowRight");
+  await checkRange("11 AM – 12 PM");
+  assert.equal(await chart.getAttribute("aria-valuenow"), "11");
+  const widths = await chart
+    .locator("i")
+    .evaluateAll((bars) =>
+      bars.map((bar) => bar.getBoundingClientRect().width),
+    );
+  assert.equal(widths.length, 24);
+  assert.ok(widths.every((width) => width > 0));
+  assert.equal((await chart.textContent()).trim(), "");
+  await chart.press("Shift+ArrowLeft");
+  await checkRange("10 AM – 12 PM");
+  await click("Now");
+  await checkRange("10 AM – 11 AM");
+  const box = await chart.boundingBox();
+  const moveToHour = (h) =>
+    page.mouse.move(
+      box.x + ((h + 0.5) / 24) * box.width,
+      box.y + box.height / 2,
+    );
+  await moveToHour(13);
+  await page.mouse.down();
+  await moveToHour(10);
+  await page.mouse.up();
+  await moveToHour(5);
+  await checkRange("10 AM – 2 PM");
+  assert.equal(await page.evaluate(() => getSelection().toString()), "");
+  if (snapshot.coverageEnd === "2026-12-09") {
+    assert.equal(
+      await chart.getAttribute("aria-valuetext"),
+      "10 AM – 2 PM · 38%",
+    );
+    await see("Ticketed on 20 of 52 Tuesdays");
+    assert.ok(
+      (await chart.locator("i").nth(13).boundingBox()).height >
+        (await chart.locator("i").nth(10).boundingBox()).height,
+    );
+  }
   await shot("chart");
   await page.locator("button.more").click();
+  await button("Sunday 8 AM").waitFor();
+  assert.equal(await page.locator(".week button").count(), 7 * 24);
+  assert.doesNotMatch(await page.locator(".week").textContent(), />/);
   await click("Sunday 8 AM");
+  await see("Sunday · 8 AM");
   await click("Show summary");
   await click("Change");
   if (!process.env.PWA_URL) {
@@ -393,6 +434,12 @@ try {
   await click("Parked");
   await shot("before");
   await page.locator(".park").click();
+  await see("4h 0m");
+  await page.locator("button.more").click();
+  await checkRange("10 AM – 11 AM");
+  await chart.press("Shift+ArrowRight");
+  await checkRange("10 AM – 12 PM");
+  await click("Show summary");
   await see("4h 0m");
   await click("Add 1 hr");
   await see("5h 0m");

@@ -160,7 +160,7 @@
       >Vehicle name (optional)<input [(ngModel)]="name" maxlength="80"
     /></label>
     <label
-      >Registration state<select [(ngModel)]="state" [disabled]="busy">
+      >Registration state<select [(ngModel)]="state" [disabled]="busy || page==='detail'">
         @for (s of states; track s) {
           <option>{{ s }}</option>
         }

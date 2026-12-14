@@ -10,7 +10,17 @@ from rest_framework import generics, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Block, City, Notification, Stay, Ticket, Vehicle
+from .models import (
+    Block,
+    City,
+    DriverSettings,
+    GarageCar,
+    Notification,
+    Stay,
+    Ticket,
+    User,
+    Vehicle,
+)
 from .providers import enabled_checkers, new_york_city, nyc_finance, washington_dc
 from .public import Coordinates, Timestamp
 
@@ -22,12 +32,23 @@ class ExplicitConsent(serializers.BooleanField):
         return True
 
 
+class ParkingDisplay(serializers.Serializer):
+    block = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    street = serializers.CharField(max_length=180, required=False, allow_blank=True)
+    detail = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    blockID = serializers.IntegerField(required=False, min_value=-1, max_value=2147483647)
+    rise = serializers.IntegerField(required=False, allow_null=True)
+
+
 class StayData(Coordinates, serializers.ModelSerializer):
     start = Timestamp()
     hours = serializers.IntegerField(min_value=1, max_value=24)
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
     consent = ExplicitConsent(write_only=True)
     left_at = Timestamp(required=False, allow_null=True)
+    display = ParkingDisplay(required=False)
+    current = serializers.BooleanField(required=False)
+    replaces = serializers.UUIDField(write_only=True, required=False)
     extend = serializers.BooleanField(write_only=True, default=False)
 
     class Meta:
@@ -42,6 +63,9 @@ class StayData(Coordinates, serializers.ModelSerializer):
             "longitude",
             "location_source",
             "left_at",
+            "current",
+            "display",
+            "replaces",
             "extend",
             "saved_at",
             "consent",
@@ -71,6 +95,19 @@ class Stays(generics.ListCreateAPIView):
         left = data.pop("left_at", None)
         extend = data.pop("extend")
         client_id = data.pop("client_id")
+        current = data.pop("current", None)
+        replaces = data.pop("replaces", None)
+        display = data.pop("display", {})
+        User.objects.select_for_update().get(pk=request.user.pk)
+        active = self.get_queryset().filter(current=True).first()
+        if current and active and active.client_id != client_id and active.client_id != replaces:
+            return Response(
+                {"detail": "Your parking spot changed. Reload to check it."}, status=409
+            )
+        if current and left:
+            return Response({"detail": "A departed stay cannot be active."}, status=400)
+        if current and replaces and not active:
+            return Response({"detail": "This stay is no longer active."}, status=409)
         data.setdefault("block_key", "")
         if (
             data["block_key"]
@@ -83,6 +120,8 @@ class Stays(generics.ListCreateAPIView):
             .select_for_update()
             .get_or_create(user=request.user, client_id=client_id, defaults=data)
         )
+        if current and not created and not record.current:
+            return Response({"detail": "This stay is no longer active."}, status=409)
         if not created and extend and not record.left_at and data["hours"] > record.hours:
             record.hours = data["hours"]
         if not created and any(getattr(record, k) != v for k, v in data.items()):
@@ -91,8 +130,16 @@ class Stays(generics.ListCreateAPIView):
             if record.left_at and record.left_at != left:
                 return Response({"detail": "Departure already recorded."}, status=409)
             record.left_at = left
-        if extend or left:
-            record.save(update_fields=["hours", "left_at"])
+        if current and active and active.pk != record.pk:
+            active.current = False
+            active.save(update_fields=["current"])
+        if current is not None:
+            record.current = current
+        if left:
+            record.current = False
+        if display:
+            record.display = record.display | display
+        record.save(update_fields=["hours", "left_at", "current", "display"])
         return Response(StayData(record).data, status=201 if created else 200)
 
 
@@ -164,7 +211,146 @@ class Vehicles(generics.ListCreateAPIView):
         serializer.save(user=self.request.user)
 
 
+class GarageTicket(serializers.Serializer):
+    ticket_number = serializers.CharField(max_length=100)
+    issued_at = serializers.CharField(max_length=64, required=False, allow_null=True)
+    description = serializers.CharField(max_length=4096)
+    location_name = serializers.CharField(max_length=512, required=False, allow_blank=True)
+    location_id = serializers.CharField(max_length=128, required=False, allow_blank=True)
+    street_key = serializers.CharField(max_length=512, required=False, allow_blank=True)
+    status = serializers.CharField(max_length=512)
+    status_id = serializers.IntegerField(
+        min_value=-2147483648, max_value=2147483647, required=False, allow_null=True
+    )
+    fine_cents = serializers.IntegerField(allow_null=True, min_value=-(10**10), max_value=10**10)
+    balance_cents = serializers.IntegerField(allow_null=True, min_value=-(10**10), max_value=10**10)
+    surcharge_cents = serializers.IntegerField(
+        required=False, min_value=-(10**10), max_value=10**10
+    )
+    additional_fees_cents = serializers.IntegerField(
+        required=False, min_value=-(10**10), max_value=10**10
+    )
+    firstSeen = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    lastSeen = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+
+
+class CarSnapshot(serializers.Serializer):
+    name = serializers.CharField(max_length=80, allow_blank=True)
+    kind = serializers.ChoiceField(choices=["car", "plate"], required=False)
+    plate_theme = serializers.ChoiceField(choices=["standard", "virginia"], required=False)
+    added = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    checked = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    success = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    error = serializers.CharField(required=False, allow_blank=True, max_length=1024)
+    tickets = GarageTicket(many=True, max_length=2500)
+
+
+class Preferences(serializers.Serializer):
+    name = serializers.CharField(max_length=150, allow_blank=True, required=False)
+    email = serializers.CharField(max_length=254, allow_blank=True, required=False)
+    avatar = serializers.CharField(max_length=850000, allow_blank=True, required=False)
+    plan = serializers.CharField(max_length=32, allow_blank=True, required=False)
+    theme = serializers.ChoiceField(choices=["system", "light", "dark"], required=False)
+    classic = serializers.BooleanField(required=False)
+    nearby = serializers.BooleanField(required=False)
+    remind = serializers.BooleanField(required=False)
+    lead = serializers.ChoiceField(choices=[5, 10, 15, 20, 30], required=False)
+    remote = serializers.BooleanField(required=False)
+    ticketAlerts = serializers.BooleanField(required=False)
+
+    def validate_avatar(self, value):
+        if re.fullmatch(r"[a-zA-Z]{0,30}", value) or re.fullmatch(
+            r"data:image/jpeg;base64,/9j/[A-Za-z0-9+/]*={0,2}", value
+        ):
+            return value
+        raise serializers.ValidationError("Choose a JPEG photo or a profile icon.")
+
+
+def car_data(car):
+    return dict(
+        {"tickets": [], "checked": 0, "success": 0},
+        **car.snapshot,
+        id=str(car.id),
+        revision=car.revision,
+        plate=car.plate,
+        state=car.state,
+        license_type=car.license_type,
+        name=car.name,
+    )
+
+
+class AccountData(APIView):
+    throttle_scope = "private"
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        profile = DriverSettings.objects.filter(user=request.user).first()
+        current = Stay.objects.filter(user=request.user, current=True).first()
+        return Response(
+            {
+                "profile": profile.preferences if profile else {},
+                "cars": [car_data(c) for c in GarageCar.objects.filter(user=request.user)],
+                "current": StayData(current).data if current else None,
+            }
+        )
+
+    @extend_schema(request=Preferences, responses={200: Preferences})
+    @transaction.atomic
+    def put(self, request):
+        form = Preferences(data=request.data)
+        form.is_valid(raise_exception=True)
+        row, _ = DriverSettings.objects.select_for_update().get_or_create(user=request.user)
+        row.preferences.update(form.validated_data)
+        row.save()
+        return Response(row.preferences)
+
+
+class EditCar(CarSnapshot):
+    revision = serializers.IntegerField(min_value=1)
+
+
+class GarageDetail(APIView):
+    throttle_scope = "private"
+
+    @extend_schema(request=EditCar, responses={200: dict})
+    @transaction.atomic
+    def put(self, request, pk):
+        form = EditCar(data=request.data)
+        form.is_valid(raise_exception=True)
+        car = get_object_or_404(GarageCar.objects.select_for_update(), user=request.user, pk=pk)
+        values = form.validated_data
+        if values.pop("revision") != car.revision:
+            return Response({"detail": "Vehicle changed. Reload before editing."}, status=409)
+        car.name = values.pop("name")
+        car.snapshot = values
+        car.revision += 1
+        car.save()
+        return Response(car_data(car))
+
+    @extend_schema(responses={204: None})
+    def delete(self, request, pk):
+        car = get_object_or_404(GarageCar, user=request.user, pk=pk)
+        revision = serializers.IntegerField(min_value=1, max_value=2147483647).run_validation(
+            request.query_params.get("revision")
+        )
+        if not GarageCar.objects.filter(pk=car.pk, revision=revision).delete()[0]:
+            return Response({"detail": "Vehicle changed. Reload before removing."}, status=409)
+        return Response(status=204)
+
+
 class GarageRegistration(serializers.Serializer):
+    car = CarSnapshot(required=False)
+    importing = serializers.BooleanField(default=False)
     plate = serializers.CharField(max_length=18)
     state = serializers.ChoiceField(choices=sorted(nyc_finance.STATES))
     license_type = serializers.CharField(max_length=3, required=False)
@@ -182,6 +368,8 @@ class GarageMonitoring(APIView):
         registration = GarageRegistration(data=request.data)
         registration.is_valid(raise_exception=True)
         fields = registration.validated_data
+        snapshot = fields.pop("car", None)
+        importing = fields.pop("importing")
         # Do not silently enroll drivers in future cities outside the save disclosure.
         supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE}
         enabled = supported.intersection(enabled_checkers()) if settings.ENABLE_CHECKS else set()
@@ -195,8 +383,51 @@ class GarageMonitoring(APIView):
             entry.is_valid(raise_exception=True)
             vehicle, _ = Vehicle.objects.get_or_create(user=request.user, **entry.validated_data)
             vehicles.append(vehicle)
+        if snapshot is not None and len(vehicles) != len(enabled):
+            raise serializers.ValidationError(
+                {"city": "Some monitoring cities are not ready. Try again."}
+            )
         if not vehicles:
             raise serializers.ValidationError({"city": "Ticket monitoring is unavailable."})
+        # Keep the old response shape for installed apps. Replaying the save must
+        # never replace newer garage metadata or change a registration in place.
+        first = vehicles[0]
+        values = dict(snapshot or {})
+        name = values.pop("name", "")
+        car, created = GarageCar.objects.select_for_update().get_or_create(
+            user=request.user,
+            plate=first.plate,
+            defaults={
+                "state": first.state,
+                "license_type": fields.get("license_type", "").upper(),
+                "name": name,
+                "snapshot": values,
+            },
+        )
+        if not created:
+            if (
+                car.state != first.state
+                or car.license_type != fields.get("license_type", "").upper()
+            ):
+                raise serializers.ValidationError(
+                    {"plate": "This plate already has a different registration."}
+                )
+            if (
+                importing
+                and car.snapshot
+                and snapshot is not None
+                and (car.name != name or car.snapshot != values)
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "plate": "This vehicle is already saved with different details. Review it before importing."
+                    }
+                )
+            if not car.snapshot and snapshot is not None:
+                car.name = name
+                car.snapshot = values
+                car.revision += 1
+                car.save()
         return Response(VehicleData(vehicles, many=True).data)
 
 

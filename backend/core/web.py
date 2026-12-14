@@ -246,6 +246,14 @@ class Vehicles(Private, private.Vehicles):
     pass
 
 
+class AccountData(Private, private.AccountData):
+    pass
+
+
+class GarageDetail(Private, private.GarageDetail):
+    pass
+
+
 class GarageMonitoring(Private, private.GarageMonitoring):
     pass
 
@@ -283,6 +291,8 @@ urlpatterns = [
     path("push/", Subscription.as_view()),
     path("reminders/", Reminders.as_view()),
     path("vehicles/", Vehicles.as_view()),
+    path("account-data/", AccountData.as_view()),
+    path("garage-cars/<uuid:pk>/", GarageDetail.as_view()),
     path("vehicles/garage/", GarageMonitoring.as_view()),
     path("vehicles/<uuid:pk>/", Stop.as_view()),
     path("tickets/", Tickets.as_view()),

@@ -197,13 +197,7 @@ export class Garage {
         checked: Date.now(),
         success: Date.now(),
       };
-      await this.store.private("vehicles/garage/", "POST", {
-        plate,
-        state,
-        license_type,
-        confirmed: true,
-      });
-      await this.store.garage(plate, c);
+      await this.store.enroll({ ...c, license_type, added: Date.now() });
       this.pendingLookup = undefined;
       if (!this.destroyed && this.page === "add") this.detail(c);
     } catch (e) {
@@ -245,10 +239,12 @@ export class Garage {
     if (
       remove &&
       !confirm(
-        "Remove this vehicle and its local tickets? Account monitoring will continue.",
+        "Remove this vehicle and its garage history from your account? City monitoring continues until you stop it in Settings.",
       )
     )
       return;
+    if (this.busy) return;
+    this.busy = true;
     try {
       await this.store.garage(
         c.plate,
@@ -260,6 +256,8 @@ export class Garage {
       this.home();
     } catch (e) {
       this.error = message(e);
+    } finally {
+      this.busy = false;
     }
   }
   stop() {

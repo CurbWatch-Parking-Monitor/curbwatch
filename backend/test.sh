@@ -5,6 +5,7 @@ project="curbwatch-test-$(python3 -c 'import secrets; print(secrets.token_hex(6)
 export MAIL_ENABLED=false APNS_ENABLED=false FCM_ENABLED=false
 export BREVO_SMTP_LOGIN='' BREVO_SMTP_KEY='' APNS_PRIVATE_KEY='' FCM_SERVICE_ACCOUNT_JSON=''
 export SENTRY_DSN=
+export SENTRY_WEB_DSN=''
 export WEB_PUSH_PRIVATE_KEY='' WEB_PUSH_PUBLIC_KEY=''
 export PORT=0 MCP_PORT=0 SYNC_PUBLIC=false SENTRY_LANDING_DSN=''
 # Exercise Compose defaults without inheriting local overrides. The isolated

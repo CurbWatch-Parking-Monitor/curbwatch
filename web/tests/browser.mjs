@@ -39,6 +39,10 @@ const server = createServer(async (req, res) => {
     }
     return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
   }
+  if (path === "/web-config.json") {
+    res.setHeader("Content-Type", "application/json");
+    return res.end("{}");
+  }
   if (path === "/api/v1/web/lookup/") {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -94,6 +98,67 @@ const server = createServer(async (req, res) => {
     res.end();
   }
 });
+
+async function checkMonitoring(browser, url) {
+  // Intercept all telemetry in a fresh context, independently of the PWA cache.
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  const page = await ctx.newPage();
+  const ingest = "https://ingest.example.invalid";
+  await ctx.addCookies([{ url, name: "session", value: "PRIVATE_COOKIE" }]);
+  await ctx.route(url + "/web-config.json", async (route) => {
+    const headers = await route.request().allHeaders();
+    assert.equal(headers.cookie, undefined);
+    assert.equal(headers.referer, undefined);
+    await route.fulfill({
+      json: {
+        dsn: "https://client@ingest.example.invalid/42",
+        environment: "development",
+        release: "curbwatch-web@test",
+      },
+    });
+  });
+  await ctx.route(ingest + "/**", (route) =>
+    route.fulfill({
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: {},
+    }),
+  );
+  await page.goto(url + "/?code=PRIVATE_TOKEN#PRIVATE_ROUTE");
+  await page.getByText("Marshall St", { exact: true }).first().waitFor();
+  const envelope = page.waitForRequest(
+    (req) =>
+      req.method() === "POST" &&
+      req.url().startsWith(ingest + "/api/42/envelope/"),
+    { timeout: 10000 },
+  );
+  await page.evaluate(() => {
+    const error = new TypeError("PRIVATE_PLATE 43.049,-76.123");
+    error.stack =
+      "TypeError: PRIVATE_PLATE\n    at PRIVATE_NAME (" +
+      location.origin +
+      "/main-ABCD.js?PRIVATE_QUERY:19:6)";
+    window.dispatchEvent(new ErrorEvent("error", { error }));
+  });
+  const request = await envelope;
+  const headers = await request.allHeaders();
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers.referer, undefined);
+  const body = request.postData();
+  assert.doesNotMatch(body, /PRIVATE_|43\.049/);
+  const [, item, event] = body.trim().split("\n").map(JSON.parse);
+  assert.equal(item.type, "event");
+  assert.equal(event.environment, "development");
+  assert.equal(event.release, "curbwatch-web@test");
+  assert.equal(event.user, undefined);
+  assert.equal(event.request, undefined);
+  assert.equal(event.breadcrumbs, undefined);
+  const [exception] = event.exception.values;
+  assert.equal(exception.type, "TypeError");
+  assert.equal(exception.stacktrace.frames[0].filename, "/main-ABCD.js");
+  assert.equal(exception.stacktrace.frames[0].lineno, 19);
+  await ctx.close();
+}
+
 const browser = await (process.env.WEBKIT
   ? webkit.launch()
   : chromium.launch({ executablePath: process.env.CHROMIUM_PATH }));
@@ -105,6 +170,7 @@ try {
     ["localhost", "127.0.0.1"].includes(new URL(url).hostname),
     "Only use a disposable local test server",
   );
+  if (!process.env.PWA_URL) await checkMonitoring(browser, url);
   const ctx = await browser.newContext({
     timezoneId: "America/New_York",
     permissions: ["geolocation"],

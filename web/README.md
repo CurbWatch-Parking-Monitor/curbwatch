@@ -37,6 +37,14 @@ Open [localhost:4200](http://localhost:4200/). The Angular development server pr
 4. For optional Web Push, provision a P-256 VAPID key pair. Use unpadded base64url of the 65-byte uncompressed point for `WEB_PUSH_PUBLIC_KEY` and the 32-byte private scalar for `WEB_PUSH_PRIVATE_KEY`. Set `WEB_PUSH_SUBJECT` to the operator contact URI. Keep both keys stable. Only the delivery worker receives the private key. Restart the API, scheduler and workers after configuration. Email recovery also requires the backend mail settings.
 5. Verify the manifest, launch icons, offline restart, HTTPS sign-in, denied permissions, app updates and closed-app delivery on actual target devices. To roll back the web frontend, redeploy its previous build at the same origin. Keep the additive database migration and the native API running.
 
+## Web error reporting
+
+Set `SENTRY_WEB_DSN` to the **curbwatch-web** public client DSN in the ignored root `.env` or the deployment environment. Leave it empty to disable reporting. Set `SENTRY_WEB_RELEASE` to a build identifier if desired. The API uses the shared `SENTRY_ENVIRONMENT`, which defaults to `development`. Set it to `production` only in production.
+
+Compose passes the web variables to the API. After changing them, recreate the API container and reload the PWA. No frontend rebuild is needed. The app reads the public settings from `/web-config.json` without cookies or caching. Anyone using the app can read its DSN. Never use a Sentry auth token or the backend or landing project key here. The API and [content security policy](nginx.conf) allow Sentry US ingest hosts.
+
+The app reports uncaught Angular and browser errors with the error type, Angular error code when available, and positions in the app bundles. It omits raw messages, cookies, request data, breadcrumbs and user details. Session Replay and performance tracing are off. The app starts normally when config or Sentry is unavailable.
+
 ## Tests
 
 ```sh

@@ -97,9 +97,14 @@ final class RiskModel {
     }
 
     func reloadAccount() async {
-        guard let owner = AccountSession.shared.user?.id, !loadingAccount, !savingPreferences,
-              !parking.writing, !garage.writing, !garage.isBusy, review?.importing != true else { return }
+        guard let owner = AccountSession.shared.user?.id, !loadingAccount, review?.importing != true else { return }
         let initial = readyOwner != owner
+        // An old session can still be finishing a portal request at account switch.
+        // Never leave the new account stuck behind the loading screen.
+        if !initial && (savingPreferences || parking.writing || garage.writing || garage.isBusy) {
+            accountError = "A save or check is in progress. Reload once it finishes."
+            return
+        }
         let token = generation
         accountError = nil
         loadingAccount = true
@@ -111,8 +116,8 @@ final class RiskModel {
             garage.restore(data.cars, alerts: prefs.ticketAlerts ?? false, reset: initial)
             profile.restore(prefs.contact)
             mapAppearance = prefs.classic == true ? .classic : .curbWatch
-            preferredPlan = prefs.plan.flatMap(PreviewPlan.init(rawValue:))
-            if !parking.writing {
+            preferredPlan = prefs.plan.flatMap { PreviewPlan(rawValue: $0.lowercased()) }
+            if initial || !parking.writing {
                 parking.restore(data.current, preferences: prefs)
                 if parking.alerts == .allowed { scheduleParkingReminders() }
             }
@@ -134,7 +139,12 @@ final class RiskModel {
     }
 
     private func savePreferences(_ changes: DriverPreferences, then apply: @escaping @MainActor () -> Void) {
-        guard !savingPreferences, let owner = readyOwner else { return }
+        guard let owner = readyOwner else { return }
+        guard !savingPreferences, !loadingAccount else {
+            accountError = "Your account is updating. Try this change again in a moment."
+            return
+        }
+        accountError = nil
         let token = generation
         savingPreferences = true
         Task {
@@ -154,7 +164,7 @@ final class RiskModel {
     }
 
     func changePlan(_ value: PreviewPlan?) {
-        savePreferences(DriverPreferences(plan: value?.rawValue ?? "")) { self.preferredPlan = value }
+        savePreferences(DriverPreferences(plan: value?.rawValue.capitalized ?? "")) { self.preferredPlan = value }
     }
     #if DEBUG
     /// Saved vehicles and their tickets (sample ones with `-CWVehiclesDemo`; see `VehiclesDemo`).

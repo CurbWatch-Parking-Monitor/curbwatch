@@ -121,7 +121,7 @@ struct VehiclesPage: View {
         if !model.shouldRefreshSyracuseVehicles {
             return "These are saved Syracuse vehicles. Check Now sends plates to the City of Syracuse ticket site (mvb.syr.gov). Times are Eastern Time."
         }
-        return "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Plates stay on this iPhone unless enrolled in account monitoring. Times are Eastern Time."
+        return "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Your account stores your vehicles and tickets. Manage recurring checks in Settings → Ticket monitoring. Times are Eastern Time."
     }
 }
 

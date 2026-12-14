@@ -79,7 +79,7 @@ struct AccountCar: Codable, Sendable {
         name = vehicle.nickname ?? ""
         plate_theme = vehicle.plateTheme
         kind = vehicle.kind
-        added = millis(vehicle.addedAt)
+        added = vehicle.addedAt == .distantPast ? nil : millis(vehicle.addedAt)
         checked = vehicle.lastChecked.map(millis)
         success = vehicle.lastSuccess.map(millis)
         error = vehicle.lastError

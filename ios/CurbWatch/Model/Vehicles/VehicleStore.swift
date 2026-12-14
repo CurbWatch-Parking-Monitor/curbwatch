@@ -191,7 +191,7 @@ final class VehicleStore {
     private(set) var checking: Set<Vehicle.ID> = []
     /// A new-plate lookup is running or waiting its turn.
     private(set) var isLookingUp = false
-    /// The last write to disk failed; changes are kept in memory and written next time.
+    /// A save failed. The account view retains the last confirmed data.
     private(set) var saveFailed = false
     private(set) var ticketAlertsEnabled = false
     @ObservationIgnored private var pendingAlerts: [TicketAlert] = []
@@ -454,11 +454,12 @@ final class VehicleStore {
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { throw .vehicleNotFound }
         guard vehicles[index].kind == .car || state != nil else { throw .stateRequired }
         guard vehicles[index].state != state else { return }
+        guard !accountBacked else { throw .stateRequired }
         vehicles[index].state = state
         save()
     }
 
-    /// Removes the vehicle and its tickets from this iPhone. A check of it in flight is
+    /// Removes the vehicle and its tickets from the garage. A check of it in flight is
     /// dropped when it answers.
     func remove(_ id: Vehicle.ID) {
         loadIfNeeded()

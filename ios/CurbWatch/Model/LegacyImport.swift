@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import SwiftData
@@ -135,8 +136,14 @@ final class LegacyImport {
                     records.removeAll { $0 === record }
                 }
                 if let timer = oldTimer {
-                    var stay = AccountStay(timer, city: Self.city(for: timer))
-                    stay.current = account.current == nil && !hadActive
+                    // The original timer predates record IDs. Derive the same key
+                    // when the connection drops after the server committed the stay.
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = .sortedKeys
+                    let digest = SHA256.hash(data: try encoder.encode(timer))
+                    let id = digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+                    var stay = AccountStay(timer, city: Self.city(for: timer), id: id)
+                    stay.current = (account.current == nil || account.current?.client_id == id) && !hadActive
                     _ = try await stay.save()
                     try checkOwner()
                     defaults.removeObject(forKey: "parking.session")
@@ -154,7 +161,7 @@ final class LegacyImport {
             if includePreferences {
                 var prefs = DriverPreferences()
                 if let style = defaults.string(forKey: "mapAppearance") { prefs.classic = style == "classic" }
-                prefs.plan = defaults.string(forKey: "preferredPreviewPlan")
+                prefs.plan = defaults.string(forKey: "preferredPreviewPlan")?.capitalized
                 prefs.nearby = defaults.object(forKey: "onlineStreets") as? Bool
                 prefs.remind = defaults.object(forKey: "parking.reminders") as? Bool
                 prefs.lead = defaults.object(forKey: "parking.reminderLeadMinutes") as? Int

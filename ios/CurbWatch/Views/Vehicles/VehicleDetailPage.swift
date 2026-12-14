@@ -39,6 +39,7 @@ struct VehicleDetailPage: View {
             } content: {
                 content(shown, garage: garage)
             }
+            .disabled(garage.writing)
             .alert(vehicle.nickname == nil ? Text("Give It a Name") : Text("Rename Vehicle"), isPresented: $isRenaming) {
                 TextField("Name", text: $newName)
                     .textInputAutocapitalization(.words)
@@ -84,6 +85,10 @@ struct VehicleDetailPage: View {
                 BalanceOwedFact(cents: summary.balanceCents, outstanding: summary.outstandingTicketCount)
                 TotalPaidFact(cents: summary.totalPaidCents)
                 TicketsOnRecordFact(count: summary.ticketCount)
+            }
+            if garage.saveFailed {
+                Text("Couldn’t save your changes. Reload your account in Settings and try again.")
+                    .font(.footnote).foregroundStyle(.red)
             }
             CheckStatusRow(vehicle: vehicle, garage: garage)
             if tickets.isEmpty {

@@ -5,6 +5,13 @@ import { extname } from "node:path";
 import assert from "node:assert/strict";
 import { DC, NYC, places, SYR } from "../src/risk.ts";
 let lookups = 0;
+const database = { profile: {}, cars: [], current: null };
+const history = new Map();
+async function read(req) {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  return JSON.parse(body);
+}
 const areaRequests = [];
 let cityCodes = [SYR];
 let enrollments = 0;
@@ -70,8 +77,26 @@ const server = createServer(async (req, res) => {
     }
     assert.equal(req.headers["x-curbwatch-owner"], String(driver.id));
     res.setHeader("Content-Type", "application/json");
-    if (path === "/api/v1/web/parking/")
-      return res.end(JSON.stringify({ results: [], next: null }));
+    if (path === "/api/v1/web/account-data/") {
+      if (req.method === "PUT") {
+        Object.assign(database.profile, await read(req));
+        return res.end(JSON.stringify(database.profile));
+      }
+      return res.end(JSON.stringify(database));
+    }
+    if (path === "/api/v1/web/parking/") {
+      if (req.method === "POST") {
+        const stay = await read(req);
+        assert.equal(stay.owner, driver.id);
+        assert.equal(stay.consent, true);
+        history.set(stay.client_id, stay);
+        database.current = stay.current ? stay : null;
+        return res.end(JSON.stringify(stay));
+      }
+      return res.end(
+        JSON.stringify({ results: [...history.values()], next: null }),
+      );
+    }
     const viewport = path === "/api/v1/web/streets/viewport/";
     if (viewport || path === "/api/v1/web/streets/nearby/") {
       assert.equal(req.method, "POST");
@@ -144,29 +169,32 @@ const server = createServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
       const data = JSON.parse(body);
+      const { car, importing, ...registration } = data;
+      assert.equal(importing, false);
       if (data.plate === "TEST482") {
-        assert.deepEqual(data, {
+        assert.deepEqual(registration, {
           plate: "TEST482",
           state: "NY",
           license_type: "PAS",
           confirmed: true,
         });
-        return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
+        assert.equal(car.tickets[0].ticket_number, "0001");
+      } else {
+        assert.deepEqual(registration, {
+          plate: "NEW731",
+          state: "PA",
+          license_type: "COM",
+          confirmed: true,
+        });
+        enrollments++;
+        if (enrollments === 1) {
+          res.statusCode = 503;
+          return res.end(JSON.stringify({ detail: "Retry enrollment" }));
+        }
       }
-      assert.deepEqual(data, {
-        plate: "NEW731",
-        state: "PA",
-        license_type: "COM",
-        confirmed: true,
-      });
-      enrollments++;
-      if (enrollments === 1) {
-        res.statusCode = 503;
-        return res.end(JSON.stringify({ detail: "Retry enrollment" }));
-      }
-      return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
+      database.cars.push({ ...car, id: crypto.randomUUID(), revision: 1 });
+      return res.end(JSON.stringify([{ ...registration, city: SYR }]));
     }
-
     assert.equal(path, "/api/v1/web/lookup/");
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -476,7 +504,7 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".timer").waitFor();
   await ctx.setOffline(true);
-  await see("Offline · local data");
+  await see("Offline · saves unavailable");
   await click("Expand panel");
   await see("5h 0m");
   await click("Find Car");
@@ -617,8 +645,15 @@ try {
   assert.equal(await page.getByRole("checkbox").isChecked(), false);
   if (process.env.PWA_URL) {
     // Never enroll the synthetic plate with a live provider.
-    await page.route("**/api/v1/web/vehicles/garage/", (route) =>
-      route.fulfill({ json: [] }),
+    await page.route("**/api/v1/web/vehicles/garage/", (route) => {
+      const { car } = route.request().postDataJSON();
+      database.cars = [{ ...car, id: crypto.randomUUID(), revision: 1 }];
+      return route.fulfill({
+        json: [{ plate: car.plate, state: car.state, city: SYR }],
+      });
+    });
+    await page.route("**/api/v1/web/account-data/", (route) =>
+      route.fulfill({ json: database }),
     );
     await page.route("**/api/v1/web/lookup/", (route) => {
       assert.deepEqual(route.request().postDataJSON(), {
@@ -641,6 +676,17 @@ try {
   assert.equal(lookups, 1);
   if (!process.env.PWA_URL) {
     assert.equal(enrollments, 0);
+    assert.equal(database.cars.length, 1);
+    assert.equal(database.profile.theme, "dark");
+    if (await page.evaluate(() => !!indexedDB.databases))
+      assert.equal(
+        await page.evaluate(async () =>
+          (await indexedDB.databases()).some((d) =>
+            d.name?.startsWith("curbwatch-pwa-"),
+          ),
+        ),
+        false,
+      );
     await page.reload();
     await page.locator(".cardrow").first().waitFor();
     await click("Add");
@@ -702,7 +748,7 @@ try {
       ),
     );
     await click("Back to settings");
-    await page.getByLabel("Save new parking to my account").check();
+
     await click("Close settings");
     await click("Parked");
     const uploaded = page.waitForResponse(

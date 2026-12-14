@@ -324,7 +324,7 @@
         <h3>Saved to your account</h3>
         @for (s of history; track $index) {
           <article>
-            {{ s.display?.street || names[s.city]?.name }} · {{ s.hours }} hr
+            <b>{{ s.display?.street || names[s.city]?.name }} · {{ s.hours }} hr</b>
             <p>{{ s.start | date: "medium" }}</p>
             @if (s.left_at) {
               <p>Left {{ s.left_at | date: "medium" }}</p>

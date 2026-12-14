@@ -26,6 +26,7 @@ api = [
     path("streets/nearby/", nearby.Nearby.as_view()),
     path("auth/signup/", accounts.Signup.as_view()),
     path("auth/login/", accounts.Login.as_view()),
+    path("auth/delete-account/", accounts.DeleteAccount.as_view()),
     path("auth/logout/", accounts.Logout.as_view()),
     path("auth/me/", accounts.Me.as_view()),
     path("cities/", public.Cities.as_view()),

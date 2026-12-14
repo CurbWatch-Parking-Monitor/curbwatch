@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib.auth.hashers import check_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -10,12 +9,11 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .auth import digest
+from .auth import digest, verified_account
 from .delivery import queue_event, reset_code
 from .models import PasswordChallenge, Session, User
 
@@ -121,22 +119,7 @@ class ChangePassword(APIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
 
-        # Recheck after taking the lock in case a reset or logout raced authentication.
-        user = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
-        if (
-            not user
-            or not Session.objects.select_for_update()
-            .filter(
-                pk=request.auth.pk,
-                user=user,
-                password_tag=user.get_session_auth_hash(),
-                expires_at__gt=timezone.now(),
-            )
-            .exists()
-        ):
-            raise AuthenticationFailed("Invalid or expired session.")
-        if not check_password(data["current_password"], user.password):
-            raise serializers.ValidationError({"current_password": ["Incorrect current password."]})
+        user = verified_account(request, data["current_password"])
         if data["current_password"] == data["new_password"]:
             raise serializers.ValidationError({"new_password": ["Choose a different password."]})
         replace_password(user, data["new_password"])

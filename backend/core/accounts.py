@@ -13,9 +13,9 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .auth import digest
+from .auth import digest, verified_account
 from .delivery import queue_event
-from .models import Session, User
+from .models import Session, Stay, User
 
 
 class Profile(serializers.ModelSerializer):
@@ -138,3 +138,22 @@ class Logout(APIView):
     def post(self, request):
         request.auth.delete()
         return Response(status=204)
+
+
+class DeletionForm(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=512)
+
+
+class DeleteAccount(APIView):
+    throttle_scope = "auth"
+
+    @extend_schema(request=DeletionForm, responses={204: None, 400: None, 401: None})
+    @transaction.atomic
+    def post(self, request):
+        form = DeletionForm(data=request.data)
+        form.is_valid(raise_exception=True)
+        user = verified_account(request, form.validated_data["current_password"])
+        # Stays use PROTECT. Other private records cascade from this account.
+        Stay.objects.filter(user=user).delete()
+        user.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

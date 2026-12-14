@@ -1,2 +1,5 @@
-// Optional private build settings for Run and Archive. See README.md.
+// Xcode Run uses development. Organizer archives default to production if
+// Apple cannot identify the installer. CI overrides the fallback for TestFlight.
+SENTRY_ENVIRONMENT = development
+SENTRY_ENVIRONMENT[config=Release] = production
 #include? "Monitoring.local.xcconfig"

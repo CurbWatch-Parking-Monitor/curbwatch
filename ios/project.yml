@@ -22,6 +22,17 @@ targets:
     configFiles:
       Debug: Support/Monitoring.xcconfig
       Release: Support/Monitoring.xcconfig
+    preBuildScripts:
+      - name: Verify archive monitoring
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+        script: |
+          if [ "$ACTION" = install ]; then
+            if ! printf '%s' "$SENTRY_IOS_DSN" | grep -Eq '^https://[[:alnum:]_-]+@[[:alnum:].-]+/[0-9]+$'; then
+              echo "error: Set a valid SENTRY_IOS_DSN before archiving CurbWatch."
+              exit 1
+            fi
+          fi
     dependencies:
       - package: Sentry
         product: SentrySPM

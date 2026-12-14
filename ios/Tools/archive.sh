@@ -8,13 +8,15 @@ case "$archive" in
     *) echo 'Expected an absolute .xcarchive path' >&2; exit 1 ;;
 esac
 
-environment=development
-if [ "${SENTRY_ENVIRONMENT:-}" = production ]; then
-    environment=production
-    : "${SENTRY_IOS_DSN:?Supply the production iOS DSN}"
-    : "${SENTRY_AUTH_TOKEN:?Supply a symbol upload token}"
+environment=${SENTRY_ENVIRONMENT:-production}
+case "$environment" in
+    development|testflight|production) ;;
+    *) echo "Expected development, testflight or production" >&2; exit 1 ;;
+esac
+if [ "$environment" = production ] && [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
     command -v sentry >/dev/null
-elif [ -z "${SENTRY_IOS_DSN+x}" ] && [ -f .env.local ]; then
+fi
+if [ -z "${SENTRY_IOS_DSN+x}" ] && [ -f .env.local ]; then
     SENTRY_IOS_DSN=$(sed -n 's/^SENTRY_IOS_DSN=//p' .env.local)
 fi
 
@@ -29,7 +31,7 @@ env -u SENTRY_AUTH_TOKEN xcodebuild archive -quiet -project CurbWatch.xcodeproj 
     -scheme CurbWatch -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$archive" SENTRY_ENVIRONMENT="$environment" "$@"
 
-if [ "$environment" = production ]; then
+if [ "$environment" = production ] && [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
     SENTRY_ORG=curbwatch SENTRY_PROJECT=curbwatch-ios \
         sentry debug-files upload --wait "$archive/dSYMs"
 fi

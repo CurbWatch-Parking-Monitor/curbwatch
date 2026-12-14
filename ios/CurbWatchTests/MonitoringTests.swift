@@ -1,17 +1,18 @@
 import Foundation
+import MarketplaceKit
 import Testing
 @testable import CurbWatch
 
 @Suite struct MonitoringTests {
-    @Test func localBuildsNeverDefaultToProduction() {
-        #expect(!Monitoring.isProduction(bundled: nil))
-        #expect(!Monitoring.isProduction(bundled: "development"))
-        #expect(!Monitoring.isProduction(bundled: ""))
-        #if DEBUG || targetEnvironment(simulator)
-        #expect(!Monitoring.isProduction(bundled: "production"))
-        #else
-        #expect(Monitoring.isProduction(bundled: "production"))
-        #endif
+    @Test func installSourceOverridesArchiveLabel() {
+        typealias Environment = Monitoring.Environment
+        #expect(Environment.resolve(distributor: .testFlight, fallback: "production") == .testflight)
+        #expect(Environment.resolve(distributor: .appStore, fallback: "testflight") == .production)
+        #expect(Environment.resolve(distributor: .other, fallback: "development") == .development)
+        #expect(Environment.resolve(distributor: nil, fallback: "testflight") == .testflight)
+        #expect(Environment.resolve(distributor: nil, fallback: "production") == .production)
+        #expect(Environment.resolve(distributor: nil, fallback: nil) == .development)
+        #expect(Environment.resolve(distributor: nil, fallback: "unknown") == .development)
     }
 
     @Test func operationNamesExcludeIdentifiers() {

@@ -5,6 +5,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.middleware.csrf import rotate_token
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -49,16 +50,32 @@ class LoginResult(serializers.Serializer):
     user = Profile()
 
 
+WEB_COOKIE = "__Host-curbwatch"
+
+
 @transaction.atomic
-def issue_session(user, code):
+def issue_session(user, code, browser_request=None):
     token = secrets.token_urlsafe(32)
     session = Session.objects.create(
         user=user,
         digest=digest(token.encode()),
+        browser=browser_request is not None,
         expires_at=timezone.now() + timedelta(days=30),
         password_tag=user.get_session_auth_hash(),
     )
     queue_event(user, "signup" if code == 201 else "login")
+    if browser_request is not None:
+        old = browser_request.COOKIES.get(WEB_COOKIE)
+        if old:
+            Session.objects.filter(browser=True, digest=digest(old.encode())).delete()
+        rotate_token(browser_request)
+        response = Response(
+            {"user": Profile(user).data, "expires_at": session.expires_at}, status=code
+        )
+        response.set_cookie(
+            WEB_COOKIE, token, max_age=30 * 86400, secure=True, httponly=True, samesite="Lax"
+        )
+        return response
     return Response(
         LoginResult({"token": token, "expires_at": session.expires_at, "user": user}).data,
         status=code,
@@ -67,6 +84,7 @@ def issue_session(user, code):
 
 
 class Signup(APIView):
+    browser = False
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_scope = "auth"
@@ -78,7 +96,9 @@ class Signup(APIView):
         try:
             with transaction.atomic():
                 user = User.objects.create_user(**form.validated_data)
-                return issue_session(user, status.HTTP_201_CREATED)
+                return issue_session(
+                    user, status.HTTP_201_CREATED, request if self.browser else None
+                )
         except IntegrityError:
             if User.objects.filter(email=form.validated_data["email"]).exists():
                 raise serializers.ValidationError(
@@ -88,6 +108,7 @@ class Signup(APIView):
 
 
 class Login(APIView):
+    browser = False
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_scope = "auth"
@@ -99,7 +120,7 @@ class Login(APIView):
         user = authenticate(request=request, **form.validated_data)
         if user is None:
             return Response({"detail": "Invalid email or password."}, status=401)
-        return issue_session(user, status.HTTP_200_OK)
+        return issue_session(user, status.HTTP_200_OK, request if self.browser else None)
 
 
 class Me(APIView):

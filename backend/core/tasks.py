@@ -140,6 +140,9 @@ def maintain_partitions():
 
 @shared_task(base=MonitoredTask, bind=True)
 def deliver(self):
+    from .webpush import flush_reminders
+
+    flush_reminders()
     counts = flush_deliveries()
     summary = ", ".join(f"{count} {state}" for state, count in counts.items())
     state = (

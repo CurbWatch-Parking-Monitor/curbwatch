@@ -1,4 +1,5 @@
 import re
+from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
@@ -167,7 +168,13 @@ class Tickets(generics.ListAPIView):
     serializer_class = TicketData
 
     def get_queryset(self):
-        return Ticket.objects.filter(vehicle__user=self.request.user)
+        tickets = Ticket.objects.filter(vehicle__user=self.request.user)
+        if (identifier := self.request.query_params.get("vehicle")) is not None:
+            try:
+                tickets = tickets.filter(vehicle_id=UUID(identifier))
+            except ValueError:
+                raise serializers.ValidationError({"vehicle": "Expected a vehicle UUID."}) from None
+        return tickets
 
 
 class NotificationData(serializers.ModelSerializer):

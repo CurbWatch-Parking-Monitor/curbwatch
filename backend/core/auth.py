@@ -9,6 +9,24 @@ from rest_framework.exceptions import AuthenticationFailed
 from .models import Session
 
 
+def valid_session(token, *, browser):
+    session = (
+        Session.objects.select_related("user")
+        .filter(
+            digest=digest(token),
+            browser=browser,
+            expires_at__gt=timezone.now(),
+            user__is_active=True,
+        )
+        .first()
+    )
+    if session and constant_time_compare(
+        session.password_tag, session.user.get_session_auth_hash()
+    ):
+        return session.user, session
+    raise AuthenticationFailed("Invalid or expired session.")
+
+
 def digest(token):
     return hashlib.sha256(token).hexdigest()
 
@@ -22,17 +40,7 @@ class BearerAuthentication(BaseAuthentication):
         if not parts:
             return None
         if len(parts) == 2 and parts[0].lower() == b"bearer":
-            session = (
-                Session.objects.select_related("user")
-                .filter(
-                    digest=digest(parts[1]), expires_at__gt=timezone.now(), user__is_active=True
-                )
-                .first()
-            )
-            if session and constant_time_compare(
-                session.password_tag, session.user.get_session_auth_hash()
-            ):
-                return session.user, session
+            return valid_session(parts[1], browser=False)
         raise AuthenticationFailed("Invalid or expired session.")
 
 

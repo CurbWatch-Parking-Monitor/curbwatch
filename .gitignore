@@ -54,3 +54,7 @@ sentry.properties
 *.p12
 *.mobileprovision
 *.ipa
+
+# Angular PWA
+web/.angular/
+web/generated/

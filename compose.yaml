@@ -10,6 +10,7 @@ x-app: &app
     MAIL_ENABLED: ${MAIL_ENABLED:-false}
     APNS_ENABLED: ${APNS_ENABLED:-false}
     FCM_ENABLED: ${FCM_ENABLED:-false}
+    WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
     SECRET_KEY: ${SECRET_KEY:?Run python3 backend/bootstrap.py}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
     DB_PASSWORD: ${DB_PASSWORD:?}
@@ -91,6 +92,18 @@ services:
       interval: 20s
       timeout: 5s
       retries: 5
+  web:
+    profiles: ["web"]
+    build: {context: ., dockerfile: web/Dockerfile}
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    ports: ["127.0.0.1:${WEB_PORT:-8088}:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/index.html"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
   imports:
     <<: *app
     command: ["celery", "-A", "config", "worker", "-Q", "imports", "-c", "1", "-l", "INFO"]
@@ -102,6 +115,8 @@ services:
     environment:
       <<: *app-env
       DELIVERY_WORKER: "true"
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-mailto:hello@curbwatch.io}
       BREVO_SMTP_LOGIN: ${BREVO_SMTP_LOGIN:-}
       BREVO_SMTP_KEY: ${BREVO_SMTP_KEY:-}
       APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}

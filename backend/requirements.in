@@ -10,3 +10,4 @@ whitenoise>=6.9,<7
 httpx[http2]>=0.28,<1
 PyJWT[crypto]>=2.10,<3
 google-auth[requests]>=2.40,<3
+pywebpush>=2.0.3,<3

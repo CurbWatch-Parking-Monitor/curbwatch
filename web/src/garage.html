@@ -1,0 +1,245 @@
+<header>
+  @if (page !== "list") {
+    <button
+      class="bare"
+      aria-label="Back"
+      (click)="page === 'ticket' && car ? detail(car) : home()"
+    >
+      <cw-icon name="back" />
+    </button>
+  }
+  <div>
+    <h1>
+      {{
+        page === "list"
+          ? "Vehicles"
+          : page === "add"
+            ? "Add a Vehicle"
+            : page === "detail"
+              ? car?.name || current
+              : "Ticket " + ticket?.ticket_number
+      }}
+    </h1>
+    @if (page === "list" && localGarage) {
+      <p>
+        {{ store.cars.length }}
+        {{ store.cars.length === 1 ? "vehicle" : "vehicles" }} · {{ tickets }}
+        {{ tickets === 1 ? "ticket" : "tickets" }} · {{ money(total) }} owed
+      </p>
+    }
+  </div>
+  @if (page === "list" && localGarage) {
+    <button class="soft" [disabled]="busy" (click)="addPage()">Add</button>
+  }
+</header>
+<div class="content list">
+  @if (page === "list") {
+    @if (!localGarage) {
+      <h2>{{ city === dc ? "Washington, DC" : "New York City" }}</h2>
+      @if (city === nyc) {
+        <button
+          class="soft"
+          (click)="configure.emit(store.user ? 'monitor' : 'account')"
+        >
+          NYC ticket history
+        </button>
+      }
+      <p>Check the official services below or enroll in account monitoring.</p>
+      <button class="row" (click)="local = true; refresh(true)">
+        View Syracuse vehicles <cw-icon name="right" />
+      </button>
+    } @else {
+      @if (city !== syr) {
+        <button class="bare" (click)="local = false">
+          Back to {{ city === dc ? "DC" : "NYC" }} tickets
+        </button>
+      }
+      @for (c of store.cars; track c.plate) {
+        <button class="row cardrow" (click)="detail(c)">
+          <span class="plate"
+            ><small>{{ c.state === "NY" ? "New York" : c.state }}</small
+            >{{ c.plate
+            }}<small>{{
+              c.state === "NY" ? "Empire State" : c.state
+            }}</small></span
+          ><span
+            ><b>{{ c.name || c.plate }}</b
+            ><small>{{ money(owed(c)) }} owed</small
+            ><small>{{ money(paid(c)) }} paid</small>
+            @if (c.error) {
+              <small class="error">Last check failed</small>
+            }</span
+          ><cw-icon name="right" />
+        </button>
+      } @empty {
+        <div class="empty">
+          <cw-icon name="plate" />
+          <h2>No vehicles yet</h2>
+          <p>
+            Save a car or plate here to see its Syracuse tickets and balance.
+          </p>
+        </div>
+      }
+      @if (store.cars.length) {
+        <button class="soft" [disabled]="busy" (click)="refresh()">
+          {{ busy ? "Checking…" : "Check Now" }}
+        </button>
+      }
+    }
+    <button
+      class="row"
+      (click)="configure.emit(store.user ? 'monitor' : 'account')"
+    >
+      Ticket monitoring <cw-icon name="right" />
+    </button>
+    @for (link of services; track link.url) {
+      <a [href]="link.url" target="_blank" rel="noreferrer"
+        >{{ link.label }} ↗</a
+      >
+    }
+  } @else if (page === "add") {
+    <div [hidden]="!scanning">
+      <video #video muted playsinline></video>
+      <p>{{ scanMessage }}</p>
+      <button class="soft" (click)="stop()">Cancel scan</button>
+    </div>
+    @if (!scanning) {
+      <div class="pair">
+        <button class="soft" (click)="scan()">
+          <cw-icon name="camera" /> Scan</button
+        ><button class="soft" (click)="photo.click()">Photo</button
+        ><input
+          type="file"
+          #photo
+          accept="image/*"
+          hidden
+          (change)="
+            $any($event.target).files[0] && scan($any($event.target).files[0])
+          "
+        />
+      </div>
+      @for (value of candidates; track value) {
+        <button class="soft" (click)="selectPlate(value)">{{ value }}</button>
+      }
+      <p class="fine">
+        Images stay on this device. Check every character, especially O and 0.
+      </p>
+    }
+    <label
+      >Plate number<input
+        [(ngModel)]="plate"
+        (ngModelChange)="confirmed = false; emptyPlate = ''"
+        maxlength="14"
+        autocapitalize="characters"
+        placeholder="Enter plate"
+        [disabled]="busy"
+    /></label>
+  }
+  @if (page === "detail" && car; as c) {
+    <div class="plate large">
+      <small>{{ c.state === "NY" ? "New York" : c.state }}</small
+      >{{ c.plate
+      }}<small>{{ c.state === "NY" ? "Empire State" : c.state }}</small>
+    </div>
+    <h2>{{ money(owed(c)) }} owed · {{ money(paid(c)) }} paid</h2>
+    <p class="fine">
+      Paid totals include charges on tickets marked paid in full. Last checked
+      {{ c.success | date: "medium" }}.
+    </p>
+    <button class="soft" [disabled]="busy" (click)="refresh(false, c)">
+      {{ busy ? "Checking…" : "Check Now" }}
+    </button>
+    @for (t of c.tickets; track t.ticket_number) {
+      <button class="row" (click)="ticket = t; page = 'ticket'; expand.emit()">
+        <span
+          >{{ t.description
+          }}<small
+            >{{ t.issued_at | date: "medium" }} · {{ t.status }}</small
+          ></span
+        ><strong>{{ money(t.balance_cents) }}</strong>
+      </button>
+    } @empty {
+      <p>No tickets on record.</p>
+    }
+  }
+  @if (page === "detail" || page === "add") {
+    <label
+      >Vehicle name (optional)<input [(ngModel)]="name" maxlength="80"
+    /></label>
+    <label
+      >Registration state<select [(ngModel)]="state">
+        @for (s of states; track s) {
+          <option>{{ s }}</option>
+        }
+      </select></label
+    >
+    @if (page === "add") {
+      <label class="agree"
+        ><input type="checkbox" [(ngModel)]="confirmed" />I’m authorized to
+        check this plate. CurbWatch sends the plate to Syracuse when I add it,
+        refresh or open Vehicles after an hour. Syracuse matches by plate
+        alone.</label
+      >
+      @if (emptyPlate) {
+        <p>No tickets found. Confirm that {{ emptyPlate }} is correct.</p>
+      }
+      <button
+        class="primary"
+        [disabled]="!confirmed || busy || scanning"
+        (click)="add()"
+      >
+        {{
+          busy
+            ? "Checking…"
+            : emptyPlate
+              ? "Confirm and save"
+              : "Check and save"
+        }}
+      </button>
+      <p class="fine">
+        Tickets stay in this browser. Recurring account monitoring is a separate
+        choice.
+      </p>
+    } @else if (car; as c) {
+      <div class="pair">
+        <button class="soft" (click)="edit(c)" [disabled]="busy">Save</button
+        ><button class="soft danger" (click)="edit(c, true)" [disabled]="busy">
+          Remove
+        </button>
+      </div>
+    }
+  }
+  @if (page === "ticket" && ticket; as t) {
+    <h2>{{ t.description }}</h2>
+    <p>
+      {{ t.issued_at ? (t.issued_at | date: "medium") : "Time unavailable" }} ·
+      {{ t.status }}
+    </p>
+    <p>{{ t.location_name }}</p>
+    @if (canPlace) {
+      <button class="soft" (click)="place.emit(t.location_name!)">
+        Show on Map
+      </button>
+    } @else {
+      <p class="fine">Couldn’t match this place to a Syracuse street.</p>
+    }
+    <div class="row">
+      Fine <b>{{ money(t.fine_cents) }}</b>
+    </div>
+    <div class="row">
+      Fees and surcharges
+      <b>{{
+        money((t.additional_fees_cents || 0) + (t.surcharge_cents || 0))
+      }}</b>
+    </div>
+    <div class="row">
+      Balance <b>{{ money(t.balance_cents) }}</b>
+    </div>
+    <p class="fine">
+      First recorded here {{ t.firstSeen | date: "mediumDate" }}
+    </p>
+  }
+  @if (error) {
+    <p role="alert" class="error">{{ error }}</p>
+  }
+</div>

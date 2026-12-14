@@ -4,6 +4,7 @@ set -eu
 project="curbwatch-test-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
 export MAIL_ENABLED=false APNS_ENABLED=false FCM_ENABLED=false
 export BREVO_SMTP_LOGIN='' BREVO_SMTP_KEY='' APNS_PRIVATE_KEY='' FCM_SERVICE_ACCOUNT_JSON=''
+export WEB_PUSH_PRIVATE_KEY='' WEB_PUSH_PUBLIC_KEY=''
 export SENTRY_DSN=
 export PORT=0 ENABLE_CHECKS=false SYNC_PUBLIC=false
 export SENTRY_LANDING_DSN=''

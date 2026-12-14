@@ -2,6 +2,17 @@
 
 Base path `/api/v1/`. Keep trailing slashes. Use JSON request bodies and HTTPS. List responses contain count, next, previous and results, with up to 50 items per page. The OpenAPI schema lives at `/api/schema/` outside the versioned prefix.
 
+## Browser sessions
+
+The Angular client uses the separate same-origin `/api/v1/web/` namespace. The OpenAPI document describes the native contract. Native tokens only work on the bearer routes. The two clients share account records, expiry and password revocation.
+
+* First call `GET web/bootstrap/` to set the readable CSRF cookie and receive `user` (or null), `push_key` and `ticket_push`. Copy the latest `csrftoken` cookie to `X-CSRFToken` on unsafe methods including guest actions. Sign-in rotates it.
+* Prefix the account routes below with `web/`. Login and signup set a host-only, Secure, HttpOnly, SameSite=Lax `__Host-curbwatch` cookie and return only `user` and `expires_at`. Logout revokes that browser session. Browser endpoints reject authorization headers and return private, non-cacheable responses.
+* Prefix parking, vehicles, tickets and notifications with `web/` and include `X-CurbWatch-Owner` with the current user ID to catch cross-tab sign-in changes. Parking writes also require a matching numeric `owner` field alongside consent. Filter a vehicle’s ticket history with `GET web/tickets/?vehicle=<uuid>`. Public cities and nearby streets keep their original paths.
+* `POST web/lookup/` accepts a confirmed Syracuse plate with `confirmed: true` and returns `tickets`. This guest or signed-in check creates no account records. The server limits requests by IP and holds a keyed plate digest for one minute to prevent duplicate checks.
+* `PUT web/push/` takes a browser PushSubscription JSON object for ticket alerts. `DELETE web/push/` disables ticket push for that session. The existing device endpoints continue to handle native platforms.
+* `PUT web/reminders/` replaces a guest or signed-in parking schedule. Send `subscription` and an `events` object mapping `rise`, `ending` or `ended` to future ISO timestamps with offsets within 25 hours. An empty object cancels the schedule. The worker discards stale reminders.
+
 ## Accounts
 
 **POST auth/signup/** creates an account and signs the user in. All four fields are required. The server trims names, normalizes email to lowercase, rejects duplicate email regardless of capitalization and preserves password whitespace. Passwords need at least eight characters and must pass Django's common, numeric and similarity checks.

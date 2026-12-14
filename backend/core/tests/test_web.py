@@ -1,0 +1,149 @@
+import base64
+from datetime import timedelta
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient, APITestCase
+
+from core.accounts import WEB_COOKIE
+from core.models import ParkingReminder, PushDevice, Session, Ticket, Vehicle
+from core.snapshots import prepare, publish
+from core.webpush import flush_reminders
+
+from .test_api import API, CACHE, CODE, PROFILE, fixture
+
+WEB = API + "web/"
+
+
+@override_settings(CACHES=CACHE)
+class BrowserTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.client.get(WEB + "bootstrap/", secure=True)
+
+    def write(self, path, body=None, method="post"):
+        return getattr(self.client, method)(
+            WEB + path,
+            body or {},
+            format="json",
+            secure=True,
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            HTTP_ORIGIN="https://testserver",
+        )
+
+    def test_csrf_and_separate_sessions(self):
+        for op in ["signup", "login", "password-reset", "password-reset/confirm"]:
+            self.assertEqual(
+                self.client.post(WEB + "auth/" + op + "/", PROFILE, format="json").status_code, 403
+            )
+        signup = self.write("auth/signup/", PROFILE)
+        self.assertEqual(signup.status_code, 201, signup.content)
+        self.assertNotIn("token", signup.json())
+        cookie = signup.cookies[WEB_COOKIE]
+        self.assertTrue(cookie["secure"] and cookie["httponly"])
+        self.assertEqual(cookie["samesite"], "Lax")
+        self.assertEqual(self.client.get(WEB + "auth/me/").json(), signup.json()["user"])
+        self.assertEqual(
+            self.client.get(WEB + "vehicles/", HTTP_X_CURBWATCH_OWNER="-1").status_code, 403
+        )
+        self.assertEqual(self.client.get(API + "auth/me/").status_code, 401)
+        self.assertEqual(self.client.get(WEB + "parking/")["Cache-Control"], "private, no-store")
+        self.assertEqual(self.client.post(WEB + "auth/logout/").status_code, 403)
+        self.assertEqual(self.write("parking/", {"owner": -1}).status_code, 403)
+        native = APIClient()
+        native.credentials(HTTP_AUTHORIZATION="Bearer " + cookie.value)
+        self.assertEqual(native.get(API + "auth/me/").status_code, 401)
+        token = native.post(API + "auth/login/", PROFILE, format="json").json()["token"]
+        native.credentials(HTTP_AUTHORIZATION="Bearer " + token)
+        self.assertEqual(self.write("auth/logout/").status_code, 204)
+        self.assertEqual(self.client.get(WEB + "auth/me/").status_code, 401)
+        self.client.cookies[WEB_COOKIE] = token
+        self.assertEqual(self.client.get(WEB + "auth/me/").status_code, 401)
+        self.assertEqual(native.get(API + "auth/me/").status_code, 200)
+        self.write("auth/login/", PROFILE)
+        self.assertEqual(Session.objects.count(), 2)
+        self.assertEqual(
+            self.write(
+                "auth/password-change/",
+                {"current_password": PROFILE["password"], "new_password": "Fresh-only_237529x!"},
+            ).status_code,
+            204,
+        )
+        self.assertFalse(Session.objects.exists())
+
+    def test_browser_history_filters_by_owned_vehicle(self):
+        publish(CODE, prepare(CODE, fixture()))
+        user_id = self.write("auth/signup/", PROFILE).json()["user"]["id"]
+        for i in range(2):
+            car = Vehicle.objects.create(
+                city_id=CODE, user_id=user_id, state="NY", plate=f"TEST{i}"
+            )
+            Ticket.objects.create(vehicle=car, number=f"example-{i}", details={})
+        response = self.client.get(WEB + "tickets/", {"vehicle": str(car.id)})
+        self.assertEqual([row["number"] for row in response.json()["results"]], ["example-1"])
+        self.assertEqual(self.client.get(WEB + "tickets/?vehicle=bad").status_code, 400)
+        self.write("auth/signup/", {**PROFILE, "email": "second@example.invalid"})
+        other = self.client.get(WEB + "tickets/", {"vehicle": str(car.id)})
+        self.assertEqual(other.json()["count"], 0)
+
+    @override_settings(ENABLE_CHECKS=True)
+    @patch("core.web.syracuse_portal.check", return_value=[])
+    def test_transient_lookup(self, check):
+        self.assertEqual(self.write("lookup/", ["plate"]).status_code, 400)
+        self.assertEqual(self.write("lookup/", {"plate": None, "confirmed": True}).status_code, 400)
+        self.assertEqual(self.write("lookup/", {"plate": "DEMO123"}).status_code, 400)
+        check.assert_not_called()
+        body = {"plate": "DEMO123", "confirmed": True}
+        self.assertEqual(self.write("lookup/", body).json(), {"tickets": []})
+        self.assertEqual(self.write("lookup/", body).status_code, 429)
+        self.assertFalse(Vehicle.objects.exists())
+
+    @override_settings(WEB_PUSH_PUBLIC_KEY="example", WEB_PUSH_PRIVATE_KEY="example")
+    @patch("core.webpush.send", return_value=True)
+    def test_push_reminders(self, send):
+        pub = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+        )
+        sub = {
+            "endpoint": "https://fcm.googleapis.com/fcm/send/demo",
+            "keys": {
+                "auth": base64.urlsafe_b64encode(bytes(16)).decode(),
+                "p256dh": base64.urlsafe_b64encode(pub).decode(),
+            },
+        }
+        body = {
+            "subscription": sub,
+            "events": {"ended": (timezone.now() + timedelta(hours=1)).isoformat()},
+        }
+        self.assertEqual(self.write("reminders/", body, "put").status_code, 204)
+        self.assertEqual(self.write("reminders/", body, "put").status_code, 204)
+        self.assertEqual(ParkingReminder.objects.count(), 1)
+        ParkingReminder.objects.update(due=timezone.now())
+        flush_reminders()
+        send.assert_called_once()
+        self.assertFalse(ParkingReminder.objects.exists())
+        self.write("auth/signup/", PROFILE)
+        self.assertEqual(self.write("push/", sub, "put").status_code, 204)
+        self.assertTrue(PushDevice.objects.exists())
+        self.assertTrue(self.client.get(WEB + "bootstrap/").json()["ticket_push"])
+        self.assertEqual(self.write("reminders/", body, "put").status_code, 204)
+        self.assertEqual(
+            self.write("reminders/", {"subscription": sub, "events": {}}, "put").status_code,
+            204,
+        )
+        self.assertFalse(ParkingReminder.objects.exists())
+        self.assertEqual(
+            self.write(
+                "push/", {**sub, "endpoint": "https://example.invalid/bad"}, "put"
+            ).status_code,
+            400,
+        )
+        self.write("auth/logout/")
+        self.assertFalse(PushDevice.objects.exists())

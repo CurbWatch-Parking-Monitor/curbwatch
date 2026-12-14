@@ -1,0 +1,647 @@
+<main
+  [class.dark]="dark"
+  [class.compact]="size === 'peek'"
+  [class.expanded]="size === 'full'"
+>
+  @if (city) {
+    <cw-map
+      [city]="city"
+      [active]="tab === 'parked' && stay ? stayBlock : block"
+      [car]="stay?.point"
+      [gps]="pin"
+      [dark]="dark"
+      [classic]="store.profile.classic"
+      [hours]="hours"
+      [minute]="minute"
+      [ticket]="ticket"
+      [ticketPin]="ticketPin"
+      [street]="street"
+      (carTap)="go('parked')"
+      (moved)="moved($event)"
+      (select)="pick($event)"
+    />
+    <button
+      class="avatar glass"
+      aria-label="Profile and settings"
+      title="Profile and settings"
+      (click)="configure()"
+    >
+      @if (store.profile.avatar.startsWith("data:")) {
+        <img [src]="store.profile.avatar" alt="" />
+      } @else {
+        <cw-icon [name]="store.profile.avatar || 'profile'" />
+      }
+    </button>
+    @if (stay && size === "peek") {
+      <button class="timer glass" (click)="go('parked')">
+        <cw-icon name="car" /> {{ timeLeft }} · {{ time(end(stay)) }}
+      </button>
+    }
+    <div class="status" aria-live="polite">
+      @if (!online) {
+        <span>Offline · local data</span>
+      }
+      @if (waiting) {
+        <span>Finding nearby streets…</span>
+      }
+      @if (coverage) {
+        <button (click)="go('search'); coverage = ''">
+          {{ coverage }} <strong>Search</strong>
+        </button>
+      }
+      @if (worker) {
+        <button (click)="update()">Update available · Reload</button>
+      }
+    </div>
+    <div
+      class="tray"
+      [class.dragging]="drag"
+      [style.transform]="'translateY(' + offset + 'px)'"
+    >
+      <button
+        class="grab"
+        [attr.aria-label]="size === 'full' ? 'Show summary' : 'Expand panel'"
+        (pointerdown)="dragStart($event)"
+        (pointermove)="dragMove($event)"
+        (pointerup)="dragEnd($event)"
+        (pointercancel)="drag = undefined; offset = 0"
+        (click)="!$event.detail && resize(size === 'full' ? 'summary' : 'full')"
+        (keydown.arrowdown)="resize('peek')"
+        (keydown.arrowup)="resize('full')"
+      >
+        <i></i>
+      </button>
+      <section class="sheet" [attr.aria-label]="tab">
+        @if (tab === "risk") {
+          @if (block; as b) {
+            <header>
+              <div>
+                <small class="eyebrow"
+                  ><cw-icon
+                    [name]="onBlock ? 'locate' : 'pin'"
+                    [solid]="onBlock"
+                  />
+                  {{ city.code !== syr ? city.data.city + " · " : ""
+                  }}{{
+                    onBlock
+                      ? "You're
+            on"
+                      : "Checking"
+                  }}</small
+                >
+                <h1>{{ b.name }}</h1>
+                <p>{{ b.detail }}</p>
+              </div>
+              @if (size === "peek" && result) {
+                <b class="pill" [attr.data-level]="result.level"
+                  >{{ result.percent }}%</b
+                >
+              }
+              <button class="soft" (click)="go('search')">Change</button>
+            </header>
+            <div class="content">
+              @if (result; as r) {
+                <div class="readout" [attr.data-level]="r.level">
+                  <div class="dial" [style.--value]="r.percent">
+                    <div>
+                      <strong>{{ r.percent }}%</strong><small>Activity</small>
+                    </div>
+                  </div>
+                  <div>
+                    <h2>{{ levels[r.level] }} activity</h2>
+                    <p>
+                      Ticketed on <b>{{ r.n }}</b> of the last
+                      {{ city.data.weeks }} {{ days[window.day] }}s,
+                      {{ hour(window.start) }} –
+                      {{ hour(window.start + window.count) }}.
+                    </p>
+                  </div>
+                </div>
+              } @else {
+                <div class="empty">
+                  <h2>Insufficient data</h2>
+                  <p>
+                    There isn’t enough ticket history for this block. You can
+                    still save a spot and set a timer.
+                  </p>
+                </div>
+              }
+              <ng-container *ngTemplateOutlet="picker" />
+              <button
+                class="more"
+                (click)="size === 'full' ? (week = !week) : resize('full')"
+              >
+                {{ week ? "This block by weekday" : "Today, hour by hour" }}
+                <span
+                  >{{ size === "full" ? (week ? "Today" : "Week") : "More" }}
+                  <cw-icon [name]="size === 'full' ? 'right' : 'up'"
+                /></span>
+              </button>
+              @if (size === "full") {
+                @if (result) {
+                  @if (week) {
+                    <ng-container *ngTemplateOutlet="weekGrid" />
+                  } @else {
+                    <ng-container
+                      *ngTemplateOutlet="chartView; context: { $implicit: b }"
+                    />
+                  }
+                  @if (better; as alt) {
+                    <p class="suggestion">
+                      Lower activity at <b>{{ time(alt.when) }}</b> ·
+                      {{ alt.percent }}% for {{ hours }} hr
+                    </p>
+                  }
+                }
+                <ng-container
+                  *ngTemplateOutlet="facts; context: { $implicit: b }"
+                />
+                @if (!nearby) {
+                  <button class="row" (click)="go('search'); resize('full')">
+                    Explore Syracuse <cw-icon name="right" />
+                  </button>
+                }
+                @if (pin) {
+                  <h3>Not this block?</h3>
+                  @for (other of alternatives; track other.b.id) {
+                    <button class="row" (click)="pick(other.b)">
+                      {{ other.b.name }} · {{ other.b.block }}
+                      <small>{{ other.d.toFixed(0) }} m</small>
+                    </button>
+                  }
+                }
+                <p class="fine">
+                  {{ city.data.attribution }} · {{ city.data.coverageStart }} –
+                  {{ city.data.coverageEnd }}. Past block activity does not
+                  predict an individual ticket. Check posted signs.
+                </p>
+              }
+            </div>
+          } @else {
+            <header>
+              <h1>Choose your block</h1>
+              <button class="soft" (click)="go('search')">Search</button>
+            </header>
+            <div class="content">
+              @for (opt of options; track opt.b.id) {
+                <button class="row" (click)="pick(opt.b)">
+                  {{ opt.b.name }} · {{ opt.b.block }}
+                  <small>{{ opt.d.toFixed(0) }} m</small>
+                </button>
+              } @empty {
+                <button class="soft" (click)="startCity('nearby')">
+                  Use Nearby streets</button
+                ><button class="soft" (click)="reset()">
+                  Explore Syracuse
+                </button>
+              }
+            </div>
+          }
+        }
+        @if (tab === "parked") {
+          @if (stay; as s) {
+            <header>
+              <div>
+                <small class="eyebrow"><cw-icon name="car" /> Parked on</small>
+                <h1>{{ s.street }}</h1>
+                <p>{{ s.detail }}</p>
+              </div>
+              <button class="soft" (click)="showCar()">Find Car</button>
+            </header>
+            <div class="content">
+              <div class="readout">
+                <div class="dial countdown" [style.--value]="remaining">
+                  <div>
+                    <strong>{{ timeLeft }}</strong><small>{{
+                      remaining ? "Left" : "Over"
+                    }}</small>
+                  </div>
+                </div>
+                <div>
+                  <h2>
+                    {{ remaining ? "Leave by " + time(end(s)) : "Time’s up" }}
+                  </h2>
+                  <p>{{ s.hours }} hr stay, parked at {{ time(s.start) }}</p>
+                  @if (remaining && stayBlock) {
+                    <p>
+                      {{
+                        s.rise && s.rise > now
+                          ? "Activity usually picks up at
+              " + time(s.rise)
+                          : "Check posted signs before leaving."
+                      }}
+                    </p>
+                  }
+                </div>
+              </div>
+              <div class="pair">
+                <button
+                  class="soft"
+                  [disabled]="pending || (!!remaining && s.hours >= 24)"
+                  (click)="changeStay(remaining ? 'extend' : 'restart')"
+                >
+                  {{ remaining ? "Add 1 hr" : "Start Again" }}
+                </button>
+                <button
+                  class="soft danger"
+                  [disabled]="pending"
+                  (click)="changeStay('leave')"
+                >
+                  I’ve Left
+                </button>
+              </div>
+              <button
+                class="more"
+                (click)="resize(size === 'full' ? 'summary' : 'full')"
+              >
+                Your stay, hour by hour
+                <span
+                  >{{ size === "full" ? "Less" : "More" }}
+                  <cw-icon [name]="size === 'full' ? 'down' : 'up'"
+                /></span>
+              </button>
+              @if (size === "full") {
+                @if (stayBlock; as b) {
+                  <ng-container
+                    *ngTemplateOutlet="chartView; context: { $implicit: b }"
+                  /><ng-container
+                    *ngTemplateOutlet="facts; context: { $implicit: b }"
+                  />
+                } @else {
+                  <p>
+                    Outside the loaded map. Your pin and timer are still saved.
+                  </p>
+                  <button
+                    class="soft"
+                    [disabled]="waiting"
+                    (click)="area(s.point, true, s)"
+                  >
+                    Load streets around car
+                  </button>
+                  <p class="fine">
+                    Sends the pin rounded to three decimal places to CurbWatch.
+                  </p>
+                }
+                <label class="row"
+                  >Parking reminders<input
+                    type="checkbox"
+                    [checked]="store.profile.remind"
+                    (change)="reminders()"
+                /></label>
+                <button class="row" (click)="configure()">
+                  Background alerts <cw-icon name="right" />
+                </button>
+              }
+            </div>
+          } @else if (block; as b) {
+            <header>
+              <div>
+                <small class="eyebrow">Parking on</small>
+                <h1>{{ b.name }}</h1>
+                <p>{{ b.detail }}</p>
+              </div>
+              <button class="soft" (click)="go('search')">Change</button>
+            </header>
+            <div class="content">
+              <p class="stayrate" [attr.data-level]="result?.level">
+                <b>{{
+                  result
+                    ? result.percent +
+                      "% · " +
+                      levels[result.level] +
+                      "
+            activity"
+                    : "Insufficient data"
+                }}</b><br />Past ticket activity for a {{ hours }} hr stay
+              </p>
+              <ng-container *ngTemplateOutlet="picker" />
+              <button
+                class="park"
+                [class.moving]="pending"
+                [disabled]="pending"
+                (click)="changeStay('park')"
+              >
+                <span>I Parked Here</span>
+                <i aria-hidden="true">P</i>
+                <svg aria-hidden="true" class="sedan" viewBox="0 0 90 36">
+                  <ellipse cx="45" cy="31" rx="41" ry="3.5" fill="#0b1b3866" />
+                  <path
+                    d="M3 25 6 14 18 11 29 3Q34 2 52 3L68 13Q86 14 87 23L86 28H5Z"
+                    fill="white"
+                    stroke="#b3dcff"
+                    stroke-width="1.5"
+                  />
+                  <path
+                    fill="#193c77"
+                    d="M21 12 31 5H40V12ZM43 5H52L64 13 43 12Z"
+                  />
+                  <path
+                    d="M9 24H83"
+                    fill="none"
+                    stroke="#acd5f6"
+                    stroke-width="3"
+                  />
+                  <path d="M5 17H12" stroke="#f84354" stroke-width="4" />
+                  <path d="M77 17H84" stroke="#ffca43" stroke-width="4" />
+                  @for (x of [20, 70]; track x) {
+                    <circle [attr.cx]="x" cy="26" r="8" fill="#142d53" />
+                    <circle [attr.cx]="x" cy="26" r="4" fill="#b9cde0" />
+                  }
+                </svg>
+              </button>
+              <p class="fine">
+                Save this pin and stay
+                {{
+                  store.saving
+                    ? "on this device and in your
+          account"
+                    : "on this device"
+                }}.
+              </p>
+            </div>
+          } @else {
+            <header><h1>Parked</h1></header>
+            <div class="content">
+              <button class="soft" (click)="go('search')">
+                Choose a Street
+              </button>
+            </div>
+          }
+        }
+        @if (tab === "search") {
+          <header>
+            <button class="bare" aria-label="Back" (click)="back()">
+              <cw-icon name="back" />
+            </button>
+            <h1>{{ street || "Search streets" }}</h1>
+            <button class="bare" aria-label="Close search" (click)="go('risk')">
+              <cw-icon name="close" />
+            </button>
+          </header>
+          <div class="content list">
+            @if (!street) {
+              <input
+                type="search"
+                aria-label="Search streets"
+                [placeholder]="
+                  nearby ? 'Search nearby streets' : 'Search Syracuse streets'
+                "
+                (focus)="resize('full')"
+                [(ngModel)]="search"
+              />
+              @if (!search) {
+                <div class="cities">
+                  @for (place of places; track place[0]) {
+                    <button
+                      class="soft"
+                      [class.chosen]="city.code === place[0]"
+                      (click)="
+                        startCity(place[0] === syr ? 'offline' : place[0])
+                      "
+                    >
+                      {{ place[1].name }}
+                    </button>
+                  }
+                </div>
+                @if (!nearby && insights) {
+                  <button class="row" (click)="resize('full')">
+                    Ticket activity across Syracuse <cw-icon name="up" />
+                  </button>
+                  @if (size === "full") {
+                    <ng-container *ngTemplateOutlet="weekGrid" />
+                    <h3>Busiest streets at this hour</h3>
+                    @for (item of busy; track item.name) {
+                      <button class="row" (click)="chooseStreet(item.name)">
+                        {{ item.name }}
+                        <small
+                          >{{ item.n }} / {{ city.data.weeks }} weeks</small
+                        >
+                      </button>
+                    }
+                    <details>
+                      <summary>Common violations</summary>
+                      @for (item of insights.cats; track item.name) {
+                        <p class="row">
+                          {{ item.name }}
+                          <span>{{ item.n.toLocaleString() }}</span>
+                        </p>
+                      }
+                    </details>
+                  }
+                }
+              }
+              @if (truncated) {
+                <p class="fine">
+                  Showing the closest 250 blocks. Move the map to load another
+                  area.
+                </p>
+              }
+              <h3>{{ nearby ? "Nearby streets" : "Streets" }}</h3>
+              @for (name of filtered; track name) {
+                <button class="row" (click)="chooseStreet(name)">
+                  {{ name }}<cw-icon name="right" />
+                </button>
+              } @empty {
+                <p>No matching streets here.</p>
+              }
+            } @else {
+              @for (b of city.streets.get(street); track b.id) {
+                <button class="row" (click)="pick(b)">
+                  {{ b.detail || b.name }}
+                  @if (city.activity(b, now, hours); as r) {
+                    <b class="pill" [attr.data-level]="r.level"
+                      >{{ r.percent }}%</b
+                    >
+                  } @else {
+                    <small>No data</small>
+                  }
+                </button>
+              }
+            }
+          </div>
+        }
+        @if (tab === "vehicles") {
+          <cw-garage
+            [city]="city.code"
+            [offline]="offline"
+            (expand)="resize('full')"
+            (configure)="configure($event)"
+            (place)="placeTicket($event)"
+            (unfocus)="ticket = []; ticketPin = null"
+          />
+        }
+      </section>
+    </div>
+    <nav class="rail glass" aria-label="Map controls">
+      <button
+        aria-label="Ticket risk"
+        [attr.aria-pressed]="tab === 'risk' || tab === 'search'"
+        title="Ticket risk"
+        (click)="go('risk')"
+      >
+        <cw-icon name="gauge" />
+      </button>
+      <button
+        aria-label="Parked"
+        [attr.aria-pressed]="tab === 'parked'"
+        [class.indicator]="stay && tab !== 'parked'"
+        title="Parked"
+        (click)="go('parked')"
+      >
+        <cw-icon name="car" />
+      </button>
+      <button
+        aria-label="Vehicles"
+        [attr.aria-pressed]="tab === 'vehicles'"
+        [class.owed]="balance && tab !== 'vehicles'"
+        title="Vehicles"
+        (click)="go('vehicles')"
+      >
+        <cw-icon name="plate" />
+      </button>
+      <hr />
+      <button
+        title="Use my location"
+        aria-label="Use my location"
+        [class.blue]="follow"
+        (click)="locate()"
+      >
+        <cw-icon name="locate" [solid]="follow" />
+      </button>
+      <button
+        title="Search streets"
+        aria-label="Search streets"
+        (click)="go('search')"
+      >
+        <cw-icon name="search" />
+      </button>
+    </nav>
+
+    <ng-template #picker
+      ><div class="picker">
+        <h3>Parking for</h3>
+        <div class="segmented">
+          @for (h of durations; track h) {
+            <button [attr.aria-pressed]="hours === h" (click)="hours = h">
+              {{ h }} hr
+            </button>
+          }
+        </div>
+      </div></ng-template
+    >
+    <ng-template #chartView let-b>
+      <div class="chart">
+        @let r = city.rate(b, date.day, reading);
+        <div class="more">
+          {{ hour(reading) }} – {{ hour(reading + 1) }} ·
+          {{ r?.percent ?? "—" }}%
+          <button class="soft" (click)="scrub = -1">Now</button>
+        </div>
+        <p class="fine">
+          Ticketed on {{ r?.n ?? "—" }} of {{ city.data.weeks }}
+          {{ days[date.day] }}s
+        </p>
+        <div
+          class="bars"
+          (pointermove)="chart($event)"
+          (pointerdown)="chart($event)"
+          (keydown.arrowleft)="scrub = reading ? reading - 1 : 23"
+          (keydown.arrowright)="scrub = (reading + 1) % 24"
+          role="slider"
+          tabindex="0"
+          aria-label="Hour"
+          aria-valuemin="0"
+          aria-valuemax="23"
+          [attr.aria-valuenow]="reading"
+          [attr.aria-valuetext]="
+            hour(reading) + ' · ' + (r?.percent ?? 'No data') + '%'
+          "
+        >
+          @for (h of ticks; track h) {
+            @let rate = city.rate(b, date.day, h);
+            ><i
+              [attr.data-level]="rate?.level"
+              [style.height.%]="rate?.percent || 1"
+              [class.current]="reading === h"
+            ></i>
+          }
+        </div>
+        <div class="axis">
+          <span>12 AM</span><span>6 AM</span><span>Noon</span><span>6 PM</span>
+        </div>
+      </div>
+    </ng-template>
+    <ng-template #weekGrid>
+      <div class="week">
+        <b>{{ days[(slot - (slot % 24)) / 24] }} · {{ hour(slot % 24) }}</b>
+        @if (tab === "search") {
+          <small>{{ insights?.grid?.[slot] }} ticketed block-days</small>
+        } @else if (block) {
+          <small
+            >{{
+              city.rate(block, (slot - (slot % 24)) / 24, slot % 24)?.percent
+            }}% activity</small
+          >
+        }
+        @for (d of days; track d; let i = $index) {
+          <div>
+            <small>{{ d[0] }}</small>
+            @for (h of ticks; track h) {
+              @let idx = i * 24 + h;
+              ><button
+                [attr.aria-label]="d + ' ' + hour(h)"
+                [class.chosen]="slot === idx"
+                [style.--value]="shade(idx)"
+                (click)="pickSlot(idx)"
+              ></button>
+            }
+          </div>
+        }
+        <div class="axis">
+          <span>12 AM</span><span>6 AM</span><span>Noon</span><span>6 PM</span>
+        </div>
+      </div>
+    </ng-template>
+    <ng-template #facts let-b
+      ><div class="facts">
+        <div>
+          <cw-icon name="receipt" /><small>Typical fine</small
+          ><b>{{ b.fine ? "$" + b.fine : "—" }}</b>
+        </div>
+        <div>
+          <cw-icon name="sign" /><small>Most common</small
+          ><b>{{
+            b.cats?.length ? city.data.categories[b.cats[0][0]] : "—"
+          }}</b>
+        </div>
+        <div>
+          <cw-icon name="meter" /><small>Tickets</small
+          ><b>{{ b.tickets || 0 }}</b>
+        </div>
+      </div></ng-template
+    >
+    @if (settings) {
+      <cw-settings
+        [page]="settings"
+        [city]="city"
+        [nearby]="nearby || useNearby"
+        [install]="install"
+        (close)="closeSettings()"
+        (area)="startCity($event)"
+        (reminders)="reminders()"
+      />
+    }
+  } @else {
+    <div class="loading">
+      {{ failed ? "Could not open the Syracuse map." : "Opening CurbWatch…" }}
+      @if (failed) {
+        <a href="/">Retry</a>
+      }
+    </div>
+  }
+  @if (store.note) {
+    <button class="toast" role="status" (click)="store.note = ''">
+      {{ store.note }}
+    </button>
+  }
+</main>

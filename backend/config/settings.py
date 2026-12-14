@@ -96,6 +96,8 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth": "10/min",
         "vehicles": "10/hour",
+        "web_lookup": "20/hour",
+        "web_reminders": "60/hour",
         "private": "120/min",
         "public": "180/min",
     },
@@ -154,8 +156,17 @@ CELERY_BEAT_SCHEDULE["deliver"] = {
     "options": {"queue": "delivery", "expires": 5},
 }
 
+WEB_PUSH_PUBLIC_KEY = os.getenv("WEB_PUSH_PUBLIC_KEY", "")
+WEB_PUSH_PRIVATE_KEY = os.getenv("WEB_PUSH_PRIVATE_KEY", "")
+WEB_PUSH_SUBJECT = os.getenv("WEB_PUSH_SUBJECT", "mailto:hello@curbwatch.io")
+if WEB_PUSH_PUBLIC_KEY:
+    PUSH_PLATFORMS.append("web")
+
 if os.getenv("DELIVERY_WORKER") == "true":
     from django.core.exceptions import ImproperlyConfigured
+
+    if WEB_PUSH_PUBLIC_KEY and not WEB_PUSH_PRIVATE_KEY:
+        raise ImproperlyConfigured("Missing Web Push private key.")
 
     if MAIL_ENABLED and not (EMAIL_HOST_USER and EMAIL_HOST_PASSWORD):
         raise ImproperlyConfigured("Set BREVO_SMTP_LOGIN and BREVO_SMTP_KEY for mail.")

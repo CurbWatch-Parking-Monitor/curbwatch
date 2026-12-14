@@ -1,0 +1,523 @@
+<dialog
+  #dialog
+  (cancel)="$event.preventDefault(); close.emit()"
+  aria-labelledby="heading"
+>
+  <header>
+    @if (page !== "home") {
+      <button
+        class="bare"
+        aria-label="Back to settings"
+        (click)="show(page === 'tickets' ? 'monitor' : 'home')"
+      >
+        <cw-icon name="back" />
+      </button>
+    }
+    <h1 id="heading">{{ pages[page] }}</h1>
+    <button aria-label="Close settings" class="soft" (click)="close.emit()">
+      <cw-icon name="close" />
+    </button>
+  </header>
+  <div class="settings list">
+    @if (page === "home") {
+      <button class="account-head" (click)="show('account')">
+        <cw-icon name="profile" /><span
+          >{{ store.user?.first_name || "Sign in"
+          }}<small>{{
+            store.user?.email ||
+              "Create an account or recover a
+          password"
+          }}</small></span
+        ><cw-icon name="right" />
+      </button>
+      @for (item of accounts.slice(1); track item) {
+        @if (store.user || !["monitor", "inbox"].includes(item)) {
+          <button class="row" (click)="show(item)">
+            {{ pages[item] }}<cw-icon name="right" />
+          </button>
+        }
+      }
+      @if (store.user) {
+        <label class="row"
+          >Save new parking to my account<input
+            type="checkbox"
+            [checked]="store.saving"
+            (change)="opt()"
+        /></label>
+        <p class="fine">
+          If enabled, CurbWatch stores your GPS pin or block midpoint, start,
+          duration and reported departure indefinitely. Turning this off pauses
+          uploads and leaves existing records intact.
+        </p>
+        @if (store.syncError) {
+          <p class="error">{{ store.syncError }}</p>
+          <button class="soft" (click)="store.sync()">
+            Retry parking upload
+          </button>
+        }
+      }
+      <h3>Map & parking</h3>
+      <p class="fine">
+        Nearby streets sends your position rounded to three decimals to
+        CurbWatch for streets within 1 km. Offline Syracuse uses local data.
+      </p>
+      <button class="row" (click)="area.emit(nearby ? 'offline' : 'nearby')">
+        {{ nearby ? "Use offline Syracuse" : "Use Nearby streets"
+        }}<cw-icon name="locate" />
+      </button>
+      <label class="row"
+        >Map style<select
+          [(ngModel)]="p.classic"
+          (ngModelChange)="store.saveProfile()"
+        >
+          <option [ngValue]="false">CurbWatch</option>
+          <option [ngValue]="true">Classic</option>
+        </select></label
+      >
+      <label class="row"
+        >Appearance<select
+          [(ngModel)]="p.theme"
+          (ngModelChange)="store.saveProfile()"
+        >
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select></label
+      >
+      <label class="row"
+        >Parking reminders<input
+          type="checkbox"
+          [checked]="p.remind"
+          (change)="reminders.emit()"
+      /></label>
+      @if (p.remind || p.remote) {
+        <p class="fine">
+          Alerts show while open, 15 minutes before activity rises, 15 minutes
+          before expiry and when time is up. Background alerts share only
+          notification details and delivery times. Offline delivery can be
+          delayed.
+        </p>
+        @if (store.pushKey) {
+          <button class="soft" (click)="background()">
+            {{ p.remote ? "Turn off" : "Enable" }} background alerts
+          </button>
+        } @else {
+          <p class="fine">Background push is unavailable on this server.</p>
+        }
+      }
+      <button class="row" (click)="show('privacy')">
+        Data & privacy <cw-icon name="right" />
+      </button>
+      @if (install) {
+        <button class="soft" (click)="install.prompt()">
+          Install CurbWatch
+        </button>
+      } @else {
+        <p class="fine">
+          Use your browser’s Install or Add to Home Screen option. On iPhone and
+          iPad, open from the Home Screen for push notifications.
+        </p>
+      }
+    }
+    @if (page === "account") {
+      @if (store.user && current !== "password-change") {
+        <h2>{{ store.user.first_name }} {{ store.user.last_name }}</h2>
+        <p>{{ store.user.email }}</p>
+        <button class="row" (click)="show('monitor')">
+          Ticket monitoring <cw-icon name="right" />
+        </button>
+        <button class="row" (click)="show('inbox')">
+          Notifications <cw-icon name="right" />
+        </button>
+        @if (store.pushKey) {
+          <button class="soft" (click)="togglePush()">
+            {{ store.ticketPush ? "Disable" : "Enable" }} ticket push
+          </button>
+        } @else {
+          <p class="fine">
+            Web Push is unavailable. Check Notifications for new and changed
+            tickets.
+          </p>
+        }
+        <button class="soft" (click)="mode('password-change')">
+          Change password
+        </button>
+        <p class="fine">
+          Your local profile, garage and local stays remain in this browser
+          after sign-out. Account monitoring continues.
+        </p>
+        <button class="soft danger" (click)="mode('logout'); submit()">
+          Sign out
+        </button>
+      } @else {
+        <form class="list" (ngSubmit)="submit()">
+          @if (current === "signup") {
+            <label
+              >First name<input
+                name="first"
+                autocomplete="given-name"
+                [(ngModel)]="first"
+                required /></label
+            ><label
+              >Last name<input
+                name="last"
+                autocomplete="family-name"
+                [(ngModel)]="last"
+                required
+            /></label>
+          }
+          @if (current !== "password-change") {
+            <label
+              >Email<input
+                type="email"
+                name="email"
+                autocomplete="email"
+                [(ngModel)]="email"
+                required
+            /></label>
+          }
+          @if (["login", "signup", "password-change"].includes(current)) {
+            <label
+              >{{
+                current === "password-change" ? "Current password" : "Password"
+              }}<input
+                type="password"
+                name="password"
+                [autocomplete]="
+                  current === 'signup' ? 'new-password' : 'current-password'
+                "
+                [(ngModel)]="password"
+                required
+            /></label>
+          }
+          @if (current === "password-reset/confirm") {
+            <label
+              >8-digit code<input
+                name="code"
+                [(ngModel)]="confirmCode"
+                autocomplete="one-time-code"
+                inputmode="numeric"
+                maxlength="8"
+            /></label>
+          }
+          @if (
+            ["password-change", "password-reset/confirm"].includes(current)
+          ) {
+            <label
+              >New password<input
+                type="password"
+                name="new"
+                autocomplete="new-password"
+                [(ngModel)]="newPassword"
+                required
+            /></label>
+          }
+          <button class="primary" [disabled]="busy">
+            {{ labels[current] }}
+          </button>
+        </form>
+        @if (current === "login") {
+          <button class="soft" (click)="mode('signup')">Create account</button
+          ><button class="bare" (click)="mode('password-reset')">
+            Forgot password?</button
+          ><button class="bare" (click)="close.emit()">Continue offline</button>
+        } @else {
+          <button class="bare" (click)="mode('login')">Back</button>
+        }
+        @if (current === "password-reset") {
+          <button class="bare" (click)="mode('password-reset/confirm')">
+            I already have a code
+          </button>
+        }
+        <a href="/privacy/" target="_blank">Privacy Policy</a
+        ><a href="/terms/" target="_blank">Terms and Conditions</a>
+      }
+    }
+    @if (page === "monitor") {
+      @if (!cities.length && !busy && !error) {
+        <p>
+          Monitoring is currently unavailable. Existing enrollments appear
+          below.
+        </p>
+      }
+      @if (cities.length) {
+        <label
+          >City<select
+            [(ngModel)]="code"
+            (ngModelChange)="plate = ''; state = code === dc ? 'DC' : 'NY'"
+          >
+            @for (c of cities; track c.code) {
+              <option [value]="c.code">{{ names[c.code].name }}</option>
+            }
+          </select></label
+        >
+        @if (code === syr) {
+          <label
+            >Saved vehicle<select
+              [(ngModel)]="plate"
+              (ngModelChange)="pickState($event)"
+            >
+              <option value="">Choose a saved plate</option>
+              @for (c of store.cars; track c.plate) {
+                <option [value]="c.plate">{{ c.state }} · {{ c.plate }}</option>
+              }
+            </select></label
+          >
+          <p class="fine">
+            Syracuse matches by plate alone. Verify all results. Add local
+            plates from Vehicles first.
+          </p>
+        } @else {
+          <label>Plate<input [(ngModel)]="plate" maxlength="14" /></label>
+        }
+        <label
+          >Registration state<select [(ngModel)]="state">
+            @for (s of states; track s) {
+              <option>{{ s }}</option>
+            }
+          </select></label
+        >
+        @if (code === nyc) {
+          <label
+            >License type<select [(ngModel)]="license">
+              <option value="">Choose a code</option>
+              @for (t of types; track t) {
+                <option>{{ t }}</option>
+              }
+            </select></label
+          >
+          <p class="fine">
+            NYC publishes new tickets weekly. Your plate, state and registration
+            type are sent to NYC Open Data.
+          </p>
+        }
+        @if (code === dc) {
+          <p class="fine">
+            DC DMV receives plate and state, and CapSolver receives only the
+            CAPTCHA image. Missing tickets are not proof of payment.
+          </p>
+        }
+        <p class="fine">
+          Enroll only vehicles you are authorized to monitor. The first check
+          establishes a baseline. DC and Syracuse checks run about hourly.
+        </p>
+        <button
+          class="primary"
+          [disabled]="busy || !plate || (code === nyc && !license)"
+          (click)="enroll()"
+        >
+          Authorize recurring checks
+        </button>
+      }
+      <h3>Monitored vehicles</h3>
+      @for (v of vehicles; track v.id) {
+        <div>
+          <button class="row" (click)="inspect(v)">
+            {{ names[v.city]?.name }} · {{ v.state }} {{ v.plate }}
+            {{ v.license_type }}<cw-icon name="right" />
+          </button>
+          <p class="fine">
+            Last success {{ (v.last_success | date: "medium") || "pending" }} ·
+            {{ v.failures }} failed checks
+            @if (v.source_updated_at) {
+              · Source {{ v.source_updated_at | date: "mediumDate" }}
+            }
+          </p>
+          <button class="bare danger" (click)="remove(v)">
+            Stop monitoring
+          </button>
+        </div>
+      } @empty {
+        <p>No enrolled vehicles.</p>
+      }
+      @for (s of services; track s.url) {
+        <a [href]="s.url" target="_blank" rel="noreferrer">{{ s.label }} ↗</a>
+      }
+    }
+    @if (page === "tickets") {
+      <h2>{{ selected?.plate }}</h2>
+      @for (t of tickets; track t.number) {
+        <article>
+          <h3>{{ t.number }} · {{ t.details.status }}</h3>
+          <p>{{ t.details.description }} {{ t.details.location_name }}</p>
+          <p>
+            {{
+              t.details.issue_day ||
+                t.details.issued_on ||
+                (t.details.issued_at | date: "medium")
+            }}
+          </p>
+          <p>
+            Fine {{ money(t.details.fine_cents) }} · Balance
+            {{ money(t.details.balance_cents) }}
+          </p>
+          @if (selected?.city === nyc) {
+            <p>
+              Penalties {{ money(t.details.penalty_cents) }} · Interest
+              {{ money(t.details.interest_cents) }} · Paid
+              {{ money(t.details.paid_cents) }}
+            </p>
+          }
+        </article>
+      } @empty {
+        <p>No tickets reported yet.</p>
+      }
+    }
+    @if (page === "inbox") {
+      @for (m of messages; track m.id) {
+        <div class="row">
+          {{ m.event === "new_ticket" ? "New ticket" : "Ticket updated" }} ·
+          {{ m.created_at | date: "mediumDate" }}
+          @if (!m.read_at) {
+            <button class="soft" (click)="read(m)">Mark read</button>
+          } @else {
+            <small>Read</small>
+          }
+        </div>
+      } @empty {
+        <p>No notifications.</p>
+      }
+      <button class="soft" (click)="show('monitor')">
+        View monitored tickets
+      </button>
+    }
+    @if (page === "history") {
+      <h3>In this browser</h3>
+      @for (s of store.stays; track s.id) {
+        <article>
+          <b>{{ s.street }} · {{ s.hours }} hr</b>
+          <p>
+            {{ s.start | date: "medium" }} ·
+            {{ s.gps ? "GPS" : "Block center" }}
+          </p>
+          @if (s.left) {
+            <p>Left {{ s.left | date: "medium" }}</p>
+          }
+        </article>
+      } @empty {
+        <p>No local stays.</p>
+      }
+      @if (store.user) {
+        <h3>Saved to your account</h3>
+        @for (s of history; track $index) {
+          <article>
+            {{ names[s.city]?.name }} · {{ s.hours }} hr
+            <p>{{ s.start | date: "medium" }}</p>
+            @if (s.left_at) {
+              <p>Left {{ s.left_at | date: "medium" }}</p>
+            }
+          </article>
+        } @empty {
+          <p>No uploaded stays.</p>
+        }
+      }
+    }
+    @if (page === "profile") {
+      <p>These details stay in this browser and are separate from sign-in.</p>
+      <label>Name<input [(ngModel)]="profile.name" maxlength="100" /></label
+      ><label>Email<input [(ngModel)]="profile.email" type="email" /></label>
+      <div class="pair">
+        @for (
+          icon of ["profile", "car", "clock", "ticket", "pin", "plate"];
+          track icon
+        ) {
+          <button
+            class="soft"
+            [attr.aria-label]="icon"
+            [class.chosen]="profile.avatar === icon"
+            (click)="profile.avatar = icon; photo = undefined"
+          >
+            <cw-icon [name]="icon" />
+          </button>
+        }
+      </div>
+      <label
+        >Choose a photo<input
+          type="file"
+          accept="image/*"
+          (change)="image($any($event.target).files[0])"
+      /></label>
+      @if (photo) {
+        <canvas class="crop" width="512" height="512" #crop></canvas>
+        <label
+          >Zoom<input
+            type="range"
+            min="1"
+            max="4"
+            step=".01"
+            [(ngModel)]="zoom"
+            (input)="draw()"
+        /></label>
+        <label
+          >Horizontal<input
+            type="range"
+            min="-1"
+            max="1"
+            step=".01"
+            [(ngModel)]="dx"
+            (input)="draw()"
+        /></label>
+        <label
+          >Vertical<input
+            type="range"
+            min="-1"
+            max="1"
+            step=".01"
+            [(ngModel)]="dy"
+            (input)="draw()"
+        /></label>
+      }
+      <button class="primary" (click)="save()">Save profile</button>
+    }
+    @if (page === "plans") {
+      <p>
+        Sample plans only. Your choice stays in this browser. No charge or
+        change to your features.
+      </p>
+      @for (plan of plans; track plan[0]) {
+        <button class="pass" (click)="p.plan = plan[0]; store.saveProfile()">
+          <b>{{ plan[0] }}</b> {{ p.plan === plan[0] ? "✓ Selected" : "" }}
+          <p>{{ plan[1] }}</p>
+        </button>
+      }
+    }
+    @if (page === "privacy") {
+      <h2>{{ city.data.city }}</h2>
+      <p>{{ city.data.coverageStart }} – {{ city.data.coverageEnd }}</p>
+      <p>{{ city.data.attribution }}</p>
+      <p>
+        Activity describes past enforcement. Check signs before parking. Your
+        browser may clear local data if it runs low on storage.
+      </p>
+      <p>
+        Signing in shares monitoring, alerts and uploaded stays across devices.
+        Your local garage, timer and profile stay here. On shared devices, sign
+        out and clear local data separately.
+      </p>
+      <p>Push permission · {{ permission }}</p>
+      <p>
+        Use your browser’s site settings to manage camera, notification and
+        location permissions.
+      </p>
+      <a href="/privacy/" target="_blank">Privacy Policy</a
+      ><a href="/terms/" target="_blank">Terms and Conditions</a>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank"
+        >© OpenStreetMap contributors · ODbL</a
+      >
+      <button class="soft danger" (click)="clear()">Clear local data</button
+      ><small>CurbWatch Web · 0.1.0</small>
+    }
+    @if (store.note) {
+      <p role="status">{{ store.note }}</p>
+    }
+    @if (note) {
+      <p>{{ note }}</p>
+    }
+    @if (busy) {
+      <p role="status">Working…</p>
+    }
+    @if (error) {
+      <p class="error" role="alert">{{ error }}</p>
+    }
+  </div>
+</dialog>

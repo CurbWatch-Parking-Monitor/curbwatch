@@ -1,0 +1,5 @@
+{
+  "/api/**": { "target": "http://127.0.0.1:8086", "changeOrigin": false },
+  "/privacy/**": { "target": "http://127.0.0.1:8086" },
+  "/terms/**": { "target": "http://127.0.0.1:8086" }
+}

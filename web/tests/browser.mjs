@@ -1,0 +1,355 @@
+import { chromium, webkit } from "playwright";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
+import assert from "node:assert/strict";
+let lookups = 0;
+const fixture = {
+  tickets: [
+    {
+      ticket_number: "0001",
+      description: "Sample ticket",
+      location_name: "100 Block Marshall St",
+      issued_at: "2026-11-20T17:00:00Z",
+      balance_cents: 3200,
+      fine_cents: 3200,
+      status: "Open",
+    },
+  ],
+};
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/api/v1/web/lookup/") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    assert.deepEqual(JSON.parse(body), { plate: "TEST482", confirmed: true });
+    lookups++;
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify(fixture));
+  }
+  if (path === "/api/v1/cities/") {
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify({ results: [{ code: "us-ny-syracuse" }] }));
+  }
+  if (path === "/api/v1/web/bootstrap/") {
+    res.setHeader("Content-Type", "application/json");
+    return res.end(
+      JSON.stringify({ user: null, push_key: "", ticket_push: false }),
+    );
+  }
+  try {
+    const bytes = await readFile(
+      "dist/browser" + (path === "/" ? "/index.html" : path),
+    );
+    res.setHeader(
+      "Content-Type",
+      {
+        ".html": "text/html",
+        ".js": "text/javascript",
+        ".mjs": "text/javascript",
+        ".json": "application/json",
+        ".webmanifest": "application/manifest+json",
+        ".css": "text/css",
+        ".png": "image/png",
+      }[extname(path === "/" ? "index.html" : path)] ||
+        "application/octet-stream",
+    );
+    res.end(bytes);
+  } catch {
+    res.writeHead(404);
+    res.end();
+  }
+});
+const browser = await (process.env.WEBKIT
+  ? webkit.launch()
+  : chromium.launch({ executablePath: process.env.CHROMIUM_PATH }));
+try {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url =
+    process.env.PWA_URL || "http://127.0.0.1:" + server.address().port;
+  assert.ok(
+    ["localhost", "127.0.0.1"].includes(new URL(url).hostname),
+    "Only use a disposable local test server",
+  );
+  const ctx = await browser.newContext({
+    timezoneId: "America/New_York",
+    permissions: ["geolocation"],
+    geolocation: { latitude: 43.0416, longitude: -76.13555, accuracy: 4 },
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => {
+    console.error(e);
+    errors.push(e.message);
+  });
+  page.on("console", (m) => {
+    if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED"))
+      console.log(m.text().slice(0, 300));
+  });
+  page.setDefaultTimeout(10000);
+  const shot = async (name) => {
+    if (process.env.CW_SHOTS)
+      await page.locator("main").evaluate(async (e) => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        await Promise.allSettled(
+          e
+            .getAnimations({ subtree: true })
+            .filter((a) => a instanceof CSSTransition)
+            .map((a) => a.finished),
+        );
+      });
+    if (process.env.CW_SHOTS)
+      await page.screenshot({
+        path: process.env.CW_SHOTS + "/cw-" + name + ".png",
+      });
+  };
+  await page.clock.setFixedTime(new Date("2026-12-08T10:00:00-05:00"));
+  await page.goto(url);
+  await page.getByText("Marshall St", { exact: true }).first().waitFor();
+  await page.waitForFunction(() => navigator.serviceWorker?.controller != null);
+
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const click = (name) => button(name).click();
+  page.on("response", (r) => {
+    if (r.status() >= 400) console.log(r.status(), r.url());
+  });
+  const see = (text) =>
+    page
+      .getByText(text, { exact: true })
+      .first()
+      .waitFor()
+      .catch(async (err) => {
+        console.log(
+          page.url(),
+          await page.evaluate(() => [
+            Date.now(),
+            document.body.innerText.slice(0, 500),
+          ]),
+        );
+        throw err;
+      });
+  await click("Use my location");
+  await page.locator(".gps").waitFor();
+  await click("4 hr");
+  const snapshot = JSON.parse(
+    await readFile("../ios/CurbWatch/Resources/syracuse-risk.json"),
+  );
+  if (snapshot.coverageEnd === "2026-12-09") {
+    await see("38%");
+    await page.getByText(/20 of the last 52/).waitFor();
+  }
+  for (const [name, width, height] of [
+    ["desktop", 1280, 800],
+    ["tablet", 820, 1024],
+    ["phone", 390, 844],
+    ["small", 320, 568],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(
+      () => document.querySelector("cw-map>canvas").width === innerWidth,
+    );
+    await page.locator(".dial").waitFor();
+    const sheet = await page.locator(".tray").boundingBox();
+    const rail = await page.locator(".rail").boundingBox();
+    assert.equal(rail.x < sheet.x + sheet.width, width < 730);
+    assert.ok(
+      await page
+        .locator(".sheet")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    await shot(name);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".more").click();
+  await page.getByRole("slider").press("ArrowRight");
+  assert.equal(
+    await page.getByRole("slider").getAttribute("aria-valuenow"),
+    "11",
+  );
+  await shot("chart");
+  await page.locator("button.more").click();
+  await click("Sunday 8 AM");
+  await click("Show summary");
+  await click("Change");
+  if (!process.env.PWA_URL) {
+    await button("Syracuse").waitFor();
+    assert.equal(await button("New York City").count(), 0);
+  }
+  await page.getByRole("searchbox").fill("marsh");
+  await click("Marshall St");
+  await page
+    .getByRole("button", { name: /100 block/ })
+    .first()
+    .click();
+  await click("Show summary");
+  await click("Parked");
+  await shot("before");
+  await page.locator(".park").click();
+  await see("4h 0m");
+  await click("Add 1 hr");
+  await see("5h 0m");
+  await click("Find Car");
+  await page.keyboard.press("Escape");
+  await page.locator(".timer").waitFor();
+  console.log("Offline reload at", page.url());
+
+  await ctx.setOffline(true);
+  await page.reload();
+  await see("5h 0m");
+  await click("Find Car");
+  await shot("parked");
+  await page.clock.setFixedTime(new Date("2026-12-08T15:01:00-05:00"));
+  await page.reload();
+  await click("Start Again");
+  await see("5h 0m");
+  await click("I’ve Left");
+  await see("Parking for");
+  await button("Change").waitFor();
+  await page.waitForURL("**/#risk");
+  await ctx.setOffline(false);
+  await page.reload();
+  await click("Profile and settings");
+  await page.getByLabel("Appearance").selectOption("dark");
+  await shot("settings");
+  await click("Parking history");
+  await see("Marshall St · 5 hr");
+  assert.equal(await page.locator("dialog article").count(), 2);
+  await click("Close settings");
+  await shot("dark");
+  await click("Vehicles");
+  await click("Add");
+  await shot("add");
+  // Exercise the bundled OCR worker and English model with synthetic pixels.
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 850;
+    canvas.height = 250;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, 850, 250);
+    g.fillStyle = "#111";
+    g.textAlign = "center";
+    g.font = "bold 137px sans-serif";
+    g.fillText("TEST482", 425, 175);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "plate.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(photo, "base64"),
+  });
+  const suggestion = page.getByRole("button", { name: /^[A-Z0-9]{5,9}$/ });
+  await suggestion
+    .first()
+    .or(page.getByRole("alert"))
+    .first()
+    .waitFor({ timeout: 20000 });
+  assert.equal(
+    await page
+      .getByRole("alert")
+      .textContent({ timeout: 300 })
+      .catch(() => ""),
+    "",
+  );
+  await suggestion.first().click();
+  assert.equal(await page.getByRole("checkbox").isChecked(), false);
+  if (process.env.PWA_URL)
+    await page.route("**/api/v1/web/lookup/", (route) => {
+      assert.deepEqual(route.request().postDataJSON(), {
+        plate: "TEST482",
+        confirmed: true,
+      });
+      lookups++;
+      return route.fulfill({ json: fixture });
+    });
+  await page.getByLabel("Plate number").fill("test-482");
+  await page.getByRole("checkbox").check();
+  await click("Check and save");
+  await page.getByText("Sample ticket").waitFor();
+  await shot("detail");
+  await page.getByText("Sample ticket").click();
+  await click("Show on Map");
+  await click("Vehicles");
+  await page.locator(".cardrow").first().waitFor();
+  assert.equal(lookups, 1);
+  const paths = await page.evaluate(async () =>
+    Promise.all(
+      (await (await caches.open((await caches.keys())[0])).keys()).map(
+        (r) => new URL(r.url).pathname,
+      ),
+    ),
+  );
+  assert.ok(
+    paths.includes("/syracuse.json") &&
+      !paths.some((p) => p.startsWith("/api/")),
+  );
+  if (process.env.PWA_URL) {
+    await click("Ticket risk");
+    const catalog = await ctx.request.get(url + "/api/v1/cities/");
+    assert.ok(catalog.ok());
+    const codes = new Set((await catalog.json()).results.map((c) => c.code));
+    for (const [code, label, shotName] of [
+      ["us-ny-new-york-city", "New York City", "nyc"],
+      ["us-dc-washington", "Washington, DC", "dc"],
+    ]) {
+      await click("Search streets");
+      if (codes.has(code)) {
+        await click(label);
+        await page.locator(".eyebrow").filter({ hasText: label }).waitFor();
+        await shot(shotName);
+      } else {
+        assert.equal(await button(label).count(), 0);
+        await click("Close search");
+      }
+    }
+    await click("Profile and settings");
+    await page.locator(".account-head").click();
+    await click("Create account");
+    const email = "driver-" + Date.now() + "@example.invalid";
+    await page.getByLabel("First name").fill("Test");
+    await page.getByLabel("Last name").fill("Driver");
+    await page.getByLabel("Email").fill(email);
+    await page.locator("input[name=password]").fill("Testing-9072-Fake!");
+    await click("Create account");
+    await page.getByText(email, { exact: true }).first().waitFor();
+    assert.ok(
+      (await ctx.cookies()).find(
+        (c) => c.name === "__Host-curbwatch" && c.httpOnly && c.secure,
+      ),
+    );
+    await click("Back to settings");
+    await page.getByLabel("Save new parking to my account").check();
+    await click("Close settings");
+    await click("Parked");
+    const uploaded = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/web/parking/") && r.request().method() === "POST",
+    );
+    await page.locator(".park").click();
+    const upload = await uploaded;
+    assert.ok(upload.ok(), await upload.text());
+    await page.reload();
+    await click("Profile and settings");
+    await page.locator(".account-head").click();
+    await page.getByText(email, { exact: true }).first().waitFor();
+    const second = await ctx.newPage();
+    await second.goto(url + "/#settings/account");
+    await second.getByText(email, { exact: true }).waitFor();
+    await click("Sign out");
+    await second
+      .getByText(email, { exact: true })
+      .waitFor({ state: "detached" });
+    await second.close();
+    await page.locator("dialog").waitFor({ state: "detached" });
+    assert.ok(
+      !(await ctx.cookies()).some((c) => c.name === "__Host-curbwatch"),
+    );
+  }
+  console.log("Browser checks passed for " + url);
+
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+  server.close();
+}

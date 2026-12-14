@@ -133,6 +133,14 @@ def push(device, title, body, event_id):
             for d in result.json().get("error", {}).get("details", [])
         ):
             raise InvalidDevice
+    elif device.platform == "web":
+        import json
+
+        from .webpush import send
+
+        if not send(json.loads(device.token), title, body, str(event_id), "vehicles"):
+            raise InvalidDevice
+        return
     else:
         raise ValueError("Unsupported platform")
     result.raise_for_status()

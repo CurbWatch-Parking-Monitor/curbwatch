@@ -40,6 +40,7 @@ class User(AbstractUser):
 
 
 class Session(models.Model):
+    browser = models.BooleanField(default=False)
     digest = models.CharField(max_length=64, primary_key=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     password_tag = models.CharField(max_length=64)
@@ -193,7 +194,9 @@ class PublicViolation(models.Model):
 
 class PushDevice(models.Model):
     session = models.OneToOneField(Session, on_delete=models.CASCADE)
-    platform = models.CharField(max_length=8, choices=[("ios", "iOS"), ("android", "Android")])
+    platform = models.CharField(
+        max_length=8, choices=[("ios", "iOS"), ("android", "Android"), ("web", "Web")]
+    )
     token = models.TextField()
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -205,6 +208,16 @@ class PushDevice(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["platform", "token"], name="unique_push_address")
         ]
+
+
+class ParkingReminder(models.Model):
+    """Temporary browser alerts, independent of accounts and saved stays."""
+
+    subscription_id = models.CharField(max_length=64, db_index=True)
+    subscription = models.JSONField()
+    event = models.CharField(max_length=12)
+    due = models.DateTimeField(db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
 
 
 class PasswordChallenge(models.Model):

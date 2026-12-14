@@ -1,0 +1,10 @@
+**
+!web/package*.json
+!web/angular.json
+!web/tsconfig.json
+!web/nginx.conf
+!web/src/**
+!web/scripts/**
+!web/public/**
+!ios/CurbWatch/Resources/syracuse-risk.json
+!ios/CurbWatch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png

@@ -1,6 +1,10 @@
 # CurbWatch
 
-The [native iOS app](ios/) and [self-hosted mobile backend](backend/README.md) are developed here. The app supports accounts, nearby streets and an offline mode. The [API guide](backend/API.md) covers signup, sessions, city data and private records.
+The [native iOS app](ios/), [installable Angular web app](web/) and [self-hosted backend](backend/README.md) are developed here. The app supports accounts, nearby streets and an offline mode. The [API guide](backend/API.md) covers signup, sessions, city data and private records.
+
+## Installable web app
+
+After [setting up the backend](#start-the-backend), run `docker compose --profile web up --build -d --wait` and open [CurbWatch on localhost](http://localhost:8088/). The PWA has its own origin. The public website stays on port 8086. See [web setup, testing and deployment](web/README.md) for HTTPS, notifications and offline use.
 
 ## Website
 

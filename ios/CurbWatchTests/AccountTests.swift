@@ -219,7 +219,8 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         defer { try? vault.store(nil) }
         try vault.store(sampleGrant)
         try vault.store(sampleGrant)
-        let credentials = try #require(vault.load())
+        let storedGrant = try vault.load()
+        let credentials = try #require(storedGrant)
         #expect(credentials.user.id == sampleUser.id)
         #expect(credentials.user.email.isEmpty && credentials.user.firstName.isEmpty && credentials.user.lastName.isEmpty)
         let session = AccountSession(api: AccountAPI { request in

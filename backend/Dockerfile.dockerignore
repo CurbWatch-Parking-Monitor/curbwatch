@@ -16,3 +16,4 @@ landing/**
 !landing/fonts/inter.woff2
 !landing/fonts/Inter.txt
 !ios/CurbWatch/Resources/syracuse-risk.json
+!backend/core/templates/**/*.html

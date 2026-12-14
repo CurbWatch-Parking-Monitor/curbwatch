@@ -1,0 +1,43 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+  <a href="{% url 'admin:core_taskrun_changelist' %}">Celery runs</a> &rsaquo; Workers
+</div>
+{% endblock %}
+{% block content %}
+<ul class="object-tools"><li><a href="{% url 'admin:core_taskrun_workers' %}">Refresh</a></li></ul>
+<p>Checked {{ checked|date:"Y-m-d H:i:s T" }}. Only responding workers appear. Tasks still waiting in the broker are excluded.</p>
+{% for worker, result in workers.items %}
+  <div class="module">
+    <h2>{{ worker }} · Queues {{ result.queues|join:", "|default:"unknown" }}</h2>
+    {% if result.replies < 4 %}<p class="warning">Incomplete response. Some tasks or queues may be missing.</p>{% endif %}
+    <table>
+      <thead><tr><th>State</th><th>Task</th><th>Task ID</th><th>ETA</th></tr></thead>
+      <tbody>
+        {% for state, name, id, eta in result.tasks %}
+          <tr><td>{{ state }}</td><td>{{ name }}</td>
+            <td><a href="{% url 'admin:core_taskrun_changelist' %}?q={{ id|urlencode }}">{{ id }}</a></td>
+            <td>{{ eta|default:"—" }}</td></tr>
+        {% empty %}
+          <tr><td colspan="4">No tasks reported.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% empty %}
+  <p class="errornote">No workers replied. Check RabbitMQ and the worker services, then refresh.</p>
+{% endfor %}
+<div class="module">
+  <h2>Configured Celery Beat schedule</h2>
+  <table>
+    <thead><tr><th>Task</th><th>Queue</th><th>Interval in seconds</th></tr></thead>
+    <tbody>
+    {% for job in schedule %}
+      <tr><td>{{ job.task }}</td><td>{{ job.options.queue|default:default_queue }}</td>
+        <td>{{ job.schedule|floatformat:"-1" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

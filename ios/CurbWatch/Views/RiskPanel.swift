@@ -1,3 +1,4 @@
+import SentrySwift
 import SwiftUI
 
 /// The sheet frame and bottom inset can change independently during a resize.
@@ -117,18 +118,23 @@ struct RiskPanel: View {
                 switch panel.vehiclePage {
                 case .list:
                     VehiclesPage(model: model, panel: panel, obstruction: obstruction)
+                        .sentryReplayMask()
                         .transition(pageTransition)
                 case .vehicle(let id):
                     VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction)
+                        .sentryReplayMask()
                         .transition(pageTransition)
                 case .ticket(let ref):
                     TicketPage(model: model, panel: panel, ref: ref, obstruction: obstruction, onShowPlace: onShowPlace)
+                        .sentryReplayMask()
                         .transition(pageTransition)
                 case .add(let draft):
                     AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction)
+                        .sentryReplayMask()
                         .transition(pageTransition)
                 case .scan(let draft):
                     PlateScanPage(model: model, panel: panel, draft: draft, obstruction: obstruction)
+                        .sentryReplayMask()
                         .transition(pageTransition)
                 }
             }
@@ -152,11 +158,11 @@ struct RiskPanel: View {
     @ViewBuilder
     private func vehiclesPage(_ page: VehiclePage, obstruction: PanelObstruction) -> some View {
         switch page {
-        case .list: VehiclesPage(model: model, panel: panel, obstruction: obstruction)
-        case .vehicle(let id): VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction)
-        case .ticket(let ref): TicketPage(model: model, panel: panel, ref: ref, obstruction: obstruction, onShowPlace: onShowPlace)
-        case .add(let draft): AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction)
-        case .scan(let draft): PlateScanPage(model: model, panel: panel, draft: draft, obstruction: obstruction)
+        case .list: VehiclesPage(model: model, panel: panel, obstruction: obstruction).sentryReplayMask()
+        case .vehicle(let id): VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction).sentryReplayMask()
+        case .ticket(let ref): TicketPage(model: model, panel: panel, ref: ref, obstruction: obstruction, onShowPlace: onShowPlace).sentryReplayMask()
+        case .add(let draft): AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction).sentryReplayMask()
+        case .scan(let draft): PlateScanPage(model: model, panel: panel, draft: draft, obstruction: obstruction).sentryReplayMask()
         }
     }
 

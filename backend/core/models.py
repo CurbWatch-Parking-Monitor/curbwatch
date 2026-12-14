@@ -69,6 +69,9 @@ class City(Refreshable):
     snapshot = models.BinaryField()
     summary = models.JSONField()
 
+    class Meta:
+        verbose_name_plural = "cities"
+
     def __str__(self):
         return self.code
 
@@ -83,7 +86,11 @@ class Block(models.Model):
     slots = models.JSONField()
     map_details = models.JSONField(default=dict)
 
+    def __str__(self):
+        return f"{self.number} {self.street}"
+
     class Meta:
+        verbose_name = "street block"
         constraints = [models.UniqueConstraint(fields=["city", "key"], name="unique_city_block")]
 
 
@@ -102,7 +109,11 @@ class Stay(models.Model):
     left_at = models.DateTimeField(null=True)
     saved_at = models.DateTimeField(auto_now_add=True)
 
+    def __str__(self):
+        return f"Stay {self.pk}"
+
     class Meta:
+        verbose_name = "parking stay"
         constraints = [
             models.UniqueConstraint(fields=["user", "client_id"], name="unique_user_stay")
         ]
@@ -117,7 +128,11 @@ class Vehicle(Refreshable):
     state = models.CharField(max_length=2)
     confirmed_at = models.DateTimeField(auto_now_add=True)
 
+    def __str__(self):
+        return f"{self.state} {self.plate}"
+
     class Meta:
+        verbose_name = "monitored vehicle"
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "city", "state", "plate"], name="unique_user_vehicle"
@@ -132,7 +147,11 @@ class Ticket(models.Model):
     details = models.JSONField()
     updated_at = models.DateTimeField(auto_now=True)
 
+    def __str__(self):
+        return self.number
+
     class Meta:
+        verbose_name = "vehicle ticket"
         constraints = [
             models.UniqueConstraint(fields=["vehicle", "number"], name="unique_vehicle_ticket")
         ]
@@ -161,7 +180,11 @@ class PublicViolation(models.Model):
     first_seen = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(default=timezone.now)
 
+    def __str__(self):
+        return self.ticket_number
+
     class Meta:
+        verbose_name = "public violation"
         constraints = [
             models.UniqueConstraint(fields=["city", "ticket_number"], name="public_city_ticket")
         ]
@@ -174,7 +197,11 @@ class PushDevice(models.Model):
     token = models.TextField()
     updated_at = models.DateTimeField(auto_now=True)
 
+    def __str__(self):
+        return f"{self.get_platform_display()} device {self.pk}"
+
     class Meta:
+        verbose_name = "push device"
         constraints = [
             models.UniqueConstraint(fields=["platform", "token"], name="unique_push_address")
         ]
@@ -201,3 +228,33 @@ class Delivery(models.Model):
     due = models.DateTimeField(default=timezone.now, db_index=True)
     attempts = models.PositiveSmallIntegerField(default=0)
     state = models.CharField(max_length=10, default="pending")
+
+    class Meta:
+        verbose_name_plural = "deliveries"
+
+
+class TaskRun(models.Model):
+    class State(models.TextChoices):
+        RUNNING = "running"
+        SUCCESS = "success"
+        FAILED = "failed"
+        RETRY = "retry", "Retry scheduled"
+        SKIPPED = "skipped"
+        INTERRUPTED = "interrupted", "Completion unknown"
+
+    task_id = models.CharField(max_length=255, db_index=True)
+    task = models.CharField(max_length=255)
+    queue = models.CharField(max_length=128)
+    worker = models.CharField(max_length=255)
+    state = models.CharField(max_length=16, choices=State, default=State.RUNNING, db_index=True)
+    started_at = models.DateTimeField(default=timezone.now, db_index=True)
+    finished_at = models.DateTimeField(null=True)
+    error_type = models.CharField(max_length=128, blank=True)
+    summary = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["-started_at", "-id"]
+        verbose_name = "Celery run"
+
+    def __str__(self):
+        return f"{self.task} ({self.task_id})"

@@ -49,9 +49,11 @@ struct MobileAPI: Sendable {
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await Monitoring.send(request, using: session)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard (200..<300).contains(http.statusCode) else { throw Failure(http.statusCode, data) }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure(http.statusCode, data)
+        }
         return data
     }
 

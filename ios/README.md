@@ -203,3 +203,47 @@ page. The tests in `CurbWatchTests` describe the expected behaviour. For the pan
 `BottomSheetScaffold` with three anchored heights plays the same role as the sheet here, and a
 `NavigationRail`-style column pinned to the screen's bottom-trailing corner, above the sheet,
 plays the rail.
+
+## Sentry monitoring
+
+Use the **curbwatch-ios** client DSN only. Store it in an ignored `ios/.env.local`
+as a single `SENTRY_IOS_DSN=...` line or inject the variable from a secret store.
+Do not put a value in the shared Xcode scheme. An empty DSN disables reporting.
+
+For a local simulator build run these commands from `ios/` on a Mac.
+
+```sh
+. ./.env.local
+xcodebuild build -quiet -project CurbWatch.xcodeproj -scheme CurbWatch \
+  -destination 'platform=iOS Simulator,name=iPhone Duo,OS=latest' \
+  SENTRY_IOS_DSN="$SENTRY_IOS_DSN"
+```
+
+Xcode does not load dotenv files automatically. For a simulator app installed by Xcode,
+launch it from the terminal with the variable above to override the bundled value.
+
+```sh
+SIMCTL_CHILD_SENTRY_IOS_DSN="$SENTRY_IOS_DSN" xcrun simctl launch --terminate-running-process booted com.curbwatch.app
+```
+
+Debug builds, simulators and normal Release builds report as **development**.
+Only a physical-device Release build with the build setting
+`SENTRY_ENVIRONMENT=production` reports as **production**. Xcode merges
+`Monitoring.plist` into the app's generated Info.plist. A bundled client DSN can
+be read from the app. Never bundle an auth token.
+
+For a deployment, inject `SENTRY_IOS_DSN`, `SENTRY_AUTH_TOKEN` and
+`SENTRY_ENVIRONMENT=production` into the release job, then run
+`Tools/archive.sh "$PWD/build/CurbWatch.xcarchive"` from `ios/`. This archives the
+app, uploads the dSYMs to **curbwatch-ios** and does not publish the app.
+The SDK derives releases from the bundle identifier, version and build number.
+
+Monitoring includes crashes, hangs, MetricKit diagnostics, API spans linked to Django,
+response and transport counters, and server error logs. Trace and profiling-session
+rates are each 100% in development and 10% in production. Replay samples all development
+sessions, 1% of production sessions and buffers for errors in the rest. Text and images
+are masked, with additional masks on maps, account, settings and vehicle screens.
+Replay pauses during plate scanning. Touch recording and automatic network capture are disabled. Before distribution, verify
+the masks on-device with synthetic data, especially during scanning and transitions,
+and review privacy disclosures. Check the development project for a new trace and
+use a test build detached from the debugger to verify crash reporting and symbols.

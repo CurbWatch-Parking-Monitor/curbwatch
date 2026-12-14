@@ -1,5 +1,6 @@
 import Foundation
 import MapKit
+import MarketplaceKit
 import SentrySwift
 
 enum Monitoring {
@@ -12,33 +13,56 @@ enum Monitoring {
         return value
     }
 
-    static func isProduction(bundled: String?) -> Bool {
-        #if DEBUG || targetEnvironment(simulator)
-        false
-        #else
-        bundled == "production"
-        #endif
+    enum Environment: String, Sendable {
+        case development, testflight, production
+
+        static func current(fallback: String?) async -> Self {
+            let distributor = try? await AppDistributor.current
+            return resolve(distributor: distributor, fallback: fallback)
+        }
+
+        // A TestFlight build may later ship in the App Store unchanged.
+        static func resolve(distributor: AppDistributor?, fallback: String?) -> Self {
+            switch distributor {
+            case .testFlight: .testflight
+            case .appStore: .production
+            default: Self(rawValue: fallback ?? "") ?? .development
+            }
+        }
     }
 
+    @MainActor
     static func start() {
         let environment = ProcessInfo.processInfo.environment
         let info = Bundle.main.infoDictionary
         guard environment["XCTestConfigurationFilePath"] == nil,
               let dsn = dsn(environment: environment, bundled: info?["SentryDSN"] as? String)
         else { return }
-        let production = isProduction(bundled: info?["SentryEnvironment"] as? String)
 
+        #if DEBUG || targetEnvironment(simulator)
+        configure(dsn: dsn, environment: .development)
+        #else
+        let fallback = info?["SentryEnvironment"] as? String
+        Task { @MainActor in
+            let channel = await Environment.current(fallback: fallback)
+            configure(dsn: dsn, environment: channel)
+        }
+        #endif
+    }
+
+    private static func configure(dsn: String, environment: Environment) {
+        let distributed = environment != .development
         SentrySDK.start { options in
             options.dsn = dsn
-            options.environment = production ? "production" : "development"
-            options.tracesSampleRate = production ? 0.1 : 1.0
+            options.environment = environment.rawValue
+            options.tracesSampleRate = distributed ? 0.1 : 1.0
             options.configureProfiling = { profile in
-                profile.sessionSampleRate = production ? 0.1 : 1
+                profile.sessionSampleRate = distributed ? 0.1 : 1
                 profile.lifecycle = .trace
                 profile.profileAppStarts = true
             }
             options.enableMetricKit = true
-            options.sessionReplay.sessionSampleRate = production ? 0.01 : 1
+            options.sessionReplay.sessionSampleRate = distributed ? 0.01 : 1
             options.sessionReplay.onErrorSampleRate = 1
             options.sessionReplay.maskAllText = true
             options.sessionReplay.maskAllImages = true

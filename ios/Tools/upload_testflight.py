@@ -3,6 +3,7 @@
 import base64
 import os
 import plistlib
+import re
 import secrets
 import shlex
 import subprocess
@@ -18,6 +19,7 @@ REQUIRED = (
     "ASC_KEY_ID",
     "ASC_ISSUER_ID",
     "ASC_PRIVATE_KEY",
+    "SENTRY_IOS_DSN",
 )
 
 
@@ -96,8 +98,7 @@ def upload(directory, credentials):
     installed = profiles / (profile["UUID"] + ".mobileprovision")
     version, build = os.environ["VERSION"], os.environ["BUILD"]
     archive = directory / "CurbWatch.xcarchive"
-    # An unset optional secret produces a build with monitoring disabled.
-    dsn = os.environ.pop("SENTRY_IOS_DSN", "").strip()
+    dsn = credentials["SENTRY_IOS_DSN"]
 
     with signing_keychain(directory, certificate, credentials["IOS_DISTRIBUTION_P12_PASSWORD"]):
         with installed.open("xb") as destination:
@@ -124,7 +125,7 @@ def upload(directory, credentials):
                 "MARKETING_VERSION=" + version,
                 "CURRENT_PROJECT_VERSION=" + build,
                 "SENTRY_IOS_DSN=" + dsn,
-                "SENTRY_ENVIRONMENT=production",
+                "SENTRY_ENVIRONMENT=testflight",
             )
             app = archive / "Products/Applications/CurbWatch.app/Info.plist"
             info = plistlib.loads(app.read_bytes())
@@ -134,7 +135,7 @@ def upload(directory, credentials):
                 build,
             ):
                 raise SystemExit("Archive does not match the expected app, version and build.")
-            if info.get("SentryDSN", "") != dsn or (dsn and info.get("SentryEnvironment") != "production"):
+            if info.get("SentryDSN", "") != dsn or info.get("SentryEnvironment") != "testflight":
                 raise SystemExit("Unexpected Sentry configuration in the archive.")
             key = directory / "AuthKey.p8"
             key.write_text(credentials["ASC_PRIVATE_KEY"])
@@ -165,6 +166,10 @@ def main():
         raise SystemExit("Missing ios-testflight secrets: " + ", ".join(missing))
     # Keep raw credentials out of child processes, including Xcode build phases.
     credentials = {name: os.environ.pop(name) for name in REQUIRED}
+    dsn = credentials["SENTRY_IOS_DSN"].strip()
+    if not re.fullmatch(r"https://[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+/[0-9]+", dsn):
+        raise SystemExit("Invalid SENTRY_IOS_DSN in ios-testflight.")
+    credentials["SENTRY_IOS_DSN"] = dsn
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as directory:
         upload(Path(directory), credentials)
 

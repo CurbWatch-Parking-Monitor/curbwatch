@@ -93,6 +93,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = CF38EDB3012323CA62403870 /* Build configuration list for PBXNativeTarget "CurbWatch" */;
 			buildPhases = (
+				A24ECF217735E16B06CCD7F2 /* Verify archive monitoring */,
 				88E54B8E9651483181A33BDA /* Sources */,
 				327839FB470472D9139AC598 /* Resources */,
 				DC23F06AEFAB88BBC1F0C0D6 /* Frameworks */,
@@ -192,6 +193,29 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A24ECF217735E16B06CCD7F2 /* Verify archive monitoring */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Verify archive monitoring";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$ACTION\" = install ]; then\n  if ! printf '%s' \"$SENTRY_IOS_DSN\" | grep -Eq '^https://[[:alnum:]_-]+@[[:alnum:].-]+/[0-9]+$'; then\n    echo \"error: Set a valid SENTRY_IOS_DSN before archiving CurbWatch.\"\n    exit 1\n  fi\nfi\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		88E54B8E9651483181A33BDA /* Sources */ = {

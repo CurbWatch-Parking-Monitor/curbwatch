@@ -304,7 +304,9 @@ SENTRY_IOS_DSN = https:/$()/example@ingest.invalid/1
 ```
 
 The empty `$()` keeps Xcode from treating the double slash as a comment. Keep the
-value out of source control and shared schemes. Without a DSN, reporting is off.
+value out of source control and shared schemes. Ordinary builds without a DSN
+can run offline. Archives require a valid client DSN. The bundled client DSN is
+readable from the app. Never bundle an auth token.
 Alternatively, `Tools/archive.sh` accepts the regular HTTPS URL in `SENTRY_IOS_DSN`
 or an ignored `ios/.env.local` line of the form `SENTRY_IOS_DSN=...`.
 A process environment variable overrides the bundled value. For example, to turn
@@ -314,26 +316,28 @@ monitoring off when launching an installed simulator build, run
 SIMCTL_CHILD_SENTRY_IOS_DSN="" xcrun simctl launch --terminate-running-process booted com.curbwatch.app
 ```
 
-Debug builds, simulators and normal Release builds report as **development**.
-Only a physical-device Release build with the build setting
-`SENTRY_ENVIRONMENT=production` reports as **production**. Xcode merges
-`Support/Info.plist` into the app's generated Info.plist. A bundled client DSN can
-be read from the app. Never bundle an auth token.
+Debug builds and simulators use **development**. On iPhone, Release builds
+check `AppDistributor.current` at launch. TestFlight installs use **testflight**.
+App Store installs use **production**, even when the same binary previously ran
+in TestFlight. If iOS cannot identify the installer, the app uses the bundled
+`SENTRY_ENVIRONMENT`. Release archives default to production. Pass
+`SENTRY_ENVIRONMENT=testflight` for local beta archives.
 
-The TestFlight workflow reads the optional `SENTRY_IOS_DSN` secret from the
-`ios-testflight` environment. Without it the workflow uploads with reporting off.
-The signed upload checks the bundled configuration before export.
+The TestFlight workflow requires the encrypted `SENTRY_IOS_DSN` secret in the
+`ios-testflight` environment. It sets the fallback to testflight and verifies
+the archived DSN and environment before export. No Sentry auth token is
+required for error reporting.
 
-For a deployment with symbol upload, inject `SENTRY_IOS_DSN`, `SENTRY_AUTH_TOKEN` and
-`SENTRY_ENVIRONMENT=production` into the release job, then run
-`Tools/archive.sh "$PWD/build/CurbWatch.xcarchive"` from `ios/`. This archives the
-app, uploads the dSYMs to **curbwatch-ios** and does not publish the app.
-The SDK derives releases from the bundle identifier, version and build number.
+From `ios/`, `Tools/archive.sh "$PWD/build/CurbWatch.xcarchive"` creates an
+archive without publishing. For production symbol uploads, also supply
+`SENTRY_AUTH_TOKEN` and install the Sentry CLI. The script then uploads the
+dSYMs to **curbwatch-ios**. The SDK derives releases from the bundle identifier,
+version and build number.
 
 Monitoring includes crashes, hangs, MetricKit diagnostics, API spans linked to Django,
 response and transport counters, and server error logs. Trace and profiling-session
-rates are each 100% in development and 10% in production. Replay samples all development
-sessions, 1% of production sessions and buffers for errors in the rest. Text and images
+rates are each 100% in development and 10% in TestFlight and production. Replay samples all development
+sessions, 1% of TestFlight and production sessions and buffers for errors in the rest. Text and images
 are masked, with additional masks on maps, account, settings and vehicle screens.
 Replay pauses during plate scanning. Touch recording and automatic network capture are disabled. Before distribution, verify
 the masks on-device with synthetic data, especially during scanning and transitions,

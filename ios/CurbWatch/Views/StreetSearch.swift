@@ -142,12 +142,12 @@ struct StreetBlocksPage: View {
     }
 
     private var title: LocalizedStringKey {
-        guard let window = pickedWindow, let clock = model.clock else { return "Chance of a ticket for your stay" }
-        return "Chance of a ticket, \(clock.shortWeekday(window.weekday)) \(clock.hourText(window.startHour))"
+        guard let window = pickedWindow, let clock = model.clock else { return "Ticket activity during similar stays" }
+        return "Ticket activity, \(clock.shortWeekday(window.weekday)) \(clock.hourText(window.startHour))"
     }
 
     private func result(for block: StreetBlock) -> RiskResult? {
         guard let window = pickedWindow, let city = model.city else { return model.risk(for: block) }
-        return city.risk(for: block, in: window)
+        return city.activity(for: block, in: window)
     }
 }

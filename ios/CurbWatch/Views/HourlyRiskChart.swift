@@ -127,8 +127,8 @@ struct HourlyRiskChart: View {
 
     /// Names the stay too, so VoiceOver hears which hours are marked.
     private var accessibilityLabel: String {
-        guard let stay else { return String(localized: "Hour by hour chance of a ticket today") }
-        return String(localized: "Hour by hour chance of a ticket today. Your stay, \(stayText(stay)), is marked.")
+        guard let stay else { return String(localized: "Historical ticket activity by hour today") }
+        return String(localized: "Historical ticket activity by hour today. Your stay, \(stayText(stay)), is marked.")
     }
 
     /// "1 – 4 PM", or "from 8 PM" for a stay that runs to midnight, since the chart

@@ -67,19 +67,19 @@ struct RiskMapView: View {
                         // Faint dotted blocks have no recorded tickets. Keep street
                         // labels above the ink and the selected block above both.
                         segment.polyline
-                            .stroke(segment.level.color.opacity(segment.hasHistory ? 0.68 : 0.46),
+                            .stroke(segment.color.opacity(segment.hasHistory ? 0.68 : 0.46),
                                     style: StrokeStyle(lineWidth: width * (segment.hasHistory ? 0.68 : 0.42), lineCap: .round,
                                                        lineJoin: .round, dash: segment.hasHistory ? [] : [0.5, 5]))
                             .mapOverlayLevel(level: .aboveRoads)
                     } else {
                         segment.polyline
-                            .stroke(segment.level.color.opacity(segment.hasHistory ? 0.85 : 0.35),
+                            .stroke(segment.color.opacity(segment.hasHistory ? 0.85 : 0.35),
                                     style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
                     }
                 }
                 ForEach(lines.onStreet) { segment in
                     segment.polyline
-                        .stroke(segment.level.color, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+                        .stroke(segment.color, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
                 }
                 ForEach(lines.focused) { segment in
                     segment.polyline
@@ -93,7 +93,7 @@ struct RiskMapView: View {
                 }
                 ForEach(lines.focused) { segment in
                     segment.polyline
-                        .stroke(segment.level.color, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+                        .stroke(segment.color, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
                 }
                 if custom, span < 0.035 {
                     ForEach(lines.focused) { segment in
@@ -174,6 +174,7 @@ private final class StreetInk {
         let polyline: MapPolyline
         let level: RiskLevel
         let hasHistory: Bool
+        var color: Color { hasHistory ? level.color : .gray }
     }
 
     struct Lines {

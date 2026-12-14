@@ -11,6 +11,9 @@ struct ParkingSession: Codable, Equatable, Sendable {
     /// Where the car is: your GPS fix when you parked, or the block's middle.
     var latitude: Double
     var longitude: Double
+    enum Source: String, Codable, Sendable { case gps, blockCenter }
+    /// Nil on timers migrated from the first build, which did not record this.
+    var source: Source? = nil
 
     var end: Date { start.addingTimeInterval(TimeInterval(hours) * 3600) }
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
@@ -41,12 +44,12 @@ extension CityRiskMap {
     func riskRise(for block: StreetBlock, from: Date, to end: Date, clock: CityClock) -> RiskRise? {
         let calendar = clock.calendar
         guard var start = calendar.dateInterval(of: .hour, for: from)?.start else { return nil }
-        let baseline = risk(for: block, in: clock.window(startingAt: start, hours: 1)).level
+        guard let baseline = activity(for: block, in: clock.currentHour(at: from))?.level else { return nil }
         while true {
             guard let next = calendar.date(byAdding: .hour, value: 1, to: start) else { return nil }
             start = next
             guard start.addingTimeInterval(15 * 60) <= end else { return nil }
-            let result = risk(for: block, in: clock.window(startingAt: start, hours: 1))
+            let result = risk(for: block, in: clock.currentHour(at: start))
             if result.level > baseline, result.level >= .moderate {
                 return RiskRise(start: start, result: result)
             }
@@ -108,41 +111,80 @@ final class ParkingStore {
     private(set) var alerts: Alerts = .unknown
     private(set) var bannersEnabled = false
 
+    private(set) var historyUnavailable = false
+    @ObservationIgnored private var history: ParkingHistory?
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var scheduling: Task<Void, Never>?
+    @ObservationIgnored private let notifications: any ParkingNotifications
+    @ObservationIgnored private var scheduleRevision = 0
     private static let sessionKey = "parking.session"
     private static let remindersKey = "parking.reminders"
     private static let leadKey = "parking.reminderLeadMinutes"
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard, notifications: (any ParkingNotifications)? = nil,
+        openHistory: @MainActor () throws -> ParkingHistory = { try ParkingHistory() }
+    ) {
+        self.notifications = notifications ?? LocalParkingNotifications()
         self.defaults = defaults
         remindersOn = defaults.object(forKey: Self.remindersKey) as? Bool ?? true
         reminderLead = ParkingReminders.Lead(rawValue: defaults.integer(forKey: Self.leadKey)) ?? .fifteen
-        // A session a day past its end was surely forgotten, not still running.
-        if let data = defaults.data(forKey: Self.sessionKey),
-           let saved = try? JSONDecoder().decode(ParkingSession.self, from: data),
-           saved.end.addingTimeInterval(24 * 3600) > .now {
+        do {
+            let database = try openHistory()
+            history = database
+            var saved = try database.current()?.session
+            if let data = defaults.data(forKey: Self.sessionKey) {
+                // Migrate before expiring the pin. A launch interrupted after save
+                // can safely repeat this step without creating a second record.
+                if saved == nil {
+                    let legacy = try JSONDecoder().decode(ParkingSession.self, from: data)
+                    try database.start(legacy)
+                    saved = legacy
+                }
+                defaults.removeObject(forKey: Self.sessionKey)
+            }
             session = saved
+            dismissOldPin()
+        } catch {
+            history = nil
+            historyUnavailable = true
         }
-        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+    }
+
+    private func persist(_ change: (ParkingHistory) throws -> Void) -> Bool {
+        guard let history else { return false }
+        do {
+            try change(history)
+            historyUnavailable = false
+            return true
+        } catch {
+            historyUnavailable = true
+            return false
+        }
     }
 
     func park(_ new: ParkingSession) {
+        guard persist({ try $0.start(new) }) else { return }
         session = new
-        save()
     }
 
     func extend(byHours hours: Int) {
         guard var current = session else { return }
         current.hours = min(current.hours + hours, ParkingSession.maxHours)
+        guard persist({ try $0.update(hours: current.hours) }) else { return }
         session = current
-        save()
     }
 
     func leave() {
+        guard session != nil, persist({ try $0.update(leftAt: .now) }) else { return }
         session = nil
-        save()
-        schedule([])
+        cancelReminders()
+    }
+
+    func dismissOldPin(now: Date = .now) {
+        guard let session, session.end.addingTimeInterval(24 * 3600) <= now,
+              persist({ try $0.update(dismiss: true) }) else { return }
+        self.session = nil
+        cancelReminders()
     }
 
     func setRemindersOn(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
@@ -152,51 +194,109 @@ final class ParkingStore {
         }
         remindersOn = on
         defaults.set(on, forKey: Self.remindersKey)
-        if !on { schedule([]) }
+        if !on { cancelReminders() }
     }
 
-    func refreshAlerts() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        bannersEnabled = settings.alertSetting == .enabled && settings.alertStyle != .none
-        alerts = switch settings.authorizationStatus {
-        case .authorized, .provisional, .ephemeral: .allowed
-        case .denied: .denied
-        default: .unknown
+    /// Called on launch and return from Settings. Rebuild only future reminders
+    /// for the current stay. Never prompt just because the app became active.
+    func refreshAlerts(reminders: () -> [ParkingReminder]) async {
+        let (status, banners) = await notifications.status()
+        bannersEnabled = banners
+        // Read the session and preferences after the await in case either changed.
+        let previous = alerts
+        alerts = status
+        guard status != previous else { return }
+        if status == .allowed, remindersOn, let session, session.end > .now {
+            schedule(reminders())
+        } else if status == .denied {
+            cancelReminders()
         }
     }
 
-    /// Parking reminders and ticket alerts have independent switches but share iOS permission.
+    /// Ticket alerts and parking reminders share iOS permission, but have independent switches.
     func requestAlertAccess() async {
         guard alerts == .unknown else { return }
         do {
-            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            let granted = try await notifications.requestAccess()
             alerts = granted ? .allowed : .denied
-            // The grant is sufficient for delivery. Read individual banner preferences separately.
-            if granted { Task { await refreshAlerts() } }
+            if granted {
+                Task { bannersEnabled = await notifications.status().bannersEnabled }
+            }
         } catch {
             alerts = .unknown
         }
     }
 
-    /// An empty list clears the stay's alerts. Finish any in-flight request
-    /// before replacing it so an older removal can't erase a newer stay.
     func schedule(_ reminders: [ParkingReminder]) {
+        scheduleRevision &+= 1
+        guard remindersOn, session != nil, !reminders.isEmpty, alerts != .denied else {
+            notifications.replace(with: [])
+            return
+        }
+        if alerts == .allowed {
+            notifications.replace(with: reminders)
+        } else {
+            notifications.replace(with: [])
+            let revision = scheduleRevision
+            Task {
+                await requestAlertAccess()
+                guard revision == scheduleRevision, alerts == .allowed else { return }
+                notifications.replace(with: reminders)
+            }
+        }
+    }
+
+    private func cancelReminders() {
+        scheduleRevision &+= 1
+        notifications.replace(with: [])
+    }
+}
+
+@MainActor
+protocol ParkingNotifications {
+    func status() async -> (authorization: ParkingStore.Alerts, bannersEnabled: Bool)
+    func requestAccess() async throws -> Bool
+    func replace(with reminders: [ParkingReminder])
+}
+
+@MainActor
+private final class LocalParkingNotifications: ParkingNotifications {
+    private var scheduling: Task<Void, Never>?
+    private let center = UNUserNotificationCenter.current()
+
+    init() {
+        center.delegate = NotificationPresenter.shared
+    }
+
+    func status() async -> (authorization: ParkingStore.Alerts, bannersEnabled: Bool) {
+        let settings = await center.notificationSettings()
+        let authorization: ParkingStore.Alerts = switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: .allowed
+        case .denied: .denied
+        default: .unknown
+        }
+        return (authorization, settings.alertSetting == .enabled && settings.alertStyle != .none)
+    }
+
+    func requestAccess() async throws -> Bool {
+        try await center.requestAuthorization(options: [.alert, .sound])
+    }
+
+    func replace(with reminders: [ParkingReminder]) {
+        // Serialize replacements so an earlier clear cannot erase the next stay's reminders.
         let previous = scheduling
         previous?.cancel()
         scheduling = Task {
             await previous?.value
             guard !Task.isCancelled else { return }
-            await Self.clearPendingReminders()
-            guard remindersOn, !reminders.isEmpty else { return }
-            await enqueue(reminders)
+            await Self.replacePending(with: reminders)
         }
     }
 
-    private func enqueue(_ reminders: [ParkingReminder]) async {
-        guard !Task.isCancelled else { return }
-        await requestAlertAccess()
-        guard alerts == .allowed else { return }
+    @concurrent
+    private static func replacePending(with reminders: [ParkingReminder]) async {
         let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ParkingReminders.ids)
         for reminder in reminders {
             guard !Task.isCancelled else { return }
             let delay = reminder.date.timeIntervalSinceNow
@@ -206,21 +306,8 @@ final class ParkingStore {
             content.body = reminder.body
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger))
-        }
-    }
-
-    // Notification Center can block on a system reply. Keep that wait off the UI thread.
-    @concurrent
-    private static func clearPendingReminders() async {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ParkingReminders.ids)
-    }
-
-    private func save() {
-        if let session, let data = try? JSONEncoder().encode(session) {
-            defaults.set(data, forKey: Self.sessionKey)
-        } else {
-            defaults.removeObject(forKey: Self.sessionKey)
+            let request = UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
+            try? await center.add(request)
         }
     }
 }

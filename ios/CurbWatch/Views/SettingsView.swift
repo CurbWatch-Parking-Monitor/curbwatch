@@ -199,7 +199,7 @@ private struct NotificationSettingsSection: View {
         .task(id: phase) {
             guard phase == .active else { return }
             backgroundAvailable = UIApplication.shared.backgroundRefreshStatus == .available
-            await parking.refreshAlerts()
+            await model.refreshParkingAlerts()
             if parking.alerts == .allowed {
                 permissionFailed = false
                 if requestID != nil {
@@ -263,6 +263,9 @@ private struct DataDetails: View {
             }
             Section("Account") {
                 Text("CurbWatch uses your name and email for your account. Your editable profile, parking timer and saved vehicles stay on this iPhone. Anyone who signs in here can see them.")
+            }
+            Section("Parking history") {
+                Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
                 Text("CurbWatch saves vehicles on this device. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")

@@ -41,7 +41,7 @@ final class RiskModel {
         /// The hours the stay covers.
         let window: HourWindow
         /// Chance of a ticket over the whole stay.
-        let stay: RiskResult
+        let stay: RiskResult?
         /// The hour you're in, while the stay is running.
         let current: RiskResult?
         /// The first hour still ahead when ticketing clearly picks up.
@@ -121,8 +121,19 @@ final class RiskModel {
         await prepareCity()
         guard !Task.isCancelled, city != nil else { return }
         if let current = location.location { locationChanged(current) }
-        if location.authorization == .allowed { location.start() }
-        await parking.refreshAlerts()
+        await resumeParking()
+    }
+
+    func resumeParking() async {
+        parking.dismissOldPin()
+        location.resumeIfAuthorized()
+        if location.authorization != .allowed { nearby = [] }
+        guard city != nil else { return }
+        await refreshParkingAlerts()
+    }
+
+    func refreshParkingAlerts() async {
+        await parking.refreshAlerts { self.parkingReminders() }
     }
 
     // MARK: - What to show
@@ -162,7 +173,7 @@ final class RiskModel {
 
     func risk(for block: StreetBlock) -> RiskResult? {
         guard let city, let stayWindow else { return nil }
-        return city.risk(for: block, in: stayWindow)
+        return city.activity(for: block, in: stayWindow)
     }
 
     /// Other blocks close to you, for a quick "not this one?" switch.
@@ -230,11 +241,11 @@ final class RiskModel {
         }
         let ticketSet = Set(ticketIDs)
         return blocks.flatMap { block in
-            let level = city.risk(for: block, in: stayWindow).level
+            let activity = city.activity(for: block, in: stayWindow)
             return block.lines.enumerated().map { index, line in
                 MapSegment(
-                    id: "\(block.id)-\(index)", coordinates: line, level: level,
-                    hasHistory: block.ticketCount > 0, isFocused: block.id == focusedID,
+                    id: "\(block.id)-\(index)", coordinates: line, level: activity?.level ?? .low,
+                    hasHistory: activity != nil, isFocused: block.id == focusedID,
                     isOnStreet: streetIDs.contains(block.id), isTicketPlace: ticketSet.contains(block.id)
                 )
             }
@@ -264,8 +275,8 @@ final class RiskModel {
             session: session,
             block: block,
             window: window,
-            stay: city.risk(for: block, in: window),
-            current: isRunning ? city.risk(for: block, in: clock.window(startingAt: now, hours: 1)) : nil,
+            stay: city.activity(for: block, in: window),
+            current: isRunning ? city.activity(for: block, in: clock.currentHour(at: now)) : nil,
             rise: city.riskRise(for: block, from: max(now, session.start), to: session.end, clock: clock)
         )
     }
@@ -275,13 +286,16 @@ final class RiskModel {
     func parkHere() {
         guard let block = focusedBlock else { return }
         var spot = block.center
+        var source = ParkingSession.Source.blockCenter
         if let here = location.location, here.horizontalAccuracy >= 0, here.horizontalAccuracy <= Self.maxTrustedAccuracy,
            nearby.contains(where: { $0.block.id == block.id && $0.distance <= 75 }) {
             spot = here.coordinate
+            source = .gps
         }
         now = .now
         startParking(ParkingSession(
-            blockID: block.id, start: now, hours: stayHours, latitude: spot.latitude, longitude: spot.longitude
+            blockID: block.id, start: now, hours: stayHours, latitude: spot.latitude, longitude: spot.longitude,
+            source: source
         ))
     }
 
@@ -313,11 +327,14 @@ final class RiskModel {
     }
 
     private func scheduleParkingReminders() {
-        guard let city, let clock, let session = parking.session, let block = parkedBlock else { return }
-        let reminders = ParkingReminders.make(
+        parking.schedule(parkingReminders())
+    }
+
+    private func parkingReminders() -> [ParkingReminder] {
+        guard let city, let clock, let session = parking.session, let block = parkedBlock else { return [] }
+        return ParkingReminders.make(
             for: session, block: block, city: city, clock: clock, now: .now, lead: parking.reminderLead
         )
-        parking.schedule(reminders)
     }
 
     // MARK: - Actions

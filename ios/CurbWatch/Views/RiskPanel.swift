@@ -480,6 +480,16 @@ private struct ResultSummary: View {
             }
             .sensoryFeedback(.selection, trigger: model.stayHours)
             .sensoryFeedback(.impact(weight: .light), trigger: block.id)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                Label("Insufficient data", systemImage: "chart.bar")
+                    .font(.headline)
+                Text("There isn’t enough ticket history for this block. You can still save a spot and set a timer.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                stayPicker
+            }
         }
     }
 
@@ -550,7 +560,7 @@ private struct ResultDetails: View {
     var body: some View {
         if let clock = model.clock {
             VStack(alignment: .leading, spacing: 16) {
-                if let city = model.city {
+                if let city = model.city, model.risk(for: block) != nil {
                     RiskChartPager(showsWeek: $showsWeek) {
                         HourlyRiskChart(points: model.hourlyRisk(for: block), now: hoursSinceMidnight(clock), clock: clock)
                     } week: {
@@ -614,7 +624,7 @@ private struct BetterTimeRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Park at \(better.start.formatted(style)) instead")
                     .font(.subheadline.weight(.semibold))
-                Text("The same \(stayHours.hoursText) stay drops to \(better.result.chance.percentText).")
+                Text("Ticket activity was \(better.result.chance.percentText) for that \(stayHours.hoursText) window.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

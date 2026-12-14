@@ -464,7 +464,7 @@ private struct CategoriesSection: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 11)
             }
-            Text("Tickets from the last \(weeks) weeks, from City of Syracuse Open Data.")
+            Text("Shares include only the three most common violations on each block over \(weeks) weeks. Source: City of Syracuse Open Data.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
@@ -503,7 +503,7 @@ private struct CategoryRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(category.name))
-        .accessibilityValue(Text("\(shareText) of tickets"))
+        .accessibilityValue(Text("\(shareText) of included tickets"))
     }
 
     /// "31%", or "<1%" for kinds too rare to round up to one.

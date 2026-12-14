@@ -9,6 +9,7 @@ x-app: &app
     SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     MAIL_ENABLED: ${MAIL_ENABLED:-false}
     APNS_ENABLED: ${APNS_ENABLED:-false}
+    APNS_SANDBOX: ${APNS_SANDBOX:-true}
     FCM_ENABLED: ${FCM_ENABLED:-false}
     WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
     API_ORIGIN: ${API_ORIGIN:-https://api.curbwatch.io}
@@ -166,7 +167,6 @@ services:
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
       APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-com.curbwatch.app}
-      APNS_SANDBOX: ${APNS_SANDBOX:-true}
       FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
     command: ["celery", "-A", "config", "worker", "-Q", "delivery", "-c", "1", "-l", "INFO"]
   scheduler:

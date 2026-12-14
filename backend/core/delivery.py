@@ -30,6 +30,10 @@ MESSAGES = {
         "Your CurbWatch password changed",
         "Your password changed and all devices were signed out. If this wasn't you, reset your password immediately.",
     ),
+    "push_test": (
+        "CurbWatch test alert",
+        "This iPhone received a push notification from CurbWatch.",
+    ),
     "new_ticket": ("New parking ticket", "A new ticket was found. Open CurbWatch for details."),
     "ticket_status": (
         "Parking ticket updated",
@@ -92,7 +96,7 @@ class InvalidDevice(Exception):
     pass
 
 
-def push(device, title, body, event_id):
+def push(device, title, body, event_id, *, preview=False):
     if device.platform == "ios":
         host = "api.sandbox.push.apple.com" if settings.APNS_SANDBOX else "api.push.apple.com"
         token = apple_authorization()
@@ -104,12 +108,16 @@ def push(device, title, body, event_id):
                     "apns-topic": settings.APNS_BUNDLE_ID,
                     "apns-push-type": "alert",
                     "apns-id": str(event_id),
-                    "apns-expiration": str(int(time.time()) + 3600),
+                    "apns-expiration": "0" if preview else str(int(time.time()) + 3600),
                 },
-                json={"aps": {"alert": {"title": title, "body": body}, "sound": "default"}},
+                json={
+                    "aps": {"alert": {"title": title, "body": body}, "sound": "default"},
+                    "destination": "test" if preview else "vehicles",
+                },
             )
         if result.status_code == 410 or (
-            result.status_code == 400 and result.json().get("reason") == "BadDeviceToken"
+            result.status_code == 400
+            and result.json().get("reason") in {"BadDeviceToken", "DeviceTokenNotForTopic"}
         ):
             raise InvalidDevice
     elif device.platform == "android":
@@ -151,6 +159,13 @@ def transmit(item):
     now = timezone.now()
     if not user.is_active or now - item.created_at > timedelta(hours=24):
         return "cancelled"
+    preview = item.event == "push_test"
+    if preview and (
+        not item.device_id
+        or item.device.platform != "ios"
+        or now - item.created_at > timedelta(minutes=2)
+    ):
+        return "cancelled"
     if item.challenge_id:
         challenge = item.challenge
         if (
@@ -173,7 +188,7 @@ def transmit(item):
             or session.password_tag != user.get_session_auth_hash()
         ):
             return "cancelled"
-        push(device, title, body, item.id)
+        push(device, title, body, item.id, preview=preview)
     elif settings.MAIL_ENABLED:
         if send_mail(title, body, settings.DEFAULT_FROM_EMAIL, [user.email]) != 1:
             raise RuntimeError("Email not accepted")

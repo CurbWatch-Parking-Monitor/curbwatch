@@ -44,8 +44,8 @@ targets:
       base:
         CODE_SIGN_ENTITLEMENTS: CurbWatch.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.curbwatch.app
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "5"
         INFOPLIST_FILE: Support/Info.plist
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES

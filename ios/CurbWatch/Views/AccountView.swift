@@ -10,23 +10,53 @@ struct LegalLinks: View {
 }
 
 struct AccountPushSettings: View {
-    @Environment(AccountSession.self) private var account
-
     var body: some View {
         Section {
-            Toggle("Monitored vehicle alerts", isOn: Binding(
-                get: { account.wantsPush },
-                set: { enabled in Task { await account.updatePush(enabled) } }
-            ))
-            if account.permissionDenied {
-                Link("Allow notifications in Settings", destination: URL(string: UIApplication.openNotificationSettingsURLString)!)
-            }
-            if let message = account.pushError {
-                Text(message).foregroundStyle(.red)
-                Button("Retry") { Task { await account.updatePush(account.wantsPush) } }
-            }
+            TicketPushControls()
+        } header: {
+            Text("Monitored vehicles")
         } footer: {
-            Text("Alerts cover vehicles monitored by your account. Plates saved only on this phone aren’t enrolled automatically.")
+            Text("Get new tickets and status changes on this iPhone even when CurbWatch is closed. The first check saves existing tickets without alerting you.")
+        }
+    }
+}
+
+struct TicketPushControls: View {
+    @Environment(AccountSession.self) private var account
+    var showTest = true
+
+    var body: some View {
+        let push = account.push
+        Toggle(isOn: Binding(
+            get: { push.enabled },
+            set: { enabled in Task { await push.update(enabled) } }
+        )) {
+            Label("Push alerts for monitored vehicles", systemImage: "bell.badge")
+        }
+        switch push.state {
+        case .off: EmptyView()
+        case .registering:
+            HStack {
+                ProgressView()
+                Text("Registering this iPhone…")
+            }
+        case .denied:
+            Link("Allow notifications in Settings", destination: URL(string: UIApplication.openNotificationSettingsURLString)!)
+        case .failed(let message):
+            Text(message).foregroundStyle(.red)
+            Button("Retry") { Task { await push.update(push.enabled) } }
+        case .registered:
+            if showTest {
+                Button {
+                    Task { await push.test() }
+                } label: {
+                    Label(push.testing ? "Queuing test…" : "Send test push", systemImage: "paperplane")
+                }
+                .disabled(push.testing)
+                if let message = push.testMessage {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

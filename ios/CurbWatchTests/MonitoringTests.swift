@@ -1,9 +1,20 @@
 import Foundation
 import MarketplaceKit
+import SentrySwift
 import Testing
 @testable import CurbWatch
 
 @Suite struct MonitoringTests {
+    @Test func distributedBuildsNeverReplaySessionsOrErrors() {
+        #expect(!Monitoring.Environment.testflight.allowsReplay)
+        #expect(!Monitoring.Environment.production.allowsReplay)
+        #if DEBUG
+        #expect(Monitoring.Environment.development.allowsReplay)
+        #else
+        #expect(!Monitoring.Environment.development.allowsReplay)
+        #endif
+    }
+
     @Test func installSourceOverridesArchiveLabel() {
         typealias Environment = Monitoring.Environment
         #expect(Environment.resolve(distributor: .testFlight, fallback: "production") == .testflight)
@@ -13,6 +24,16 @@ import Testing
         #expect(Environment.resolve(distributor: nil, fallback: "production") == .production)
         #expect(Environment.resolve(distributor: nil, fallback: nil) == .development)
         #expect(Environment.resolve(distributor: nil, fallback: "unknown") == .development)
+    }
+
+    @Test func bugReportsOnlyAskForADescription() {
+        let form = SentryUserFeedbackFormConfiguration()
+        form.enableScreenshot = true
+        Monitoring.configureBugReport(form)
+        #expect(!form.useSentryUser)
+        #expect(!form.showName)
+        #expect(!form.showEmail)
+        #expect(!form.enableScreenshot)
     }
 
     @Test func operationNamesExcludeIdentifiers() {

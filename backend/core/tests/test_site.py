@@ -11,6 +11,7 @@ class PublicSiteTests(SimpleTestCase):
             ("/", "Know the block"),
             ("/privacy/", "Privacy Policy"),
             ("/terms/", "Terms and Conditions"),
+            ("/support/", "iPhone support"),
         ]:
             with self.subTest(path=path):
                 response = self.client.get(path)
@@ -43,7 +44,7 @@ class PublicSiteTests(SimpleTestCase):
 
     def test_static_links_and_assets(self):
         # The same relative links work on disk and through WhiteNoise.
-        for page in ("", "privacy/", "terms/"):
+        for page in ("", "privacy/", "terms/", "support/"):
             with self.subTest(page=page):
                 url = f"/{page}index.html"
                 response = self.client.get(url)

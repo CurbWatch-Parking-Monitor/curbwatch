@@ -5,6 +5,27 @@ import UIKit
 
 @MainActor
 @Suite struct PanelMotionTests {
+    @Test(arguments: [CGFloat(44), CGFloat(48)])
+    func bugButtonMatchesProfileAndLeavesMapGap(_ diameter: CGFloat) {
+        let profile = CGRect(x: 320, y: 90, width: diameter, height: diameter)
+        let frames = MapButtonFrames(profile: profile, railTop: 480)
+        #expect(frames.profile == profile)
+        #expect(frames.report.size == profile.size)
+        #expect(frames.report.midX == profile.midX)
+        #expect(frames.report.minY > profile.maxY)
+        #expect(frames.contains(CGPoint(x: profile.midX, y: profile.midY)))
+        #expect(frames.contains(CGPoint(x: frames.report.midX, y: frames.report.midY)))
+        #expect(!frames.contains(CGPoint(x: profile.midX, y: (profile.maxY + frames.report.minY) / 2)))
+    }
+
+    @Test func mapButtonsMoveTogetherWhenOnlyTheBugButtonWouldOverlapTheRail() {
+        let profile = CGRect(x: 720, y: 16, width: 44, height: 44)
+        let frames = MapButtonFrames(profile: profile, railTop: 100)
+        #expect(frames.profile.maxX < profile.midX - PanelRail.width / 2)
+        #expect(frames.report.midX == frames.profile.midX)
+        #expect(frames.report.maxY > 100)
+    }
+
     @Test func firstPullFromFullAlreadyKnowsTheMediumHeight() {
         let panel = PanelModel()
         panel.size = .full

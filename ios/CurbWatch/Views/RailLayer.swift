@@ -1,7 +1,24 @@
 import SwiftUI
 import UIKit
 
-/// The rail and profile float above the sheet, including when it fills the display.
+/// Keep the map interactive between the two glass buttons.
+struct MapButtonFrames: Equatable {
+    private static let spacing: CGFloat = 10
+    let profile: CGRect
+    var report: CGRect { profile.offsetBy(dx: 0, dy: profile.height + Self.spacing) }
+
+    init(profile: CGRect = .zero, railTop: CGFloat = .infinity) {
+        // In short landscape windows, move the pair beside the navigation rail.
+        let besideRail = profile.maxY + profile.height + 2 * Self.spacing > railTop
+        self.profile = besideRail ? profile.offsetBy(dx: -PanelRail.width - Self.spacing, dy: 0) : profile
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        profile.contains(point) || report.contains(point)
+    }
+}
+
+/// The rail and map buttons float above the sheet, including when it fills the display.
 ///
 /// When the sheet settles at a new height it lays its content out at that height in one
 /// step and lets the system animate the sheet itself, so anything inside it that should
@@ -19,6 +36,7 @@ struct RailLayer: View {
     @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.25)))
     private var pull: CGSize = .zero
     let onLocate: () -> Void
+    let onReport: () -> Void
     let onSettings: () -> Void
 
     var body: some View {
@@ -26,7 +44,8 @@ struct RailLayer: View {
             let screen = ScreenLayout(proxy)
             let frame = railFrame(on: screen)
             let opacity = visibility(below: frame)
-            let button = panel.profileFrame
+            let buttons = panel.mapButtons
+            let button = buttons.profile
             ZStack(alignment: .topLeading) {
                 Color.clear
                 if let frame {
@@ -44,14 +63,25 @@ struct RailLayer: View {
                             .frame(width: button.width, height: button.height)
                             .contentShape(.circle)
                     }
-                    .buttonStyle(ProfileGlassStyle(pull: pull))
+                    .buttonStyle(MapGlassStyle(pull: pull))
                     .simultaneousGesture(profileDrag(in: button.size), isEnabled: !reduceMotion)
                     .accessibilityLabel("Profile and settings")
                     .offset(x: button.minX, y: button.minY)
+
+                    Button(action: onReport) {
+                        Image(systemName: "ladybug.fill")
+                            .font(.system(size: (button.width - 4) / 2, weight: .semibold))
+                            .foregroundStyle(.tint)
+                            .frame(width: button.width, height: button.height)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(MapGlassStyle(pull: .zero))
+                    .accessibilityLabel("Report a bug")
+                    .offset(x: buttons.report.minX, y: buttons.report.minY)
                 }
             }
-            .onChange(of: button, initial: true) { _, area in
-                overlay.profileArea = area
+            .onChange(of: buttons, initial: true) { _, frames in
+                overlay.mapButtons = frames
             }
             // Lay out in window coordinates, the same ones the panel reports.
             .ignoresSafeArea()
@@ -119,7 +149,7 @@ struct RailLayer: View {
 }
 
 /// Let the glass move the entire button under the finger without fading the avatar.
-private struct ProfileGlassStyle: ButtonStyle {
+private struct MapGlassStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     let pull: CGSize
 
@@ -141,9 +171,8 @@ final class RailOverlay {
     private var host: UIHostingController<AnyView>?
     private let container = PassthroughView()
 
-    /// Keep the space between the two controls available to the map and panel.
-    var profileArea: CGRect = .null {
-        didSet { container.profileArea = profileArea }
+    var mapButtons = MapButtonFrames() {
+        didSet { container.mapButtons = mapButtons }
     }
 
     /// The part of the screen the rail answers touches in, in window coordinates.
@@ -190,13 +219,13 @@ final class RailOverlay {
     }
 }
 
-/// Only takes touches on the profile and inside `touchArea`; the rest reach the views below.
+/// Only the map buttons and rail intercept touches.
 private final class PassthroughView: UIView {
     var touchArea: CGRect = .null
-    var profileArea: CGRect = .null
+    var mapButtons = MapButtonFrames()
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        (profileArea.contains(point) || touchArea.contains(point)) ? super.hitTest(point, with: event) : nil
+        (mapButtons.contains(point) || touchArea.contains(point)) ? super.hitTest(point, with: event) : nil
     }
 }
 

@@ -55,8 +55,8 @@ struct TicketAlert: Codable, Equatable, Sendable {
     /// The preview uses the same presentation path without creating a ticket or a deep link.
     static func sendTest() async throws {
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "Ticket alerts are on")
-        content.body = String(localized: "This is a test. You'll get an alert here when CurbWatch finds a new ticket or a status change.")
+        content.title = String(localized: "On-device ticket alert")
+        content.body = String(localized: "This preview was created on your iPhone. Use Send test push to check server delivery.")
         content.sound = .default
         let request = UNNotificationRequest(identifier: "ticket-preview", content: content, trigger: nil)
         try await UNUserNotificationCenter.current().add(request)

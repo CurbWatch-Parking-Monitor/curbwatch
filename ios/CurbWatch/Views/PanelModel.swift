@@ -73,7 +73,7 @@ final class PanelModel {
     /// while the panel is dragged up or down, so the map never redraws mid-drag.
     var placement = PanelPlacement()
     /// Only the app's root view can see the Duo's camera and status column.
-    var profileFrame: CGRect = .zero
+    var mapButtons = MapButtonFrames()
     /// The panel's top edge in window coordinates, live while it's dragged. Only the
     /// rail reads it, to fade as the panel's header closes in.
     private(set) var liveTop: CGFloat = 0

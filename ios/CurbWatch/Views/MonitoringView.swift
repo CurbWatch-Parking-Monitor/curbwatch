@@ -27,6 +27,7 @@ struct MonitoringView: View {
 
     var body: some View {
         Form {
+            AccountPushSettings()
             nycEnrollment
             Section {
                 if available.contains(DCTicketServices.code) {

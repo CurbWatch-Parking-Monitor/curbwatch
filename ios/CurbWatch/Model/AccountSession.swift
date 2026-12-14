@@ -1,8 +1,6 @@
 import Foundation
 import Observation
 import Security
-import UIKit
-import UserNotifications
 
 protocol AccountVault {
     func load() throws -> AccountGrant?
@@ -55,9 +53,7 @@ final class AccountSession {
             guard oldValue?.user.id != grant?.user.id else { return }
             let preferences = UserDefaults.standard
             saveParking = grant.map { preferences.bool(forKey: "syncParking.\($0.user.id)") } ?? false
-            wantsPush = grant.map { preferences.bool(forKey: "ticketPush.\($0.user.id)") } ?? false
-            permissionDenied = false
-            pushError = nil
+            push.restore(grant)
         }
     }
     private(set) var busy = false
@@ -67,7 +63,9 @@ final class AccountSession {
     var user: AccountUser? { grant?.user }
     var expiresAt: Date? { grant?.expiresAt }
 
-    init(api: AccountAPI = AccountAPI(), vault: any AccountVault = AccountKeychain()) {
+    init(api: AccountAPI = AccountAPI(), vault: any AccountVault = AccountKeychain(),
+         push: TicketPush = TicketPush()) {
+        self.push = push
         self.api = api
         self.vault = vault
     }
@@ -91,6 +89,7 @@ final class AccountSession {
                 throw AccountError.storage
             }
             grant = result
+            await push.refresh()
         } catch {
             message = ((error as? AccountError) ?? .unavailable).localizedDescription
         }
@@ -114,7 +113,7 @@ final class AccountSession {
             guard grant?.token == current.token, !busy else { return }
             guard user.id == current.user.id else { invalidate(); return }
             grant?.user = user
-            if wantsPush { await updatePush(true, prompt: false) }
+            await push.refresh()
         } catch AccountError.unauthorized {
             if grant?.token == current.token, !busy { invalidate() }
         } catch {
@@ -176,9 +175,7 @@ final class AccountSession {
         }
     }
 
-    private(set) var wantsPush = false
-    private(set) var pushError: String?
-    private(set) var permissionDenied = false
+    let push: TicketPush
     var signedIn: Bool { token != nil }
     private(set) var saveParking = false
     var parkingOwner: Int? { saveParking ? user?.id : nil }
@@ -195,55 +192,5 @@ final class AccountSession {
         let data = try await MobileAPI.shared.send(path, method: method, token: token, body: body, query: query)
         guard token == self.token else { throw CancellationError() }
         return data
-    }
-
-    private func setPreference(_ value: Bool) {
-        wantsPush = value
-        if let user { UserDefaults.standard.set(value, forKey: "ticketPush.\(user.id)") }
-        permissionDenied = false
-        pushError = nil
-    }
-
-    func updatePush(_ enable: Bool, prompt: Bool = true) async {
-        guard let token else { return }
-        do {
-            if !enable {
-                try await MobileAPI.shared.send("devices/current/", method: "DELETE", token: token)
-                if self.token == token { setPreference(false) }
-                return
-            }
-            setPreference(true)
-            let center = UNUserNotificationCenter.current()
-            var status = await center.notificationSettings().authorizationStatus
-            if prompt && status == .notDetermined {
-                _ = try await center.requestAuthorization(options: [.alert, .sound])
-                status = await center.notificationSettings().authorizationStatus
-            }
-            guard self.token == token, wantsPush else { return }
-            if status == .authorized || status == .provisional || status == .ephemeral {
-                UIApplication.shared.registerForRemoteNotifications()
-            } else {
-                permissionDenied = true
-                try await MobileAPI.shared.send("devices/current/", method: "DELETE", token: token)
-            }
-        } catch { if self.token == token { pushFailed() } }
-    }
-
-    func register(_ address: Data) async {
-        guard let token, wantsPush, !permissionDenied else { return }
-        do {
-            let hex = address.map { String(format: "%02x", $0) }.joined()
-            let body = try JSONEncoder().encode(["platform": "ios", "token": hex])
-            try await MobileAPI.shared.send("devices/current/", method: "PUT", token: token, body: body)
-            guard self.token == token else { return }
-            if !wantsPush || permissionDenied {
-                try await MobileAPI.shared.send("devices/current/", method: "DELETE", token: token)
-            }
-            pushError = nil
-        } catch { if self.token == token { pushFailed() } }
-    }
-
-    func pushFailed() {
-        pushError = "Couldn’t update ticket alerts. Check your connection and try again."
     }
 }

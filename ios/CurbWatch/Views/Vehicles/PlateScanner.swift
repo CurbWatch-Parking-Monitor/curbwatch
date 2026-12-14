@@ -64,8 +64,10 @@ struct PlateScanPage: View {
         }
         // The Scan button raises the panel to full height. Coming back to this page from
         // another section leaves the panel where it is: the camera waits until it's pulled up.
+        #if DEBUG
         .onAppear { if SentrySDK.isEnabled { SentrySDK.replay.pause() } }
         .onDisappear { if SentrySDK.isEnabled { SentrySDK.replay.resume() } }
+        #endif
         .task { camera = await CameraAccess.current() }
         // Back from Settings with the camera turned on, say.
         .onChange(of: scenePhase) { _, phase in

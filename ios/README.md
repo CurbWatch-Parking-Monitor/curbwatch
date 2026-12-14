@@ -165,8 +165,9 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   character before checking it. The camera never guesses the state.
 - A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
-- Turn on **Settings → Notifications → Ticket alerts** to watch all saved plates. Allow
-  notifications when prompted. **Send test alert** previews a banner without adding a ticket. This switch is independent of parking reminders. Tickets already
+- Turn on **Push alerts for monitored vehicles** in Settings or when saving a plate. Allow notifications, then use **Send test push** in Settings to check delivery to this iPhone. The server checks monitored plates while the app is closed. A ticket push opens Vehicles. The test creates no tickets. Follow the [server setup and TestFlight checklist](../backend/README.md#apple-push-on-apollo-labs) before distributing a build.
+- Turn on **Settings → Notifications → On-device ticket alerts** to watch saved Syracuse plates locally. Allow
+  notifications when prompted. **Preview local alert** previews a banner without adding a ticket. Enabling both local and server checks may generate two alerts for the same change. This switch is independent of parking reminders. Tickets already
   present when a plate is saved form the baseline. Each newly found ticket or change of status
   gets a local notification. Tap it to open the ticket. A balance edit alone stays silent.
 - Opening Vehicles checks plates last checked at least an hour ago. With alerts on, CurbWatch
@@ -302,6 +303,10 @@ and a Compose `Canvas` with `Path.addPath`, `PathMeasure` for the trimmed reveal
 
 ## Sentry monitoring
 
+Tap the bug icon below the profile icon on the map, or choose **Report a bug**
+in Settings, to send a description through Sentry Feedback. The form skips name, email and screenshots. Builds without
+Sentry show the support email instead.
+
 Use only the **curbwatch-ios** client DSN. For Run and Archive from Xcode, create
 the ignored file `ios/Support/Monitoring.local.xcconfig` with a single line like this
 and substitute the key, host and project ID from Sentry.
@@ -343,8 +348,8 @@ version and build number.
 
 Monitoring includes crashes, hangs, MetricKit diagnostics, API spans linked to Django,
 response and transport counters, and server error logs. Trace and profiling-session
-rates are each 100% in development and 10% in TestFlight and production. Replay samples all development
-sessions, 1% of TestFlight and production sessions and buffers for errors in the rest. Text and images
+rates are each 100% in development and 10% in TestFlight and production. Only Debug development builds enable session replay. Release builds disable
+both regular replay and replay on errors, including when installer detection fails. In development, text and images
 are masked, with additional masks on maps, account, settings and vehicle screens.
 Replay pauses during plate scanning. Touch recording and automatic network capture are disabled. Before distribution, verify
 the masks on-device with synthetic data, especially during scanning and transitions,

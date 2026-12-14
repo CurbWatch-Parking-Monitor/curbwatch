@@ -3,6 +3,11 @@ import Testing
 @testable import CurbWatch
 
 @Suite struct MobileAPITests {
+    @Test func publicLegalPages() {
+        #expect(MobileAPI.privacyURL.absoluteString == "https://api.curbwatch.io/privacy/")
+        #expect(MobileAPI.termsURL.absoluteString == "https://api.curbwatch.io/terms/")
+    }
+
     @Test func accountContract() throws {
         let body = #"{"token":"test","expires_at":"2027-01-12T18:00:00Z","user":{"id":1,"first_name":"A","last_name":"B","email":"a@example.invalid"}}"#
         let account = try JSONDecoder().decode(AccountResponse.self, from: Data(body.utf8))

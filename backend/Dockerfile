@@ -5,6 +5,7 @@ WORKDIR /app
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && pip check
 COPY backend/ .
+COPY landing/ /landing/
 COPY ios/CurbWatch/Resources/syracuse-risk.json /seed/syracuse.json
 RUN SECRET_KEY=build-only DB_PASSWORD=unused BROKER_PASSWORD=unused python manage.py collectstatic --noinput
 RUN groupadd -g 10001 curbwatch && useradd -u 10001 -g curbwatch -m -s /usr/sbin/nologin curbwatch

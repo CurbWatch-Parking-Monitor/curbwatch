@@ -3,5 +3,17 @@
 backend/**
 !backend/**/*.py
 !backend/requirements.txt
+!landing/
+landing/**
+!landing/index.html
+!landing/privacy/index.html
+!landing/terms/index.html
+!landing/style.css
+!landing/demo.js
+!landing/monitoring.js
+!landing/theme.js
+!landing/logo.svg
+!landing/fonts/inter.woff2
+!landing/fonts/Inter.txt
 !ios/CurbWatch/Resources/syracuse-risk.json
 !backend/core/templates/**/*.html

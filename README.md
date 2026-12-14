@@ -2,6 +2,18 @@
 
 The [native iOS app](ios/) and [self-hosted mobile backend](backend/README.md) are developed here. The app supports accounts, nearby streets and an offline mode. The [API guide](backend/API.md) covers signup, sessions, city data and private records.
 
+## Website
+
+Open [the landing page](landing/index.html), [Privacy Policy](landing/privacy/index.html) or [Terms and Conditions](landing/terms/index.html) directly in a browser. No build or server is needed. The interactive preview uses five blocks from the app’s Syracuse snapshot, an illustrative map and a sample vehicle.
+
+Scroll to check a block, save a spot and view a vehicle. **Try the demo** jumps to the parking step. Each entry in `scenes` in [demo.js](landing/demo.js) pairs the copy with a phone screen and a sequence of button taps. With reduced motion enabled, the phone shows each result immediately.
+
+The site follows the device’s appearance by default. The sun or moon button overrides it until you switch back to the device’s current appearance. The header and browser tab share [one replaceable SVG](landing/logo.svg).
+
+The backend image serves the same pages at `/`, `/privacy/` and `/terms/`. Rebuild the image after editing the site. See the [operator guide](backend/README.md#public-website) for hosting details.
+
+Optional [browser monitoring](backend/README.md#browser-monitoring) uses `SENTRY_LANDING_DSN` at runtime. Keep the value in an ignored environment file or deployment settings.
+
 ## Start the backend
 
 From a fresh checkout with Docker Compose and Python 3 installed, run the following commands.

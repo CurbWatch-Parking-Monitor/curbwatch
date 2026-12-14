@@ -1,5 +1,14 @@
 import SwiftUI
 
+struct LegalLinks: View {
+    var body: some View {
+        Section {
+            Link("Privacy Policy", destination: MobileAPI.privacyURL)
+            Link("Terms and Conditions", destination: MobileAPI.termsURL)
+        }
+    }
+}
+
 struct AccountView: View {
     private enum Mode: String {
         case login = "Sign in"
@@ -93,6 +102,7 @@ struct AccountView: View {
             }
             if busy { ProgressView() }
             if let error { Text(error).foregroundStyle(.red) }
+            LegalLinks()
         }
         .disabled(busy)
         .navigationTitle(continueAsGuest == nil ? "Account" : "CurbWatch")

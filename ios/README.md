@@ -1,14 +1,13 @@
 # CurbWatch for iPhone
 
-Native SwiftUI app (iOS 26+, Liquid Glass). The Vue web app and FastAPI backend elsewhere in this
-repo are reference only; nothing here reuses their UI.
+Native SwiftUI app (iOS 26+, Liquid Glass). The [mobile API](../backend/API.md) lives at https://api.curbwatch.io/api/v1/.
 
 ## Open and run
 
 1. Open `ios/CurbWatch.xcodeproj` in Xcode 27.
 2. Pick an iPhone 18 Pro or iPhone Duo simulator and press Run.
 3. To test outside Syracuse, set a simulated location in Syracuse (Features ▸ Location ▸ Custom:
-   `43.04162, -76.13550` is the 100 block of Marshall St), or tap **Explore Syracuse** in the app.
+   `43.04162, -76.13550` is the 100 block of Marshall St), or choose **Continue offline** and tap **Explore Syracuse**.
 4. To try Vehicles with sample data, add the launch argument `-CWVehiclesDemo list` (or `vehicle`,
    `plate`, `ticket`, `corner`, `add`, `scan`, `empty`), optionally with `-CWVehiclesDemoSize full`.
    Debug builds only: the samples live in a throwaway file, and nothing is sent to Syracuse's site
@@ -38,6 +37,14 @@ xcodebuild test -project CurbWatch.xcodeproj -scheme CurbWatch \
 xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 ```
+
+## Account and map integration
+
+Start with AccountView for sign-in, signup and password reset. The app keeps a session token in Keychain and restores the profile on foreground. Continue offline skips account setup. Settings → Account lets you return, sign out, and opt into ticket push. Local profile edits and parking history are device-only. Signing out revokes the session and leaves local records intact.
+
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Settings can switch back to bundled Syracuse data. Saved server blocks use stable keys across map changes.
+
+Settings → Ticket monitoring can enroll saved vehicles with explicit confirmation when checks are enabled. This is separate from on-device lookups. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
 
 ## What's built
 
@@ -100,7 +107,7 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   character before checking it. The camera never guesses the state.
 - A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
-- Checks run when you open Vehicles (only for vehicles not checked for 30 minutes), or when you
+- Checks run when you open Vehicles (only for vehicles not checked for one hour), or when you
   tap Check Now. One check runs at a time, at most once a minute per vehicle, and tickets are
   merged by number and never deleted.
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the

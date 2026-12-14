@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .auth import digest
+from .delivery import queue_event
 from .models import Session, User
 
 
@@ -48,6 +49,7 @@ class LoginResult(serializers.Serializer):
     user = Profile()
 
 
+@transaction.atomic
 def issue_session(user, code):
     token = secrets.token_urlsafe(32)
     session = Session.objects.create(
@@ -56,6 +58,7 @@ def issue_session(user, code):
         expires_at=timezone.now() + timedelta(days=30),
         password_tag=user.get_session_auth_hash(),
     )
+    queue_event(user, "signup" if code == 201 else "login")
     return Response(
         LoginResult({"token": token, "expires_at": session.expires_at, "user": user}).data,
         status=code,

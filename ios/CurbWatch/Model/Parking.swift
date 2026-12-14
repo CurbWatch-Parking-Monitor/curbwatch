@@ -14,6 +14,7 @@ struct ParkingSession: Codable, Equatable, Sendable {
     enum Source: String, Codable, Sendable { case gps, blockCenter }
     /// Nil on timers migrated from the first build, which did not record this.
     var source: Source? = nil
+    var blockKey: String? = nil
 
     var end: Date { start.addingTimeInterval(TimeInterval(hours) * 3600) }
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }

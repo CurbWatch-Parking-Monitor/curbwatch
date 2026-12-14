@@ -8,6 +8,7 @@ final class ParkingRecord {
     var start: Date
     var hours: Int
     var blockID: Int
+    var blockKey: String?
     var latitude: Double
     var longitude: Double
     var locationSource: String
@@ -19,6 +20,7 @@ final class ParkingRecord {
         start = session.start
         hours = session.hours
         blockID = session.blockID
+        blockKey = session.blockKey
         latitude = session.latitude
         longitude = session.longitude
         locationSource = session.source?.rawValue ?? "unknown"
@@ -27,7 +29,7 @@ final class ParkingRecord {
 
     var session: ParkingSession {
         ParkingSession(blockID: blockID, start: start, hours: hours, latitude: latitude,
-                       longitude: longitude, source: ParkingSession.Source(rawValue: locationSource))
+                       longitude: longitude, source: ParkingSession.Source(rawValue: locationSource), blockKey: blockKey)
     }
 }
 

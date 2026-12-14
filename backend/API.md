@@ -37,7 +37,20 @@ Store the token in Keychain. Send `Authorization: Bearer <token>` with private r
 - **POST auth/logout/** takes no body, revokes only the current token and returns 204. Clear Keychain and account-specific cached data on sign-out.
 - Display field-specific lists on 400, e.g. `{"email":["An account with this email already exists."]}`. Invalid login returns 401 with detail. Signup and login share a limit of 10 requests per minute per client IP. Respect Retry-After on 429.
 
+### Recovery and alerts
+
+- **POST auth/password-reset/** takes an email. HTTP 202 is the same for known and unknown addresses. Mail must be enabled or the response is 503. Requests for one email are coalesced for a minute.
+- **POST auth/password-reset/confirm/** takes email, code (eight digits as a string) and new_password. A new code supersedes the previous one. It expires after 15 minutes or five wrong guesses. HTTP 204 means the password changed and all sessions and device registrations were revoked. Sign in again.
+- **PUT devices/current/** registers one push address for the current session. Supply platform (ios or android) and token (APNs bytes as hex or FCM registration string). Repeat after a token change. Registration on another account moves the device. **DELETE devices/current/** disables this registration. Both return 204. Expiry and sign-out end delivery to that session.
+
 ## Public activity
+
+**POST streets/nearby/** is the normal map request. Send rounded coordinates and an optional radius in meters (100–2000, default 1000). This does not save a stay. The response includes code, revision, truncated and snapshot. A null snapshot means no coverage here. A populated snapshot has the v1 map fields needed by iOS and a stable key on each block. It includes up to the nearest 250 matching blocks from the nearest city. A truncated result is a subset. Never reuse array positions across responses.
+
+~~~json
+{"latitude":43.044,"longitude":-76.150,"radius_m":1000}
+~~~
+
 
 | Request | Result |
 | --- | --- |
@@ -81,5 +94,5 @@ Only offer monitoring when the city's ticket_checks is true. A user must authori
 - **POST vehicles/** accepts `{"city":"us-ny-syracuse","plate":"DEMO-123","state":"NY","confirmed":true}`. This registers recurring checks. It does not preview a plate or verify ownership. Use mocked providers for tests.
 - **GET vehicles/** includes last_success and consecutive failures. A failed check does not clear tickets.
 - **GET tickets/** lists normalized details by vehicle. Monetary fields use integer cents.
-- **GET notifications/** lists new and changed ticket events. **POST notifications/{id}/read/** marks one read. Delivery is in-app only.
+- **GET notifications/** lists new and changed ticket events. **POST notifications/{id}/read/** marks one read. The first check establishes a baseline. Subsequent new tickets and status changes also queue enabled email and device alerts. Other changes stay in the inbox.
 - **DELETE vehicles/{uuid}/** stops monitoring and removes that account's associated tickets and notifications. Parking history is independent.

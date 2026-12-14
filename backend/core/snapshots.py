@@ -125,6 +125,12 @@ def prepare(code, data):
                     geometry=geometry(b["lines"]),
                     tickets=tickets,
                     slots=slots,
+                    map_details={
+                        "from": b["from"],
+                        "to": b["to"],
+                        "fine": b.get("fine"),
+                        "categories": [[categories[i], n] for i, n in counts.items()],
+                    },
                 )
             )
     require(blocks, "Empty street collection")

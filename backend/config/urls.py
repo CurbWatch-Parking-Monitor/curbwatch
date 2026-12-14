@@ -4,7 +4,7 @@ from django.http import JsonResponse
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView
 
-from core import accounts, private, public
+from core import accounts, devices, nearby, private, public, recovery
 
 
 def health(request):
@@ -14,6 +14,10 @@ def health(request):
 
 
 api = [
+    path("auth/password-reset/", recovery.RequestReset.as_view()),
+    path("auth/password-reset/confirm/", recovery.ConfirmReset.as_view()),
+    path("devices/current/", devices.Device.as_view()),
+    path("streets/nearby/", nearby.Nearby.as_view()),
     path("auth/signup/", accounts.Signup.as_view()),
     path("auth/login/", accounts.Login.as_view()),
     path("auth/logout/", accounts.Logout.as_view()),

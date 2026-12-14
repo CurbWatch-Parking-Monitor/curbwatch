@@ -19,7 +19,7 @@ The one-shot extensions service installs pg_partman into the database using the 
 - Only the API binds to the host at 127.0.0.1 on PORT (default 8086). Add your hostname to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.
 - Put a TLS reverse proxy on the same host. Forward Host and overwrite X-Forwarded-Proto and X-Forwarded-For with the actual scheme and client address. The API expects one trusted proxy. Redirect HTTP to HTTPS, apply request limits at the proxy, and keep authorization headers and request bodies out of logs.
 - Create a staff account with `docker compose exec api python manage.py createsuperuser`. Use /admin/ over HTTPS for account administration and import status. Restrict admin access to trusted operators.
-- See the [mobile API](API.md) and the generated schema at /api/schema/. Signup works immediately. Before public launch plan for email verification, password recovery, account removal and the disclosures for location retention and third-party lookups.
+- See the [mobile API](API.md) and the generated schema at /api/schema/. Signup works immediately. Before public launch plan for email verification, account removal and the disclosures for location retention and third-party lookups.
 - Back up .env and the database to protected storage. Test a restore separately before upgrades. Database dumps include private locations and ticket history.
 
 ~~~sh
@@ -28,14 +28,14 @@ mkdir -p data
 docker compose exec -T db pg_dump -U postgres -Fc curbwatch > "data/curbwatch-$(date -u +%Y%m%dT%H%M%SZ).dump"
 ~~~
 
-Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks`.
+Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks delivery`.
 
 ### Upgrading an existing archive
 
 Take a database dump first. The first migration to monthly partitions copies the archive inside a transaction and needs space for both tables, indexes and write-ahead logs. Schedule a maintenance window because it locks the archive. Stop the old application containers before migrating to avoid running the old importer against the new table.
 
 ~~~sh
-docker compose stop scheduler imports checks api
+docker compose stop scheduler imports checks delivery api
 docker compose up --build -d --wait
 docker compose logs extensions init
 ~~~
@@ -44,12 +44,12 @@ Keep the same project name and volume. To restore a dump into a fresh test insta
 
 ## Scheduled jobs
 
-Bootstrap enables daily public imports and leaves private vehicle monitoring off. Set SYNC_PUBLIC=false before startup for offline use. Existing .env files keep their previous settings. Change .env and recreate services with the same up command. One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
+Bootstrap enables nightly public imports and leaves private vehicle monitoring off. Set SYNC_PUBLIC=false before startup for offline use. Existing .env files keep their previous settings. Change .env and recreate services with the same up command. One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
 
 | Setting | Effect when true |
 | --- | --- |
-| SYNC_PUBLIC | The imports worker fetches public records for registered cities when due, then daily after success. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
-| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. The checks worker queries the city's read-only portal approximately every 30 minutes after success. New and changed tickets produce private in-app notifications. |
+| SYNC_PUBLIC | The imports worker fetches public records at 03:00 in each registered city’s time zone. Retries can start until 06:00. A missed window waits for the next night. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
+| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. The checks worker queries the city's read-only portal approximately one hour after each successful check. New and changed tickets produce private in-app notifications. |
 
 ### Full public history
 
@@ -60,6 +60,9 @@ Syracuse reconciles the full [municipal feed](https://services6.arcgis.com/bdPqS
 Every status counts toward issuance activity, including dismissals, voids and approved appeals. The map uses the most recent 52 weeks ending the day before the newest reported issue date. Older tickets, unplaced locations, undated rows and partial-day data remain available in PostgreSQL. The API publishes only aggregate totals for this dataset. Check summary.history in the city response for coverage. Downloads complete before database locks are taken. A partial page, changed source revision, duplicate ticket number or rejected map rolls back the refresh.
 
 ### Querying monthly partitions
+
+Keep monthly range partitions with a city and date index inside each partition. Nearby reads use the separate PostGIS geography index on blocks. Consider city subpartitions only when measurements show large monthly partitions are slowing city-specific archive work or maintenance.
+
 
 The PostgreSQL 17 image bundles [pg_partman](https://pgxn.org/dist/pg_partman/doc/pg_partman.html) 5.5.1. Celery Beat schedules daily maintenance on the imports queue. PostgreSQL keeps four months ready ahead of time. Imports also create missing calendar months before writing any historic or future-dated records. Only undated tickets need the default partition. Retention stays disabled.
 
@@ -85,7 +88,21 @@ SELECT count(*) AS misplaced FROM core_publicviolation_default WHERE issued_on I
 
 ### Private ticket checks
 
-Run one checks worker with concurrency one for Syracuse request spacing. Keep checks off until the app presents explicit consent and confirms results. Syracuse searches by plate alone. The local state field cannot disambiguate matching plate numbers across states. The server does not verify vehicle ownership. The broker receives IDs and claim tokens only. No payment or push messaging service is connected.
+Run one checks worker with concurrency one for Syracuse request spacing. Keep checks off until the app presents explicit consent and confirms results. Syracuse searches by plate alone. The local state field cannot disambiguate matching plate numbers across states. The server does not verify vehicle ownership. The broker receives IDs and claim tokens only. External alerts require the configuration below.
+
+## Email and mobile push
+
+Apollo Labs can inject environment variables at runtime in place of a local .env. Keep SECRET_KEY stable across API and workers. Pass the three enable flags to all application containers. Only the delivery worker needs provider credentials and DELIVERY_WORKER=true. Compose already scopes these values. Leave unused channels disabled. Avoid logging rendered Compose configuration.
+
+| Channel | Flag (default false) | Delivery worker settings |
+| --- | --- | --- |
+| Brevo | MAIL_ENABLED | BREVO_SMTP_LOGIN and BREVO_SMTP_KEY. Use an SMTP key for smtp-relay.brevo.com on 587 with STARTTLS. Sender is CurbWatch <notifications@curbwatch.io>. |
+| Apple | APNS_ENABLED | APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY (complete .p8 PEM with newlines or literal \n), APNS_BUNDLE_ID (default com.curbwatch.app), APNS_SANDBOX (default true for development, false for TestFlight and production). |
+| Android | FCM_ENABLED | FCM_SERVICE_ACCOUNT_JSON as one JSON string for a service account authorized to send FCM HTTP v1 messages. |
+
+Use separate development and production deployments and tokens. The delivery worker checks required settings at startup. Recreate services when updating credentials. Test signup, login, code reset, device registration, a synthetic ticket change and logout with a controlled mailbox and development device before launch. Verify acceptance in Brevo and on the device.
+
+Signup, login, password reset and successful password change generate email when enabled. The first plate check establishes a baseline. New tickets and status changes after that go to enabled email and active registered devices. External alerts omit plate numbers, locations and amounts. The durable outbox retries failures independently up to six attempts. A crash after provider acceptance can result in a duplicate.
 
 ## Adding a city
 

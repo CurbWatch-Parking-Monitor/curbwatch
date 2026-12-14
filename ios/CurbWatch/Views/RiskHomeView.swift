@@ -141,6 +141,11 @@ struct RiskHomeView: View {
         .task(id: streetFocus?.id) {
             if let streetFocus { await focusStreet(streetFocus) }
         }
+        .onChange(of: model.mapRevision) {
+            cancelStreetFocus()
+            if panel.openStreet != nil { panel.returnHome() }
+            if panel.section == .risk { recenter() }
+        }
         .onChange(of: model.focusedBlock?.id) { _, id in
             // A direct map tap updates the panel and highlight immediately.
             if let streetFocus, streetFocus.blockID == id { return }
@@ -361,7 +366,7 @@ struct RiskHomeView: View {
     /// Fits every block of `street` in the part of the map you can see.
     private func show(_ street: StreetEntry) {
         guard let city = model.city else { return }
-        fit(street.blockIDs.map { city.blocks[$0] })
+        fit(street.blockIDs.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil })
     }
 
     /// Fits `blocks` in the part of the map you can see.

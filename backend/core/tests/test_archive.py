@@ -110,7 +110,8 @@ class FullHistory(TestCase):
         self.assertEqual(City.objects.get().revision, version)
 
     @override_settings(SYNC_PUBLIC=True)
-    def test_retry_and_recovery(self):
+    @patch("core.tasks.nightly_window", return_value=True)
+    def test_retry_and_recovery(self, window):
         with patch("core.tasks.refresh.apply_async") as send:
             dispatch()
             args = send.call_args.kwargs["args"]

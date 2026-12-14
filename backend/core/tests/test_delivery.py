@@ -1,0 +1,167 @@
+import re
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+from django.core import mail
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from core.delivery import flush_deliveries, reset_code
+from core.models import City, Delivery, PasswordChallenge, PushDevice, Session, User, Vehicle
+from core.schedule import next_night, nightly_window
+from core.snapshots import prepare, publish
+from core.tasks import dispatch, reconcile
+
+from .test_api import API, AUTH, CACHE, CODE, PROFILE, fixture
+
+DEVICE = API + "devices/current/"
+RESET = AUTH + "password-reset/"
+
+
+@override_settings(
+    CACHES=CACHE,
+    MAIL_ENABLED=True,
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    PUSH_PLATFORMS=["ios", "android"],
+    APNS_SANDBOX=True,
+)
+class DeliveryTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.signin("signup/", PROFILE)
+        self.user = User.objects.get()
+
+    def signin(self, path, profile):
+        response = self.client.post(AUTH + path, profile, format="json")
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + response.json()["token"])
+
+    def register(self, platform="ios"):
+        result = self.client.put(DEVICE, dict(platform=platform, token="AB" * 32), format="json")
+        self.assertEqual(result.status_code, 204, result.content)
+
+    def test_reset(self):
+        self.signin("login/", PROFILE)
+        self.register()
+        for email in ["unknown@example.invalid", PROFILE["email"], PROFILE["email"].lower()]:
+            self.assertEqual(
+                self.client.post(RESET, dict(email=email), format="json").status_code, 202
+            )
+        flush_deliveries()
+        self.assertEqual(len(mail.outbox), 3)
+        self.assertTrue(all(m.to == [self.user.email] for m in mail.outbox))
+        code = re.search(r"\d{8}", mail.outbox[-1].body)[0]
+        form = dict(email=self.user.email, code=code, new_password="AnotherSecret__739D")
+        confirm = RESET + "confirm/"
+        self.assertEqual(
+            self.client.post(confirm, dict(form, new_password="a"), format="json").status_code, 400
+        )
+        self.assertEqual(self.client.post(confirm, form, format="json").status_code, 204)
+        self.assertEqual(self.client.post(confirm, form, format="json").status_code, 400)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(form["new_password"]))
+        self.assertFalse(Session.objects.exists() or PushDevice.objects.exists())
+        flush_deliveries()
+        self.assertIn("password changed", mail.outbox[-1].subject)
+
+    def test_guess_limit_and_expiry(self):
+        self.client.post(RESET, dict(email=self.user.email), format="json")
+        c = PasswordChallenge.objects.get()
+        code = reset_code(c)
+        incorrect = f"{(int(code) + 1) % 100000000:08d}"
+        for guess in [incorrect] * 5 + [code]:
+            self.assertEqual(
+                self.client.post(
+                    RESET + "confirm/",
+                    dict(email=self.user.email, code=guess, new_password="AnotherSecret__739D"),
+                    format="json",
+                ).status_code,
+                400,
+            )
+        PasswordChallenge.objects.update(failures=0, expires_at=timezone.now())
+        flush_deliveries()
+        self.assertEqual(Delivery.objects.get(event="reset").state, "cancelled")
+
+    @override_settings(MAIL_ENABLED=False)
+    def test_disabled_reset(self):
+        self.assertEqual(
+            self.client.post(RESET, dict(email=self.user.email), format="json").status_code, 503
+        )
+
+    def test_move_and_logout(self):
+        self.register()
+        self.register()
+        self.signin("signup/", dict(PROFILE, email="other@example.invalid"))
+        self.register()
+        self.assertNotEqual(PushDevice.objects.get().session.user, self.user)
+        self.client.post(AUTH + "logout/")
+        self.assertFalse(PushDevice.objects.exists())
+        self.assertEqual(self.client.delete(DEVICE).status_code, 401)
+
+    def events(self):
+        self.register()
+        publish(CODE, prepare(CODE, fixture()))
+        vehicle = Vehicle.objects.create(
+            user=self.user, city=City.objects.get(), plate="TEST123", state="NY"
+        )
+        row = dict(ticket_number="X", status="open")
+        reconcile(vehicle, [row])
+        vehicle.last_success = timezone.now()
+        reconcile(vehicle, [dict(row, balance=30)])
+        changed = [dict(row, status="dismissed"), dict(row, ticket_number="Y")]
+        reconcile(vehicle, changed)
+        reconcile(vehicle, changed)
+
+    @patch("core.delivery.apple_authorization", return_value="test")
+    @patch("core.delivery.httpx.Client")
+    @patch("core.delivery.google_credentials")
+    @patch("core.delivery.httpx.post")
+    def test_channels(self, fcm, creds, client, auth):
+        self.register("android")
+        self.signin("login/", PROFILE)
+        self.events()
+        apple = client.return_value.__enter__.return_value.post
+        apple.return_value.status_code = 200
+        fcm.return_value.status_code = 200
+        creds.return_value.project_id = "test"
+        flush_deliveries()
+        self.assertEqual(apple.call_count, 2)
+        self.assertEqual(fcm.call_count, 2)
+        self.assertEqual(len(mail.outbox), 4)
+        self.assertIn("api.sandbox.push.apple.com", apple.call_args.args[0])
+        self.assertIn("/v1/projects/test/messages:send", fcm.call_args.args[0])
+        for call in [apple.call_args, fcm.call_args]:
+            self.assertNotIn("TEST123", str(call.kwargs["json"]))
+        self.assertEqual(Delivery.objects.filter(state="sent").count(), 8)
+
+    @patch("core.delivery.apple_authorization", return_value="test")
+    @patch("core.delivery.httpx.Client")
+    def test_retry_and_stale_device(self, client, auth):
+        self.events()
+        client.return_value.__enter__.return_value.post.return_value.status_code = 410
+        with patch("core.delivery.send_mail", side_effect=TimeoutError):
+            flush_deliveries()
+        self.assertFalse(PushDevice.objects.exists())
+        self.assertEqual(Delivery.objects.filter(state="pending", attempts=1).count(), 3)
+        Delivery.objects.update(due=timezone.now())
+        flush_deliveries()
+        self.assertEqual(len(mail.outbox), 3)
+
+    @override_settings(SYNC_PUBLIC=True, ENABLE_CHECKS=False)
+    def test_nightly(self):
+        zone = "America/New_York"
+        start = datetime(2026, 3, 8, 4, tzinfo=UTC)
+        due = next_night(start, zone)
+        self.assertEqual(due, datetime(2026, 3, 8, 7, tzinfo=UTC))
+        self.assertTrue(nightly_window(due, zone))
+        self.assertFalse(nightly_window(due + timedelta(hours=3), zone))
+        publish(CODE, prepare(CODE, fixture()))
+        City.objects.update(next_check=start)
+        with (
+            patch("core.tasks.refresh.apply_async") as send,
+            patch("core.tasks.timezone.now", return_value=start),
+        ):
+            dispatch()
+            send.assert_not_called()
+            self.assertEqual(City.objects.get().next_check, due)

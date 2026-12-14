@@ -31,11 +31,12 @@ struct StreetSearchPage: View {
                     }
                     if panel.showsCityFirst { nearby }
                 }
+                if model.truncated { Text("Showing the nearest 250 blocks.").font(.footnote) }
                 if streets.isEmpty {
                     ContentUnavailableView.search(text: panel.query)
                         .padding(.top, 24)
                 } else {
-                    RowGroup(title: panel.query.isEmpty ? "All streets" : "Streets", items: streets) { street in
+                    RowGroup(title: model.online ? "Nearby streets" : "Streets", items: streets) { street in
                         Button {
                             isSearchFocused = false
                             panel.open(street)
@@ -83,7 +84,7 @@ struct StreetSearchPage: View {
 
     private func peakLevel(of street: StreetEntry) -> RiskLevel? {
         guard let city = model.city else { return nil }
-        return street.blockIDs.compactMap { model.risk(for: city.blocks[$0])?.level }.max()
+        return street.blockIDs.compactMap { city.blocks.indices.contains($0) ? model.risk(for: city.blocks[$0])?.level : nil }.max()
     }
 
     private func choose(_ block: StreetBlock) {
@@ -132,7 +133,7 @@ struct StreetBlocksPage: View {
 
     private var blocks: [StreetBlock] {
         guard let city = model.city else { return [] }
-        return street.blockIDs.map { city.blocks[$0] }
+        return street.blockIDs.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil }
     }
 
     /// Opened from an hour picked in search's week grid, the street shows that

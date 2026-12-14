@@ -3,7 +3,10 @@ x-app: &app
   image: ${COMPOSE_PROJECT_NAME}-api
   pull_policy: never
   restart: unless-stopped
-  environment:
+  environment: &app-env
+    MAIL_ENABLED: ${MAIL_ENABLED:-false}
+    APNS_ENABLED: ${APNS_ENABLED:-false}
+    FCM_ENABLED: ${FCM_ENABLED:-false}
     SECRET_KEY: ${SECRET_KEY:?Run python3 backend/bootstrap.py}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
     DB_PASSWORD: ${DB_PASSWORD:?}
@@ -87,6 +90,20 @@ services:
   checks:
     <<: *app
     command: ["celery", "-A", "config", "worker", "-Q", "checks", "-c", "1", "-l", "INFO"]
+  delivery:
+    <<: *app
+    environment:
+      <<: *app-env
+      DELIVERY_WORKER: "true"
+      BREVO_SMTP_LOGIN: ${BREVO_SMTP_LOGIN:-}
+      BREVO_SMTP_KEY: ${BREVO_SMTP_KEY:-}
+      APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-com.curbwatch.app}
+      APNS_SANDBOX: ${APNS_SANDBOX:-true}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+    command: ["celery", "-A", "config", "worker", "-Q", "delivery", "-c", "1", "-l", "INFO"]
   scheduler:
     <<: *app
     command: ["celery", "-A", "config", "beat", "-s", "/tmp/schedule", "-l", "INFO"]

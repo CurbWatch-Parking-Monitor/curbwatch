@@ -1,0 +1,41 @@
+import re
+
+from django.db import transaction
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import PushDevice
+
+
+class DeviceRegistration(serializers.Serializer):
+    platform = serializers.ChoiceField(choices=["ios", "android"])
+    token = serializers.CharField(min_length=32, max_length=2048, write_only=True)
+
+    def validate(self, attrs):
+        if attrs["platform"] == "ios":
+            if not re.fullmatch(r"(?:[a-fA-F0-9]{2}){16,256}", attrs["token"]):
+                raise serializers.ValidationError({"token": "Use hexadecimal APNs device data."})
+            attrs["token"] = attrs["token"].lower()
+        return attrs
+
+
+class Device(APIView):
+    throttle_scope = "private"
+
+    @extend_schema(request=DeviceRegistration, responses={204: None})
+    @transaction.atomic
+    def put(self, request):
+        form = DeviceRegistration(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        # Remove subscriptions to the previous session on shared phones.
+        PushDevice.objects.filter(**data).exclude(session=request.auth).delete()
+        PushDevice.objects.update_or_create(session=request.auth, defaults=data)
+        return Response(status=204)
+
+    @extend_schema(responses={204: None})
+    def delete(self, request):
+        PushDevice.objects.filter(session=request.auth).delete()
+        return Response(status=204)

@@ -11,9 +11,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from .archive import synchronize
-from .models import City, Notification, Session, Ticket, Vehicle
+from .delivery import flush_deliveries, queue_event
+from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .partitions import maintain_archive
 from .providers import CHECKERS, IMPORTERS
+from .schedule import next_night, nightly_window
 
 log = logging.getLogger(__name__)
 
@@ -21,10 +23,18 @@ log = logging.getLogger(__name__)
 def enqueue(queryset, queue):
     # Claim at most a minute's work. Expired claims can safely be reissued.
     with transaction.atomic():
-        targets = list(
-            queryset.select_for_update(skip_locked=True).only("pk").order_by("next_check")[:20]
-        )
-        for target in targets:
+        targets = []
+        fields = ["pk", "timezone"] if queue == "imports" else ["pk"]
+        for target in (
+            queryset.select_for_update(skip_locked=True).only(*fields).order_by("next_check")[:20]
+        ):
+            now = timezone.now()
+            if queue == "imports" and not nightly_window(now, target.timezone):
+                target.next_check = next_night(now, target.timezone)
+                target.lease = None
+                target.save(update_fields=["next_check", "lease"])
+                continue
+            targets.append(target)
             target.lease = uuid.uuid4()
             target.next_check = timezone.now() + timedelta(minutes=35)
             target.save(update_fields=["next_check", "lease"])
@@ -35,6 +45,7 @@ def enqueue(queryset, queue):
 @shared_task
 def dispatch():
     now = timezone.now()
+    PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
     if settings.SYNC_PUBLIC:
         enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
@@ -51,12 +62,20 @@ def reconcile(vehicle, rows):
         ticket, created = Ticket.objects.get_or_create(
             vehicle=vehicle, number=number, defaults={"details": row}
         )
+        status_changed = any(
+            ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
+        )
         if not created:
             if ticket.details == row:
                 continue
             ticket.details = row
             ticket.save()
-        Notification.objects.create(ticket=ticket, event="new" if created else "changed")
+        item = Notification.objects.create(ticket=ticket, event="new" if created else "changed")
+        # Initial lookup establishes a baseline, not a burst of historical alerts.
+        if vehicle.last_success and (created or status_changed):
+            queue_event(
+                vehicle.user, "new_ticket" if created else "ticket_status", notification=item
+            )
 
 
 @shared_task
@@ -75,6 +94,10 @@ def refresh(queue, pk, claim):
         return
     try:
         if importing:
+            now = timezone.now()
+            if not nightly_window(now, target.timezone):
+                query.update(lease=None, next_check=next_night(now, target.timezone))
+                return
             synchronize(pk, claim=claim)
             return
         # A single checks worker serializes searches across accounts.
@@ -86,7 +109,7 @@ def refresh(queue, pk, claim):
                 return
             reconcile(current, rows)
             now = timezone.now()
-            interval = timedelta(minutes=30)
+            interval = timedelta(hours=1)
             query.update(lease=None, last_success=now, next_check=now + interval, failures=0)
     except Exception as exc:
         delay = min(60, 2 ** min(6, target.failures + 1))
@@ -102,3 +125,8 @@ def refresh(queue, pk, claim):
 @shared_task
 def maintain_partitions():
     maintain_archive()
+
+
+@shared_task
+def deliver():
+    flush_deliveries()

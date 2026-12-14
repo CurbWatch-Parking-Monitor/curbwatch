@@ -37,6 +37,10 @@ struct ParkedPage: View {
     private var header: some View {
         if let outlook = model.parkingOutlook {
             ParkedHeader(model: model, panel: panel, outlook: outlook, onShowCar: onShowCar)
+        } else if model.parking.session != nil {
+            PanelTitle(symbol: "car.fill", title: "Saved parking") {
+                CircleIconButton(symbol: "map", label: "Show car", action: onShowCar)
+            }
         } else if let block = model.focusedBlock {
             ReadyHeader(model: model, panel: panel, block: block)
         } else {
@@ -50,6 +54,12 @@ struct ParkedPage: View {
     private var summary: some View {
         if let outlook = model.parkingOutlook {
             ParkedSummary(model: model, panel: panel, outlook: outlook)
+        } else if let session = model.parking.session {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Planned end: \(session.end.formatted())")
+                Message("Your saved block is outside the loaded map.")
+                SecondaryButton(title: "I’ve Left") { model.leaveParking() }
+            }
         } else if let block = model.focusedBlock {
             ReadySummary(model: model, block: block)
         } else {
@@ -68,7 +78,7 @@ struct ParkedPage: View {
     private var details: some View {
         if let outlook = model.parkingOutlook {
             ParkedDetails(model: model, outlook: outlook)
-        } else if model.focusedBlock != nil {
+        } else if model.focusedBlock != nil && model.parking.session == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
                 Text("Saving a spot keeps its location and times in your parking history on this iPhone. Ending a timer removes the pin and keeps the history.")

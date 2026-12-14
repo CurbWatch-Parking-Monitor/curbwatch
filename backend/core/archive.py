@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from .models import City, PublicViolation
 from .partitions import prepare_months
 from .providers import IMPORTERS
+from .schedule import next_night
 from .snapshots import prepare, publish
 
 
@@ -115,6 +116,11 @@ def synchronize(code, claim=None):
             summary = rebuild(city, provider, streets)
             now = timezone.now()
             City.objects.filter(pk=code).update(
-                lease=None, failures=0, last_success=now, next_check=now + timedelta(days=1)
+                lease=None,
+                failures=0,
+                last_success=now,
+                next_check=next_night(
+                    now, City.objects.values_list("timezone", flat=True).get(pk=code)
+                ),
             )
             return summary

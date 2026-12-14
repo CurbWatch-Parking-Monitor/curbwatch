@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from urllib.parse import quote
@@ -118,3 +119,43 @@ CELERY_BEAT_SCHEDULE = {
 }
 SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "false").lower() == "true"
 ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "false").lower() == "true"
+
+# Only the delivery worker receives the actual provider credentials.
+MAIL_ENABLED = os.getenv("MAIL_ENABLED", "false").lower() == "true"
+DEFAULT_FROM_EMAIL = "CurbWatch <notifications@curbwatch.io>"
+EMAIL_HOST = "smtp-relay.brevo.com"
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_TIMEOUT = 10
+EMAIL_HOST_USER = os.getenv("BREVO_SMTP_LOGIN", "")
+EMAIL_HOST_PASSWORD = os.getenv("BREVO_SMTP_KEY", "")
+APNS_BUNDLE_ID = os.getenv("APNS_BUNDLE_ID", "com.curbwatch.app")
+APNS_SANDBOX = os.getenv("APNS_SANDBOX", "true").lower() == "true"
+APNS_PRIVATE_KEY = os.getenv("APNS_PRIVATE_KEY", "").replace("\\n", "\n")
+APNS_KEY_ID = os.getenv("APNS_KEY_ID", "")
+APNS_TEAM_ID = os.getenv("APNS_TEAM_ID", "")
+FCM_CREDENTIALS = json.loads(os.getenv("FCM_SERVICE_ACCOUNT_JSON") or "{}")
+PUSH_PLATFORMS = [
+    name
+    for name, flag in [("ios", "APNS_ENABLED"), ("android", "FCM_ENABLED")]
+    if os.getenv(flag, "false").lower() == "true"
+]
+CELERY_BEAT_SCHEDULE["deliver"] = {
+    "task": "core.tasks.deliver",
+    "schedule": 5.0,
+    "options": {"queue": "delivery", "expires": 5},
+}
+
+if os.getenv("DELIVERY_WORKER") == "true":
+    from django.core.exceptions import ImproperlyConfigured
+
+    if MAIL_ENABLED and not (EMAIL_HOST_USER and EMAIL_HOST_PASSWORD):
+        raise ImproperlyConfigured("Set BREVO_SMTP_LOGIN and BREVO_SMTP_KEY for mail.")
+    if "ios" in PUSH_PLATFORMS and not all(
+        (APNS_PRIVATE_KEY, APNS_TEAM_ID, APNS_KEY_ID, APNS_BUNDLE_ID)
+    ):
+        raise ImproperlyConfigured("Incomplete APNs credentials.")
+    if "android" in PUSH_PLATFORMS and not all(
+        FCM_CREDENTIALS.get(k) for k in ("private_key", "project_id", "client_email", "token_uri")
+    ):
+        raise ImproperlyConfigured("Incomplete FCM_SERVICE_ACCOUNT_JSON.")

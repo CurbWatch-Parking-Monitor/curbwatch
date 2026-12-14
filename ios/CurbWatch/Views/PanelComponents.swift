@@ -274,7 +274,7 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Search Syracuse streets", text: $text)
+            TextField("Search streets", text: $text)
                 .focused(isFocused)
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()

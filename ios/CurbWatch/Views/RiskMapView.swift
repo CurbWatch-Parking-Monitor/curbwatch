@@ -54,7 +54,7 @@ struct RiskMapView: View {
                     .annotationTitles(.hidden)
                 }
                 if custom, span < 0.035, street == nil, ticket == nil,
-                   let block = model.focusedBlock, block.id != model.parking.session?.blockID {
+                   let block = model.focusedBlock, block.id != model.parkedBlock?.id {
                     Annotation(block.streetName, coordinate: block.center, anchor: .bottom) {
                         BlockSign(name: block.streetName, number: block.number)
                             .allowsHitTesting(false)

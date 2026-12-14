@@ -378,7 +378,7 @@ import Testing
         clock.advance(1)
         let report = try #require(await store.refreshIfStale())
         #expect(report.outcomes[car.id] == .checked(new: 0, updated: 0))
-        // A failed check counts as a check: not retried automatically for 30 minutes.
+        // A failed check counts as a check: not retried automatically for one hour.
         clock.advance(VehicleStore.automaticRefreshInterval)
         await portal.then("TEST123", .failure(PortalError.offline))
         #expect(try #require(await store.refreshIfStale()).outcomes[car.id] == .failed(PortalError.offline.message))

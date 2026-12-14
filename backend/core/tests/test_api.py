@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -158,6 +159,29 @@ class CityTests(APITestCase):
         )
         self.assertEqual(self.client.get(self.url.replace(CODE, "us-ca-example")).status_code, 404)
 
+    def test_nearby(self):
+        url = API + "streets/nearby/"
+        point = dict(latitude=43.005, longitude=-76.1, radius_m=100)
+        result = self.client.post(url, point, format="json")
+        self.assertIn("no-store", result["Cache-Control"])
+        self.assertEqual(result.json()["code"], CODE)
+        blocks = result.json()["snapshot"]["streets"][0]["blocks"]
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0]["key"], self.key)
+        self.assertEqual(blocks[0]["slots"], [[0, 1], [1, 3], [167, 2]])
+        self.assertEqual(blocks[0]["cats"], [[0, 5]])
+        for changes in [dict(radius_m=2001), dict(latitude="NaN"), dict(longitude=185)]:
+            self.assertEqual(self.client.post(url, point | changes, format="json").status_code, 400)
+        self.assertIsNone(
+            self.client.post(url, dict(latitude=40.71, longitude=-74), format="json").json()[
+                "snapshot"
+            ]
+        )
+        with patch("core.nearby.LIMIT", 1):
+            self.assertTrue(
+                self.client.post(url, dict(point, radius_m=1500), format="json").json()["truncated"]
+            )
+
     def test_block_search(self):
         self.assertEqual(
             self.client.get(CITY + "blocks/", {"street": "exa"}).json()["results"][0]["key"],
@@ -287,6 +311,8 @@ class CityTests(APITestCase):
             ):
                 refresh(*args)
                 refresh(*args)
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.next_check - vehicle.last_success, timedelta(hours=1))
         self.assertEqual(Notification.objects.count(), 2)
         self.assertEqual(Ticket.objects.get().details["balance"], 0)
         read = API + f"notifications/{Notification.objects.first().id}/read/"

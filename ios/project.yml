@@ -21,6 +21,7 @@ targets:
         type: syncedFolder
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: CurbWatch.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.curbwatch.app
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -40,10 +41,15 @@ targets:
           UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: >-
           CurbWatch uses your location to find the block you're on and show its ticket risk.
-          Your location stays on this iPhone.
+          Nearby mode sends your approximate location to CurbWatch to load local streets.
         INFOPLIST_KEY_NSCameraUsageDescription: >-
           CurbWatch uses the camera to read a license plate, so you don't have to type it.
           The picture is read on this iPhone and never saved or sent.
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+        Release:
+          APS_ENVIRONMENT: production
   CurbWatchTests:
     type: bundle.unit-test
     platform: iOS

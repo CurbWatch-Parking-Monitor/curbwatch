@@ -81,6 +81,7 @@ class Block(models.Model):
     geometry = models.MultiLineStringField(geography=True, srid=4326)
     tickets = models.PositiveIntegerField()
     slots = models.JSONField()
+    map_details = models.JSONField(default=dict)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["city", "key"], name="unique_city_block")]
@@ -165,3 +166,38 @@ class PublicViolation(models.Model):
             models.UniqueConstraint(fields=["city", "ticket_number"], name="public_city_ticket")
         ]
         indexes = [models.Index(fields=["city", "issued_on"], name="public_city_day")]
+
+
+class PushDevice(models.Model):
+    session = models.OneToOneField(Session, on_delete=models.CASCADE)
+    platform = models.CharField(max_length=8, choices=[("ios", "iOS"), ("android", "Android")])
+    token = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["platform", "token"], name="unique_push_address")
+        ]
+
+
+class PasswordChallenge(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    nonce = models.UUIDField(default=uuid.uuid4)
+    expires_at = models.DateTimeField()
+    failures = models.PositiveSmallIntegerField(default=0)
+    password_tag = models.CharField(max_length=64)
+
+
+class Delivery(models.Model):
+    """Persistent outbox. No passwords, reset codes, plate numbers or GPS coordinates."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    event = models.CharField(max_length=24)
+    notification = models.ForeignKey(Notification, on_delete=models.CASCADE, null=True)
+    device = models.ForeignKey(PushDevice, on_delete=models.CASCADE, null=True)
+    challenge = models.ForeignKey(PasswordChallenge, on_delete=models.CASCADE, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    due = models.DateTimeField(default=timezone.now, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    state = models.CharField(max_length=10, default="pending")

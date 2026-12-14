@@ -44,6 +44,27 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
+                        AccountView()
+                    } label: {
+                        Label("Account", systemImage: "person.crop.circle")
+                    }
+                    if MobileAccount.shared.signedIn {
+                        NavigationLink {
+                            MonitoringView(vehicles: model.garage.vehicles)
+                        } label: {
+                            Label("Ticket monitoring", systemImage: "car")
+                        }
+                        Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
+                    }
+                } footer: {
+                    Text("Nearby streets sends your approximate location to CurbWatch to load blocks within 1 km. Turn it off to use the offline Syracuse map.")
+                }
+                .onChange(of: MobileAccount.shared.signedIn) { _, signedIn in
+                    if signedIn { model.useNearby(UserDefaults.standard.bool(forKey: "onlineStreets")) }
+                }
+
+                Section {
+                    NavigationLink {
                         ProfileEditor(store: profile)
                     } label: {
                         HStack(spacing: 12) {
@@ -153,13 +174,13 @@ private struct DataDetails: View {
                 Text("CurbWatch uses past parking tickets to estimate risk. Check posted signs for current restrictions.")
             }
             Section("Location") {
-                Text("Your phone uses your location to find your block. You can also tap a street to explore it.")
+                Text("Nearby mode sends rounded coordinates to CurbWatch. Offline mode finds your block on this phone. You can also tap a street to explore it.")
             }
             Section("Parking history") {
                 Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
-                Text("CurbWatch saves vehicles on this device. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")
+                Text("Vehicles stay on this device unless enrolled in account monitoring. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")
             }
         }
         .scrollBounceBehavior(.always, axes: .vertical)

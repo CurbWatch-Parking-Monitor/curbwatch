@@ -342,14 +342,29 @@ private final class LocalParkingNotifications: ParkingNotifications {
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationPresenter()
 
-    var selectedTicket: TicketRef?
+    enum Destination: Equatable, Sendable {
+        case ticket(TicketRef)
+        case vehicles
+
+        init?(request: UNNotificationRequest) {
+            if let ref = TicketAlert.destination(for: request) {
+                self = .ticket(ref)
+            } else if request.content.userInfo["destination"] as? String == "vehicles" {
+                self = .vehicles
+            } else {
+                return nil
+            }
+        }
+    }
+
+    var destination: Destination?
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let ref = TicketAlert.destination(for: response.notification.request) else { return }
-        await MainActor.run { selectedTicket = ref }
+              let target = Destination(request: response.notification.request) else { return }
+        await MainActor.run { destination = target }
     }
 
     nonisolated func userNotificationCenter(

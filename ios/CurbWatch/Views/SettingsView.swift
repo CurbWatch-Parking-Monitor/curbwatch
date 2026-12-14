@@ -182,7 +182,7 @@ private struct NotificationSettingsSection: View {
                 Label("Parking reminders", systemImage: "bell.fill")
             }
             Toggle(isOn: Binding(get: { garage.ticketAlertsEnabled }, set: setTicketAlerts)) {
-                Label("Ticket alerts", systemImage: "ticket.fill")
+                Label("On-device ticket alerts", systemImage: "ticket.fill")
             }
             .disabled(requestID != nil && !permissionFailed)
             .task(id: requestID) {
@@ -200,7 +200,7 @@ private struct NotificationSettingsSection: View {
                     Button("Enable banners in Settings", action: openNotificationSettings)
                 }
                 Button(action: sendTest) {
-                    Label("Send test alert", systemImage: "paperplane")
+                    Label("Preview local alert", systemImage: "paperplane")
                 }
             }
         } header: {
@@ -208,7 +208,7 @@ private struct NotificationSettingsSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Parking reminders let you know when time is running out or ticket activity picks up.")
-                Text("Ticket alerts cover new tickets and status changes for all saved plates.")
+                Text("On-device alerts come from Syracuse checks on this iPhone. If you also turn on push alerts, you may hear about the same ticket twice.")
                 if garage.ticketAlertsEnabled {
                     if garage.vehicles.isEmpty {
                         Text("Save a plate in Vehicles to start tracking tickets.")

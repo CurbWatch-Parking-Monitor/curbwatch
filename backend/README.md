@@ -153,6 +153,14 @@ Use separate development and production deployments and tokens. The delivery wor
 
 Signup, login, password reset and successful password change generate email when enabled. The first plate check establishes a baseline. New tickets and status changes after that go to enabled email and active registered devices. External alerts omit plate numbers, locations and amounts. The durable outbox retries failures independently up to six attempts. A crash after provider acceptance can result in a duplicate.
 
+### Apple push on Apollo Labs
+
+1. Deploy the API, checks worker, delivery worker and scheduler together. Set `ENABLE_CHECKS=true`, `APNS_ENABLED=true` and `APNS_SANDBOX=false` on all four for TestFlight and the App Store. The API and worker must agree on the [Apple push environment](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns). Keep development tokens on a separate sandbox deployment.
+2. On the delivery worker only, set `DELIVERY_WORKER=true`, `APNS_TEAM_ID=YB7696R3VF` and `APNS_BUNDLE_ID=com.curbwatch.app` for the current CurbWatch signing team. Use the secret store for `APNS_KEY_ID` and `APNS_PRIVATE_KEY` from a production APNs signing key authorized for this bundle. An App Store Connect upload key serves a different purpose. Keep the private key out of the app, source control and logs.
+3. Restart the services with the updated environment. Verify [cities](https://api.curbwatch.io/api/v1/cities/) reports `ticket_checks: true` for each supported city. NYC and DC also have separate flags. Confirm the checks worker has the required provider credentials before enabling those cities. Check that the scheduler dispatches checks and deliveries and both workers consume their queues.
+4. Use the updated TestFlight app on a physical iPhone. Sign in, turn on **Push alerts for monitored vehicles** in Settings, allow notifications and tap **Send test push**. Look for **CurbWatch test alert** on that phone. In Django admin, a `push_test` delivery marked `sent` means APNs accepted the request. Confirm actual receipt separately. A pending delivery with zero attempts suggests the scheduler or delivery worker needs attention.
+5. Enroll an authorized vehicle and verify its first successful check. Existing tickets form the baseline. Verify a later new ticket or status change reaches the phone and opens Vehicles. For a repeatable check without live plate data, run the delivery tests against the isolated test database.
+
 ## Washington, DC
 
 The backend includes DC by default. For an existing installation, the usual `docker compose up --build -d --wait` adds the map automatically. The seed contains only block aggregates and street geometry. The iPhone uses it through Nearby Streets.

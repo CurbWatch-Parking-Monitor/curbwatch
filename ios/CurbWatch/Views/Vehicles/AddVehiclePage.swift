@@ -243,6 +243,7 @@ struct AddVehiclePage: View {
                 if accountSave {
                     Text("By saving, you confirm you’re authorized to monitor this plate. CurbWatch saves your registration and checks for tickets in Syracuse, Washington, DC and NYC where available. Stop checks in Settings → Ticket monitoring.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    TicketPushControls(showTest: false)
                     PrimaryButton(title: draft.saving ? "Saving…" : "Save and Monitor", symbol: "checkmark", action: save)
                         .disabled(!draft.canSave || draft.state == nil || AccountSession.shared.user == nil)
                     if AccountSession.shared.user == nil {

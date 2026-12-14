@@ -99,6 +99,7 @@ REST_FRAMEWORK = {
         "web_lookup": "20/hour",
         "web_reminders": "60/hour",
         "private": "120/min",
+        "push_test": "3/min",
         "public": "180/min",
     },
     "NUM_PROXIES": 1,

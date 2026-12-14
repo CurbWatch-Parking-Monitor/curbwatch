@@ -23,6 +23,7 @@ api = [
     path("auth/password-reset/", recovery.RequestReset.as_view()),
     path("auth/password-reset/confirm/", recovery.ConfirmReset.as_view()),
     path("devices/current/", devices.Device.as_view()),
+    path("devices/current/test/", devices.TestPush.as_view()),
     path("streets/nearby/", nearby.Nearby.as_view()),
     path("auth/signup/", accounts.Signup.as_view()),
     path("auth/login/", accounts.Login.as_view()),

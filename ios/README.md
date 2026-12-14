@@ -165,8 +165,9 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   character before checking it. The camera never guesses the state.
 - A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
-- Turn on **Settings → Notifications → Ticket alerts** to watch all saved plates. Allow
-  notifications when prompted. **Send test alert** previews a banner without adding a ticket. This switch is independent of parking reminders. Tickets already
+- Turn on **Push alerts for monitored vehicles** in Settings or when saving a plate. Allow notifications, then use **Send test push** in Settings to check delivery to this iPhone. The server checks monitored plates while the app is closed. A ticket push opens Vehicles. The test creates no tickets. Follow the [server setup and TestFlight checklist](../backend/README.md#apple-push-on-apollo-labs) before distributing a build.
+- Turn on **Settings → Notifications → On-device ticket alerts** to watch saved Syracuse plates locally. Allow
+  notifications when prompted. **Preview local alert** previews a banner without adding a ticket. Enabling both local and server checks may generate two alerts for the same change. This switch is independent of parking reminders. Tickets already
   present when a plate is saved form the baseline. Each newly found ticket or change of status
   gets a local notification. Tap it to open the ticket. A balance edit alone stays silent.
 - Opening Vehicles checks plates last checked at least an hour ago. With alerts on, CurbWatch

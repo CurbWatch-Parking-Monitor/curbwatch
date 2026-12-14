@@ -171,12 +171,17 @@ struct RiskHomeView: View {
             TicketRefresh.schedule(enabled: enabled)
             if enabled, scenePhase == .active { checkVehiclesIfStale() }
         }
-        .onChange(of: NotificationPresenter.shared.selectedTicket, initial: true) { _, ref in
-            guard let ref else { return }
-            NotificationPresenter.shared.selectedTicket = nil
+        .onChange(of: NotificationPresenter.shared.destination, initial: true) { _, target in
+            guard let target else { return }
+            NotificationPresenter.shared.destination = nil
             if showsSettings { setSettingsPresented(false) }
             panel.size = .full
-            panel.showVehicles(model.garage.ticket(ref) == nil ? .list : .ticket(ref))
+            if case .ticket(let ref) = target, model.garage.ticket(ref) != nil {
+                panel.showVehicles(.ticket(ref))
+            } else {
+                panel.showVehicles(.list)
+                checkVehiclesIfStale()
+            }
         }
         .task(id: panel.size) {
             // Changing content interaction tears down the sheet's temporary

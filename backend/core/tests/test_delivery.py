@@ -2,6 +2,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import jwt
+from cryptography.hazmat.primitives.asymmetric import ec
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
@@ -17,6 +19,7 @@ from core.tasks import dispatch, reconcile
 from .test_api import API, AUTH, CACHE, CODE, PROFILE, fixture
 
 DEVICE = API + "devices/current/"
+TEST_PUSH = DEVICE + "test/"
 CHANGE = AUTH + "password-change/"
 RESET = AUTH + "password-reset/"
 
@@ -156,6 +159,79 @@ class DeliveryTests(APITestCase):
         self.assertEqual(
             self.client.post(RESET, dict(email=self.user.email), format="json").status_code, 503
         )
+
+    def test_ios_registration_requires_working_channel_and_matching_environment(self):
+        data = dict(platform="ios", token="AB" * 32, apns_environment="production")
+        with self.settings(PUSH_PLATFORMS=[]):
+            self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 503)
+            self.assertEqual(self.client.post(TEST_PUSH).status_code, 503)
+        with self.settings(ENABLE_CHECKS=False):
+            self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 503)
+        self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 409)
+        self.assertFalse(PushDevice.objects.exists())
+        with self.settings(APNS_SANDBOX=False):
+            self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 204)
+        self.assertEqual(PushDevice.objects.get().token, "ab" * 32)
+        with self.settings(PUSH_PLATFORMS=[]):
+            self.assertEqual(self.client.delete(DEVICE).status_code, 204)
+        self.assertFalse(PushDevice.objects.exists())
+
+    @override_settings(APNS_SANDBOX=False, APNS_TEAM_ID="TESTTEAM", APNS_KEY_ID="TESTKEY")
+    @patch("core.delivery._apple_token", None)
+    @patch("core.delivery.httpx.Client")
+    def test_production_ticket_alerts_are_signed_and_private(self, client):
+        key = ec.generate_private_key(ec.SECP256R1())
+        self.events()
+        apple = client.return_value.__enter__.return_value.post
+        apple.return_value.status_code = 200
+        with self.settings(APNS_PRIVATE_KEY=key):
+            flush_deliveries()
+        client.assert_called_with(http2=True, timeout=10)
+        self.assertEqual(apple.call_count, 2)
+        titles = []
+        for call in apple.call_args_list:
+            self.assertEqual(call.args[0], "https://api.push.apple.com/3/device/" + "ab" * 32)
+            headers = call.kwargs["headers"]
+            self.assertEqual(headers["apns-topic"], "com.curbwatch.app")
+            self.assertEqual(headers["apns-push-type"], "alert")
+            token = headers["authorization"].removeprefix("bearer ")
+            self.assertEqual(jwt.get_unverified_header(token)["kid"], "TESTKEY")
+            claims = jwt.decode(token, key.public_key(), algorithms=["ES256"])
+            self.assertEqual(claims["iss"], "TESTTEAM")
+            payload = call.kwargs["json"]
+            self.assertEqual(payload["destination"], "vehicles")
+            self.assertEqual(payload["aps"]["sound"], "default")
+            self.assertNotIn("TEST123", str(payload))
+            titles.append(payload["aps"]["alert"]["title"])
+        self.assertCountEqual(titles, ["Parking ticket updated", "New parking ticket"])
+
+    @patch("core.delivery.apple_authorization", return_value="test")
+    @patch("core.delivery.httpx.Client")
+    def test_preview_only_uses_this_session_and_expires(self, client, auth):
+        self.register()
+        self.signin("login/", PROFILE)
+        self.assertEqual(self.client.post(TEST_PUSH).status_code, 409)
+        data = dict(platform="ios", token="CD" * 32, apns_environment="development")
+        self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 204)
+        self.assertEqual(self.client.post(TEST_PUSH).status_code, 202)
+        preview = Delivery.objects.get(event="push_test")
+        self.assertEqual(preview.device.token, "cd" * 32)
+        self.assertIsNone(preview.notification)
+        Delivery.objects.filter(pk=preview.pk).update(
+            created_at=timezone.now() - timedelta(minutes=3)
+        )
+        self.assertEqual(self.client.post(TEST_PUSH).status_code, 202)
+        self.assertEqual(self.client.post(TEST_PUSH).status_code, 429)
+        apple = client.return_value.__enter__.return_value.post
+        apple.return_value.status_code = 200
+        flush_deliveries()
+        apple.assert_called_once()
+        self.assertTrue(apple.call_args.args[0].endswith("cd" * 32))
+        self.assertEqual(apple.call_args.kwargs["headers"]["apns-expiration"], "0")
+        self.assertEqual(apple.call_args.kwargs["json"]["destination"], "test")
+        self.assertEqual(Delivery.objects.get(pk=preview.pk).state, "cancelled")
+        self.client.credentials()
+        self.assertEqual(self.client.post(TEST_PUSH).status_code, 401)
 
     def test_move_and_logout(self):
         self.register()

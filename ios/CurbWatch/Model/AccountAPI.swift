@@ -17,10 +17,9 @@ struct AccountGrant: Codable, Sendable {
     let token: String
     let expiresAt: Date
     var user: AccountUser
-    var localAcceptance: LegalAcceptance?
 
     enum CodingKeys: String, CodingKey {
-        case token, user, localAcceptance
+        case token, user
         case expiresAt = "expires_at"
     }
 }
@@ -104,7 +103,11 @@ struct AccountAPI: Sendable {
     }
 
     func authenticate(_ form: AccountForm) async throws -> AccountGrant {
-        let data = try await request(form.registering ? "signup" : "login", fields: form.fields())
+        guard let documents = AccountDocuments.bundled else { throw AccountError.unavailable }
+        var fields = try form.fields()
+        fields["privacy_version"] = documents.privacy.version
+        fields["terms_version"] = documents.terms.version
+        let data = try await request(form.registering ? "signup" : "login", fields: fields)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)

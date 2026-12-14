@@ -15,7 +15,7 @@ struct RiskHomeView: View {
     let model: RiskModel
     let reveal: AccountReveal
     let onSignOut: () -> Void
-    @AppStorage("mapAppearance") private var mapAppearance = MapAppearance.curbWatch
+    private var mapAppearance: MapAppearance { model.mapAppearance }
     @State private var panel = PanelModel()
     @State private var keepFullScrollBehavior = false
     @State private var camera: MapCameraPosition = .region(.syracuse)
@@ -29,7 +29,7 @@ struct RiskHomeView: View {
     @State private var showsSettings = false
     @State private var showingBugReport = false
     @State private var settingsVisible = false
-    @State private var profile = ProfileStore()
+    private var profile: ProfileStore { model.profile }
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
@@ -163,7 +163,7 @@ struct RiskHomeView: View {
                     settingsVisible = false
                     railOverlay.setCovered(false)
                 }) {
-                    SettingsView(model: model, profile: profile, appearance: $mapAppearance,
+                    SettingsView(model: model, profile: profile, appearance: Binding(get: { mapAppearance }, set: { model.changeAppearance($0) }),
                                  visible: $settingsVisible, onSignOut: onSignOut) {
                         setSettingsPresented(false)
                     }
@@ -208,9 +208,6 @@ struct RiskHomeView: View {
         }
         .task(id: streetFocus?.id) {
             if let streetFocus { await focusStreet(streetFocus) }
-        }
-        .onChange(of: AccountSession.shared.parkingOwner) {
-            model.parking.syncIfNeeded()
         }
         .onChange(of: model.mapRevision) {
             cancelStreetFocus()

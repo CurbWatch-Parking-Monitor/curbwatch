@@ -172,30 +172,8 @@ private struct Lenient<Value: Decodable>: Decodable {
 
 // MARK: - Store
 
-/// Saved vehicles and their tickets, on this iPhone only, and the checks that keep them
-/// current. Owned by `RiskModel` as `let garage = VehicleStore()`, like `parking`.
-///
-/// - Persistence: the whole archive is written after every change, atomically, with
-///   `.completeFileProtectionUntilFirstUserAuthentication`, creating the folder first. A
-///   file that can't be read is moved aside to `vehicles.unreadable.json` (never overwritten)
-///   and the store starts empty. Not synced; it is in device backups like the parking session.
-/// - One portal call at a time: lookups and checks queue in the order asked. A refresh asked
-///   for a vehicle already queued joins it rather than queueing again.
-/// - Not more than once a minute: unless `force`, a vehicle whose last successful check is
-///   under 60 s old is skipped. Automatic checks (`refreshIfStale`) only touch vehicles not
-///   checked for one hour. Failures can be retried at once; the portal's own backoff and
-///   1.1 s spacing still apply.
-/// - A run stops asking once the site is unreachable (no session, HTTP failure or timeout
-///   after the portal's retries, offline): the vehicles after it record the same failure
-///   without a request. A failure about one plate's answer doesn't stop the run.
-/// - One portal session per operation: the store calls `portal.endSession()` when a lookup,
-///   a refresh or a run finishes.
-/// - Tickets are merged by number and never deleted when the portal stops listing them.
-///
-/// Reading the file: a missing file is an empty store. A file that decodes in part (a record
-/// an older or newer app can't read) keeps what it can, and a copy of the original is set
-/// aside first. A file that can't be opened at all (data protection before the first unlock)
-/// is left alone: the store stays empty and doesn't write until a later attempt reads it.
+/// In-memory presentation of server records. Explicit file stores are reserved
+/// for sample data and testing the legacy format.
 @MainActor
 @Observable
 final class VehicleStore {
@@ -220,6 +198,9 @@ final class VehicleStore {
     @ObservationIgnored private var deliveringAlerts = false
     @ObservationIgnored private let notify: (TicketAlert, Vehicle) async throws -> Void
 
+    let accountBacked: Bool
+    @ObservationIgnored private var remote: [UUID: AccountCar] = [:]
+    private(set) var writing = false
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private let portal: any TicketSearching
     @ObservationIgnored private let now: () -> Date
@@ -237,15 +218,74 @@ final class VehicleStore {
     /// Loads the archive from `fileURL` (small; read synchronously, as `ParkingStore` reads
     /// UserDefaults). Tests pass a temporary file, a fake portal and a fixed clock.
     init(
-        fileURL: URL = VehicleStore.defaultFileURL, portal: any TicketSearching = TicketPortal(),
+        fileURL: URL? = nil, portal: any TicketSearching = TicketPortal(),
         notify: @escaping (TicketAlert, Vehicle) async throws -> Void = TicketAlert.post,
         now: @escaping () -> Date = { .now }
     ) {
         self.notify = notify
-        self.fileURL = fileURL
+        self.accountBacked = fileURL == nil
+        self.fileURL = fileURL ?? VehicleStore.defaultFileURL
         self.portal = portal
         self.now = now
-        load()
+        if accountBacked { isLoaded = true } else { load() }
+    }
+
+    func restore(_ cars: [AccountCar], alerts: Bool, reset: Bool = false) {
+        guard accountBacked, reset || (!writing && !isBusy) else { return }
+        vehicles = []
+        ticketsByVehicle = [:]
+        remote = [:]
+        if reset {
+            pendingAlerts = []
+            issuedLookups = [:]
+            ticketAlertsEnabled = false
+            saveFailed = false
+        }
+        ticketAlertsEnabled = alerts
+        for car in cars { apply(car) }
+    }
+
+    func apply(_ car: AccountCar) {
+        remote[car.id] = car
+        if let index = vehicles.firstIndex(where: { $0.id == car.id }) {
+            vehicles[index] = car.vehicle
+        } else {
+            vehicles.append(car.vehicle)
+        }
+        let fallback = car.vehicle.addedAt
+        ticketsByVehicle[car.id] = car.tickets.map { $0.saved(fallback: fallback) }.sorted(by: SavedTicket.listOrder)
+        saveFailed = false
+    }
+
+    private func update(_ car: AccountCar) async throws {
+        let path = "garage-cars/\(car.id.uuidString.lowercased())/"
+        let data = try await AccountSession.shared.privateRequest(path, method: "PUT", body: JSONEncoder().encode(car))
+        let result = try JSONDecoder().decode(AccountCar.self, from: data)
+        guard result.id == car.id else { throw URLError(.badServerResponse) }
+        apply(result)
+    }
+
+    private func edit(_ car: AccountCar, delete: Bool = false) {
+        guard !writing, let owner = AccountSession.shared.user?.id else { saveFailed = true; return }
+        writing = true
+        Task {
+            defer { writing = false }
+            guard AccountSession.shared.user?.id == owner else { return }
+            do {
+                if delete {
+                    _ = try await AccountSession.shared.privateRequest(
+                        "garage-cars/\(car.id.uuidString.lowercased())/", method: "DELETE",
+                        query: [URLQueryItem(name: "revision", value: String(car.revision))])
+                    remote[car.id] = nil
+                    vehicles.removeAll { $0.id == car.id }
+                    ticketsByVehicle[car.id] = nil
+                    pendingAlerts.removeAll { $0.vehicleID == car.id }
+                    saveFailed = false
+                } else {
+                    try await update(car)
+                }
+            } catch { saveFailed = true }
+        }
     }
 
     // MARK: Reading
@@ -360,6 +400,7 @@ final class VehicleStore {
     @discardableResult
     func add(_ lookup: PlateLookup, kind: Vehicle.Kind, nickname: String?, state: PlateState?, confirmedNoTickets: Bool) throws(VehicleStoreError) -> Vehicle {
         loadIfNeeded()
+        guard !accountBacked else { throw .lookupRequired }
         guard PlateText.validated(lookup.plate) == lookup.plate else { throw .invalidPlate }
         let name = Vehicle.normalizedNickname(nickname)
         // Naming a plate-only record makes it a car.
@@ -384,6 +425,7 @@ final class VehicleStore {
         loadIfNeeded()
         guard let index = vehicles.firstIndex(where: { $0.id == id }),
               vehicles[index].plateTheme != theme else { return }
+        if var car = remote[id] { car.plate_theme = theme; edit(car); return }
         vehicles[index].plateTheme = theme
         save()
     }
@@ -395,6 +437,12 @@ final class VehicleStore {
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return }
         let name = Vehicle.normalizedNickname(nickname)
         guard vehicles[index].nickname != name else { return }
+        if var car = remote[id] {
+            car.name = name ?? ""
+            if name != nil { car.kind = .car }
+            edit(car)
+            return
+        }
         vehicles[index].nickname = name
         if name != nil { vehicles[index].kind = .car }
         save()
@@ -415,6 +463,7 @@ final class VehicleStore {
     func remove(_ id: Vehicle.ID) {
         loadIfNeeded()
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return }
+        if let car = remote[id] { edit(car, delete: true); return }
         vehicles.remove(at: index)
         ticketsByVehicle[id] = nil
         checking.remove(id)
@@ -427,6 +476,18 @@ final class VehicleStore {
     func setTicketAlerts(_ enabled: Bool) {
         loadIfNeeded()
         guard isLoaded, enabled != ticketAlertsEnabled else { return }
+        if accountBacked {
+            let owner = AccountSession.shared.user?.id
+            Task {
+                guard owner != nil, owner == AccountSession.shared.user?.id else { return }
+                do {
+                    try await DriverPreferences(ticketAlerts: enabled).save()
+                    ticketAlertsEnabled = enabled
+                    if !enabled { pendingAlerts.removeAll() }
+                } catch { saveFailed = true }
+            }
+            return
+        }
         ticketAlertsEnabled = enabled
         if !enabled { pendingAlerts.removeAll() }
         save()
@@ -579,6 +640,40 @@ final class VehicleStore {
         }
         do {
             let tickets = try await portal.search(plate: vehicle.plate)
+            if accountBacked {
+                guard var car = remote[id], !writing else { return (.cancelled, true, nil) }
+                let old = ticketsByVehicle[id] ?? []
+                let previous = Dictionary(old.map { ($0.id, $0.record) }, uniquingKeysWith: { first, _ in first })
+                let oldAlerts = pendingAlerts
+                let outcome = merge(tickets, into: id)
+                guard case .checked = outcome else { return (outcome, true, nil) }
+                let fresh = ticketsByVehicle[id] ?? []
+                let stamp = Int(now().timeIntervalSince1970 * 1000)
+                // Publish the change and its alerts only after the database write succeeds.
+                vehicles = vehicles.map { $0.id == id ? vehicle : $0 }
+                ticketsByVehicle[id] = old
+                pendingAlerts = oldAlerts
+                car.tickets = fresh.map(GarageTicket.init)
+                car.checked = stamp
+                car.success = stamp
+                car.error = nil
+                writing = true
+                defer { writing = false }
+                do {
+                    try await update(car)
+                    if ticketAlertsEnabled {
+                        for record in Self.distinct(tickets) {
+                            if let event = TicketAlert(vehicleID: id, previous: previous[record.number], current: record) {
+                                pendingAlerts.append(event)
+                            }
+                        }
+                    }
+                    return (outcome, true, nil)
+                } catch {
+                    saveFailed = true
+                    return (.failed("Couldn’t save ticket changes. Check your connection and retry."), true, nil)
+                }
+            }
             return (merge(tickets, into: id), true, nil)
         } catch is CancellationError {
             return (.cancelled, true, nil)
@@ -634,6 +729,12 @@ final class VehicleStore {
 
     private func recordFailure(_ message: String, for id: Vehicle.ID) -> RefreshOutcome {
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return .cancelled }
+        if var car = remote[id] {
+            car.checked = Int(now().timeIntervalSince1970 * 1000)
+            car.error = message
+            edit(car)
+            return .failed(message)
+        }
         vehicles[index].lastChecked = now()
         vehicles[index].lastError = message
         save()
@@ -753,6 +854,7 @@ final class VehicleStore {
     }
 
     private func save() {
+        guard !accountBacked else { return }
         guard isLoaded else {
             // The file on disk hasn't been read yet; writing now would replace it.
             saveFailed = true

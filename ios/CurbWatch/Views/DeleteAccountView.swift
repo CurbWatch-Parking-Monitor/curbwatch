@@ -25,7 +25,7 @@ struct DeleteAccountView: View {
                 .padding(.vertical, 6)
                 Text("This permanently deletes your account, saved parking history, monitored vehicles and ticket alerts from CurbWatch’s servers. You’ll be signed out on every device.")
             } footer: {
-                Text("Your local profile, parking timer, vehicles and reminders stay on this iPhone. Anyone who signs in here can see them. City ticket records and balances won’t change.")
+                Text("Deleting your account removes its profile, garage, monitoring and parking history. City ticket records and balances won’t change.")
             }
             Section {
                 SecureField("Current password", text: $password)

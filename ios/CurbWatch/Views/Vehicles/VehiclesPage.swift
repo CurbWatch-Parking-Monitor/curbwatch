@@ -317,7 +317,7 @@ private struct VehiclesDetails: View {
                     .transition(.opacity)
             }
             if garage.saveFailed {
-                Label("Couldn't save changes on this iPhone. They'll be saved next time.", systemImage: "exclamationmark.triangle.fill")
+                Label("Changes weren’t saved. Reload your account in Settings and try again.", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(VehicleStyle.owedInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -423,7 +423,7 @@ private struct EmptyVehiclesSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. Signed-in saves also start automatic ticket checks. Signed-out saves stay on this device.")
+            Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. Saving to your account starts automatic ticket checks.")
             Spacer(minLength: 18)
             PrimaryButton(title: "Add a Vehicle", symbol: "plus") { panel.openAddForm() }
         }

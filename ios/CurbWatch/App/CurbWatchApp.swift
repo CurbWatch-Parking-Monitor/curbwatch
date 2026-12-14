@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct CurbWatchApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var delegate
-    // Background and foreground checks must join the same queue and write the same archive.
+    // Background and foreground checks must join the same queue and share account state.
     @State private var model = RiskModel()
     @State private var account = AccountSession.shared
 

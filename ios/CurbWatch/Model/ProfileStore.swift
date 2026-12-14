@@ -47,21 +47,29 @@ enum ParkingIcon: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-/// A single local record keeps the picture and contact fields in sync.
+/// The production store publishes only account-confirmed changes.
 @Observable @MainActor
 final class ProfileStore {
     private(set) var current = DriverProfile()
-    private let file: URL
+    private let file: URL?
 
-    init(file: URL = URL.applicationSupportDirectory.appending(path: "profile.plist")) {
+    init(file: URL? = nil) {
         self.file = file
-        if let data = try? Data(contentsOf: file),
+        if let file, let data = try? Data(contentsOf: file),
            let profile = try? PropertyListDecoder().decode(DriverProfile.self, from: data) {
             current = profile
         }
     }
 
+    func restore(_ profile: DriverProfile) { current = profile }
+
+    func saveAccount(_ draft: DriverProfile) async throws {
+        try await DriverPreferences.contact(draft.trimmed).save()
+        current = draft.trimmed
+    }
+
     func save(_ draft: DriverProfile) throws {
+        guard let file else { throw CocoaError(.fileWriteNoPermission) }
         let profile = draft.trimmed
         let data = try PropertyListEncoder().encode(profile)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

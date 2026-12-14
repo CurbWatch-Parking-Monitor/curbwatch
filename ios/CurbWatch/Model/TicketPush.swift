@@ -2,7 +2,7 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// Each sign-in creates a new server session. Only the opt-in survives sign-out.
+/// The push registration belongs to the current server session.
 @MainActor @Observable
 final class TicketPush {
     enum State: Equatable {
@@ -16,14 +16,14 @@ final class TicketPush {
 
     private var session: String?
     private var preference = ""
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
     private let permission: (Bool) async throws -> Bool
     private let requestToken: () -> Void
     private let send: (String, String, String, Data?) async throws -> Void
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var timeout: Task<Void, Never>?
 
-    init(defaults: UserDefaults = .standard,
+    init(defaults: UserDefaults? = nil,
          permission: @escaping (Bool) async throws -> Bool = TicketPush.authorize,
          requestToken: @escaping () -> Void = { UIApplication.shared.registerForRemoteNotifications() },
          send: @escaping (String, String, String, Data?) async throws -> Void = { path, method, token, body in
@@ -49,15 +49,20 @@ final class TicketPush {
         timeout?.cancel()
         session = grant?.token
         preference = grant.map { "ticketPush.\($0.user.id)" } ?? ""
-        enabled = grant != nil && defaults.bool(forKey: preference)
+        enabled = grant != nil && defaults?.bool(forKey: preference) == true
         state = .off
         testing = false
         testMessage = nil
     }
 
+    func restoreRegistration(_ registered: Bool) async {
+        guard session != nil, state == .off, registered, !enabled else { return }
+        await update(true, prompt: false)
+    }
+
     func refresh() async {
         guard session != nil, state != .registering else { return }
-        if enabled || defaults.bool(forKey: preference + ".removing") {
+        if enabled || defaults?.bool(forKey: preference + ".removing") == true {
             await update(enabled, prompt: false)
         }
     }
@@ -66,8 +71,8 @@ final class TicketPush {
         guard let session else { return }
         timeout?.cancel()
         enabled = enable
-        defaults.set(enable, forKey: preference)
-        defaults.set(!enable, forKey: preference + ".removing")
+        defaults?.set(enable, forKey: preference)
+        defaults?.set(!enable, forKey: preference + ".removing")
         testMessage = nil
         state = enable ? .registering : .off
         if !enable {
@@ -121,12 +126,12 @@ final class TicketPush {
                     if self.session == session, enabled, state != .denied { state = .registered }
                 } else {
                     try await send("devices/current/", "DELETE", session, nil)
-                    if self.session == session { defaults.removeObject(forKey: preference + ".removing") }
+                    if self.session == session { defaults?.removeObject(forKey: preference + ".removing") }
                 }
             } catch {
                 guard self.session == session else { return }
                 if address == nil {
-                    if !enabled { state = .failed("Couldn’t turn off push alerts. We’ll retry when you reopen CurbWatch.") }
+                    if !enabled { state = .failed("Couldn’t turn off push alerts. Please retry.") }
                 } else if enabled, state != .denied {
                     switch (error as? MobileAPI.Failure)?.status {
                     case 409: state = .failed("Push alerts aren’t available for this build of CurbWatch.")

@@ -368,10 +368,13 @@ try {
   // A cached app shell alone must never unlock the garage or timer.
   await page.reload();
   await locked();
+  await button("Retry").waitFor();
+  // If the browser never reported being offline, it may skip an online event.
+  const needsRetry = await page.evaluate(() => navigator.onLine);
+  const verified = page.waitForResponse("**/web/bootstrap/");
   await ctx.setOffline(false);
-  // Chromium can report navigator.onLine throughout an offline reload.
-  if (!process.env.WEBKIT && (await button("Retry").isVisible()))
-    await click("Retry");
+  if (needsRetry) await click("Retry");
+  assert.ok((await verified).ok());
   await see("5h 0m");
   await page.clock.setFixedTime(new Date("2026-12-08T15:01:00-05:00"));
   await page.reload();

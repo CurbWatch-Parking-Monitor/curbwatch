@@ -189,7 +189,7 @@ private struct HourRuler: View {
                     selection: selected
                 )
                 if let selection {
-                    HourSelection(accent: selection, metrics: metrics, isScrubbing: isScrubbing)
+                    HourSelection(accent: selection, metrics: metrics, clock: clock, isScrubbing: isScrubbing)
                         .transition(.opacity)
                 }
                 RulerBars(
@@ -488,6 +488,7 @@ private struct HourAccent {
 private struct HourSelection: View {
     let accent: HourAccent
     let metrics: RulerMetrics
+    let clock: CityClock
     let isScrubbing: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -505,21 +506,33 @@ private struct HourSelection: View {
                 .frame(width: max(1, metrics.slot - 1), height: metrics.plot)
                 .position(x: x, y: metrics.lane + metrics.plot / 2)
 
-            Text(accent.label)
-                .monospacedDigit()
-                .contentTransition(.numericText(value: Double(accent.hour)))
-                .font(.system(.caption, design: .rounded, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 9)
-                .frame(height: metrics.lane - 4)
-                .background(LinearGradient(colors: [accent.start, accent.end], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: .capsule)
-                .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75) }
-                .shadow(color: accent.start.opacity(0.24), radius: 2.5, y: 1.5)
-                .placed(centeredAt: x, within: metrics.width)
-                .offset(y: -lift)
+            // Reserve both localized day periods. Draw from the same center
+            // every frame so changing digit widths can't shift the label.
+            let font = Font.system(.caption, design: .rounded, weight: .bold).monospacedDigit()
+            ZStack {
+                Text(clock.hourLabel(0))
+                Text(clock.hourLabel(12))
+            }
+            .font(font)
+            .lineLimit(1)
+            .fixedSize()
+            .hidden()
+            .padding(.horizontal, 9)
+            .frame(height: metrics.lane - 4)
+            .background(LinearGradient(colors: [accent.start, accent.end], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: .capsule)
+            .overlay {
+                Canvas { context, size in
+                    let label = Text(accent.label).font(font).foregroundStyle(.white)
+                    context.draw(label, at: CGPoint(x: size.width / 2, y: size.height / 2), anchor: .center)
+                }
+            }
+            .clipShape(.capsule)
+            .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75) }
+            .geometryGroup()
+            .shadow(color: accent.start.opacity(0.24), radius: 2.5, y: 1.5)
+            .placed(centeredAt: x, within: metrics.width)
+            .offset(y: -lift)
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.14, extraBounce: 0), value: accent.hour)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isScrubbing)

@@ -93,20 +93,33 @@ final class RiskModel {
 
     // MARK: - Loading
 
-    func load() async {
+    @ObservationIgnored private var cityLoad: Task<(CityRiskMap, TicketLocator, CityInsights), Error>?
+
+    /// Warm just the bundled street data while the account form is on screen.
+    /// A fast sign-in and the map share the same read.
+    func prepareCity() async {
         guard city == nil else { return }
+        let load = cityLoad ?? Task.detached(priority: .userInitiated) {
+            let city = try CityRiskMap.loadBundled()
+            return (city, TicketLocator(city: city), CityInsights(city: city))
+        }
+        cityLoad = load
+        defer { cityLoad = nil }
         do {
-            let (city, locator, insights) = try await Task.detached(priority: .userInitiated) {
-                let city = try CityRiskMap.loadBundled()
-                return (city, TicketLocator(city: city), CityInsights(city: city))
-            }.value
+            let (city, locator, insights) = try await load.value
+            guard self.city == nil else { return }
             self.city = city
             self.insights = insights
             ticketLocator = locator
+            didFailToLoad = false
         } catch {
             didFailToLoad = true
-            return
         }
+    }
+
+    func load() async {
+        await prepareCity()
+        guard !Task.isCancelled, city != nil else { return }
         if let current = location.location { locationChanged(current) }
         if location.authorization == .allowed { location.start() }
         await parking.refreshAlerts()
@@ -289,8 +302,8 @@ final class RiskModel {
         parking.leave()
     }
 
-    func setParkingReminders(_ on: Bool) {
-        parking.setRemindersOn(on)
+    func setParkingReminders(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
+        parking.setRemindersOn(on, lead: lead)
         if on { scheduleParkingReminders() }
     }
 
@@ -301,8 +314,10 @@ final class RiskModel {
 
     private func scheduleParkingReminders() {
         guard let city, let clock, let session = parking.session, let block = parkedBlock else { return }
-        let reminders = ParkingReminders.make(for: session, block: block, city: city, clock: clock, now: .now)
-        Task { await parking.schedule(reminders) }
+        let reminders = ParkingReminders.make(
+            for: session, block: block, city: city, clock: clock, now: .now, lead: parking.reminderLead
+        )
+        parking.schedule(reminders)
     }
 
     // MARK: - Actions

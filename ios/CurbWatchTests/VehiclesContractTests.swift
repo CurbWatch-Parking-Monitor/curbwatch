@@ -7,6 +7,45 @@ import Testing
 /// builders) against the research fixtures, and that the test seams compile: a fake portal,
 /// an injected file and clock.
 @Suite struct VehiclesContractTests {
+    @MainActor @Test func onlyFullCollapseClosesAddForm() async {
+        let panel = PanelModel()
+        panel.showSection(.vehicles)
+        panel.openAddForm()
+        for _ in 0..<20 where panel.vehiclePage == .list { await Task.yield() }
+        guard case .add = panel.vehiclePage else {
+            Issue.record("The Add form never opened")
+            return
+        }
+        let form = panel.vehiclePage
+        panel.detent = PanelDetents.summary
+        await Task.yield()
+        #expect(panel.vehiclePage == form)
+        panel.detent = PanelDetents.peek
+        #expect(panel.move == .back)
+        for _ in 0..<20 where panel.vehiclePage != .list { await Task.yield() }
+        #expect(panel.vehiclePage == .list)
+        #expect(panel.size == .peek)
+    }
+
+    @MainActor @Test func addFormSlidesForwardFromEveryHeight() async {
+        for size in [PanelModel.Size.peek, .summary, .full] {
+            let panel = PanelModel()
+            panel.showSection(.vehicles)
+            panel.size = size
+            panel.openAddForm()
+            #expect(panel.size == .full)
+            #expect(panel.move == .forward)
+            // The outgoing list gets the direction before the animated page change.
+            #expect(panel.vehiclePage == .list)
+            for _ in 0..<20 where panel.vehiclePage == .list { await Task.yield() }
+            #expect(panel.vehiclePage.parent == .list)
+            guard case .add = panel.vehiclePage else {
+                Issue.record("The sheet expanded without the Add form")
+                return
+            }
+        }
+    }
+
     // research/fixtures/derived_plate_cases.json
     @Test(arguments: [
         ("local-123", "LOCAL123"), ("test-123", "TEST123"), ("TEST 123", "TEST123"), ("data-123", "DATA123"),
@@ -115,7 +154,7 @@ import Testing
         #expect(VehiclePage.ticket(ref).parent == .vehicle(id))
         #expect(VehiclePage.vehicle(id).parent == .list)
         #expect(VehiclePage.list.parent == nil)
-        let draft = VehicleDraft(kind: .plate)
+        let draft = VehicleDraft()
         #expect(VehiclePage.scan(draft).parent == .add(draft))
         #expect(VehiclePage.add(draft) != .add(VehicleDraft()))
         #expect(draft.state == .newYork)

@@ -98,6 +98,8 @@ struct VehicleArchive: Codable, Sendable {
     var version = currentVersion
     /// In the order the vehicles were added.
     var entries: [Entry] = []
+    var ticketAlertsEnabled = false
+    var pendingAlerts: [TicketAlert] = []
 }
 
 // MARK: Reading the archive leniently
@@ -114,7 +116,7 @@ extension VehicleArchive {
     static let skipCounterKey = CodingUserInfoKey(rawValue: "VehicleArchive.skipCounter")!
 
     private enum Field: String, CodingKey {
-        case version, entries
+        case version, entries, ticketAlertsEnabled, pendingAlerts
     }
 
     /// Unknown keys are ignored and a record that can't be read is skipped (and counted), so
@@ -122,6 +124,8 @@ extension VehicleArchive {
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Field.self)
         version = (try? fields.decodeIfPresent(Int.self, forKey: .version)) ?? Self.currentVersion
+        ticketAlertsEnabled = (try? fields.decode(Bool.self, forKey: .ticketAlertsEnabled)) ?? false
+        pendingAlerts = (try? fields.decode([Lenient<TicketAlert>].self, forKey: .pendingAlerts))?.compactMap(\.value) ?? []
         entries = (try fields.decodeIfPresent([Lenient<Entry>].self, forKey: .entries) ?? []).compactMap(\.value)
     }
 
@@ -129,6 +133,8 @@ extension VehicleArchive {
         var fields = encoder.container(keyedBy: Field.self)
         try fields.encode(version, forKey: .version)
         try fields.encode(entries, forKey: .entries)
+        if ticketAlertsEnabled { try fields.encode(true, forKey: .ticketAlertsEnabled) }
+        if !pendingAlerts.isEmpty { try fields.encode(pendingAlerts, forKey: .pendingAlerts) }
     }
 }
 
@@ -209,6 +215,10 @@ final class VehicleStore {
     private(set) var isLookingUp = false
     /// The last write to disk failed; changes are kept in memory and written next time.
     private(set) var saveFailed = false
+    private(set) var ticketAlertsEnabled = false
+    @ObservationIgnored private var pendingAlerts: [TicketAlert] = []
+    @ObservationIgnored private var deliveringAlerts = false
+    @ObservationIgnored private let notify: (TicketAlert, Vehicle) async throws -> Void
 
     @ObservationIgnored private let fileURL: URL
     @ObservationIgnored private let portal: any TicketSearching
@@ -226,7 +236,12 @@ final class VehicleStore {
 
     /// Loads the archive from `fileURL` (small; read synchronously, as `ParkingStore` reads
     /// UserDefaults). Tests pass a temporary file, a fake portal and a fixed clock.
-    init(fileURL: URL = VehicleStore.defaultFileURL, portal: any TicketSearching = TicketPortal(), now: @escaping () -> Date = { .now }) {
+    init(
+        fileURL: URL = VehicleStore.defaultFileURL, portal: any TicketSearching = TicketPortal(),
+        notify: @escaping (TicketAlert, Vehicle) async throws -> Void = TicketAlert.post,
+        now: @escaping () -> Date = { .now }
+    ) {
+        self.notify = notify
         self.fileURL = fileURL
         self.portal = portal
         self.now = now
@@ -358,6 +373,14 @@ final class VehicleStore {
 
     // MARK: Editing
 
+    func setPlateTheme(_ theme: PlateTheme, for id: Vehicle.ID) {
+        loadIfNeeded()
+        guard let index = vehicles.firstIndex(where: { $0.id == id }),
+              vehicles[index].plateTheme != theme else { return }
+        vehicles[index].plateTheme = theme
+        save()
+    }
+
     /// Sets or clears the nickname (`Vehicle.normalizedNickname`). Naming a plate-only
     /// record makes it a car.
     func rename(_ id: Vehicle.ID, to nickname: String) {
@@ -388,7 +411,35 @@ final class VehicleStore {
         vehicles.remove(at: index)
         ticketsByVehicle[id] = nil
         checking.remove(id)
+        pendingAlerts.removeAll { $0.vehicleID == id }
         save()
+    }
+
+    var monitorsTickets: Bool { ticketAlertsEnabled && !vehicles.isEmpty }
+
+    func setTicketAlerts(_ enabled: Bool) {
+        loadIfNeeded()
+        guard isLoaded, enabled != ticketAlertsEnabled else { return }
+        ticketAlertsEnabled = enabled
+        if !enabled { pendingAlerts.removeAll() }
+        save()
+    }
+
+    /// A failed handoff can be retried without waiting for another status change.
+    private func deliverAlerts() async {
+        guard ticketAlertsEnabled, !pendingAlerts.isEmpty, !deliveringAlerts else { return }
+        deliveringAlerts = true
+        defer { deliveringAlerts = false }
+        while let alert = pendingAlerts.first, let vehicle = vehicle(alert.vehicleID) {
+            do {
+                try await notify(alert, vehicle)
+            } catch {
+                return
+            }
+            // The vehicle may have been removed, or alerts disabled, during delivery.
+            pendingAlerts.removeAll { $0.id == alert.id }
+            save()
+        }
     }
 
     // MARK: Checking
@@ -422,7 +473,10 @@ final class VehicleStore {
             // A check dated in the future (the clock moved back) counts as stale.
             return age >= Self.automaticRefreshInterval || age < 0
         }
-        guard !stale.isEmpty else { return nil }
+        guard !stale.isEmpty else {
+            await deliverAlerts()
+            return nil
+        }
         return await run(stale.map(\.id), force: false)
     }
 
@@ -478,6 +532,7 @@ final class VehicleStore {
                 let result = await check(id, force: pending.force, siteDown: siteDown)
                 usedPortal = usedPortal || result.asked
                 if siteDown == nil, let error = result.siteDown { siteDown = error }
+                await deliverAlerts()
                 finish(id, pending, result.outcome)
             }
             if usedPortal { await portal.endSession() }
@@ -550,6 +605,10 @@ final class VehicleStore {
         var new = 0
         var updated = 0
         for record in records {
+            let previous = positions[record.number].map { tickets[$0].record }
+            if ticketAlertsEnabled, let alert = TicketAlert(vehicleID: id, previous: previous, current: record) {
+                pendingAlerts.append(alert)
+            }
             if let position = positions[record.number] {
                 if tickets[position].update(from: record, seenAt: time) { updated += 1 }
             } else {
@@ -659,6 +718,12 @@ final class VehicleStore {
         if skipped > 0 { setAside(moving: false) }
         vehicles = loaded
         ticketsByVehicle = tickets
+        ticketAlertsEnabled = archive.ticketAlertsEnabled
+        if ticketAlertsEnabled {
+            pendingAlerts = archive.pendingAlerts.filter { event in
+                tickets[event.vehicleID]?.contains { $0.id == event.number } == true
+            }
+        }
         isLoaded = true
     }
 
@@ -686,7 +751,10 @@ final class VehicleStore {
             saveFailed = true
             return
         }
-        let archive = VehicleArchive(entries: vehicles.map { VehicleArchive.Entry(vehicle: $0, tickets: ticketsByVehicle[$0.id] ?? []) })
+        let archive = VehicleArchive(
+            entries: vehicles.map { VehicleArchive.Entry(vehicle: $0, tickets: ticketsByVehicle[$0.id] ?? []) },
+            ticketAlertsEnabled: ticketAlertsEnabled, pendingAlerts: pendingAlerts
+        )
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]

@@ -2,6 +2,11 @@ import Foundation
 
 // MARK: - Records
 
+/// Artwork only. A theme never changes the saved jurisdiction or the lookup text.
+enum PlateTheme: String, Codable, Sendable {
+    case standard, virginia
+}
+
 /// A saved car or plate. Plates are unique by text (the state isn't part of it).
 struct Vehicle: Identifiable, Hashable, Sendable, Codable {
     /// The web's two record kinds: a car you name, or just a plate (the web's "data plate",
@@ -17,6 +22,7 @@ struct Vehicle: Identifiable, Hashable, Sendable, Codable {
     let plate: String
     /// Reference only. Optional for a car; always set for a plate-only record.
     var state: PlateState?
+    var plateTheme: PlateTheme = .standard
     /// Trimmed, at most 80 characters, nil when blank. See `normalizedNickname`.
     var nickname: String?
     var kind: Kind
@@ -205,7 +211,7 @@ struct PlateLookup: Equatable, Sendable {
 
 extension Vehicle {
     private enum Field: String, CodingKey {
-        case id, plate, state, nickname, kind, addedAt, lastChecked, lastSuccess, lastError
+        case id, plate, state, plateTheme, nickname, kind, addedAt, lastChecked, lastSuccess, lastError
     }
 
     init(from decoder: any Decoder) throws {
@@ -217,6 +223,7 @@ extension Vehicle {
         self.plate = plate
         id = (try? fields.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
         state = try? fields.decodeIfPresent(PlateState.self, forKey: .state)
+        plateTheme = (try? fields.decode(PlateTheme.self, forKey: .plateTheme)) ?? .standard
         nickname = Vehicle.normalizedNickname(try? fields.decodeIfPresent(String.self, forKey: .nickname))
         // A plate-only record needs its state and has no name; anything else is a car.
         let savedKind = (try? fields.decodeIfPresent(Kind.self, forKey: .kind)) ?? .car
@@ -232,6 +239,7 @@ extension Vehicle {
         try fields.encode(id, forKey: .id)
         try fields.encode(plate, forKey: .plate)
         try fields.encodeIfPresent(state, forKey: .state)
+        if plateTheme != .standard { try fields.encode(plateTheme, forKey: .plateTheme) }
         try fields.encodeIfPresent(nickname, forKey: .nickname)
         try fields.encode(kind, forKey: .kind)
         try fields.encode(addedAt, forKey: .addedAt)

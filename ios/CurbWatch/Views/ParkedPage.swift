@@ -7,16 +7,33 @@ struct ParkedPage: View {
     let panel: PanelModel
     let obstruction: PanelObstruction
     let onShowCar: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let outlook = model.parkingOutlook
+        // Move both pages by the same width. Each keeps its own header, scroll
+        // position and content until it's offscreen, with no overlapping fades.
+        ZStack(alignment: .top) {
+            if let outlook {
+                page(outlook: outlook)
+                    .transition(.move(edge: .trailing))
+            } else {
+                page(outlook: nil)
+                    .transition(.move(edge: .leading))
+            }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: outlook != nil)
+    }
+
+    private func page(outlook: RiskModel.ParkingOutlook?) -> some View {
         PanelPage(obstruction: obstruction) {
-            header
+            header(outlook: outlook)
         } content: {
             VStack(alignment: .leading, spacing: 22) {
                 // As tall as the risk page's summary, so the panel keeps its size when
                 // you switch pages and the summary's last row meets the rail's foot.
-                FillHeight(minHeight: panel.summaryContentHeight) { summary }
-                details
+                FillHeight(minHeight: panel.summaryContentHeight) { summary(outlook: outlook) }
+                details(outlook: outlook)
                     // Like the risk page: details below the summary fade in as the
                     // panel or the scroll reveals them.
                     .visualEffect { content, proxy in
@@ -25,12 +42,12 @@ struct ParkedPage: View {
                     }
             }
         }
-        .animation(.smooth(duration: 0.4), value: model.parking.session)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: outlook?.session.hours)
     }
 
     @ViewBuilder
-    private var header: some View {
-        if let outlook = model.parkingOutlook {
+    private func header(outlook: RiskModel.ParkingOutlook?) -> some View {
+        if let outlook {
             ParkedHeader(model: model, panel: panel, outlook: outlook, onShowCar: onShowCar)
         } else if let block = model.focusedBlock {
             ReadyHeader(model: model, panel: panel, block: block)
@@ -42,8 +59,8 @@ struct ParkedPage: View {
     }
 
     @ViewBuilder
-    private var summary: some View {
-        if let outlook = model.parkingOutlook {
+    private func summary(outlook: RiskModel.ParkingOutlook?) -> some View {
+        if let outlook {
             ParkedSummary(model: model, panel: panel, outlook: outlook)
         } else if let block = model.focusedBlock {
             ReadySummary(model: model, block: block)
@@ -60,8 +77,8 @@ struct ParkedPage: View {
     }
 
     @ViewBuilder
-    private var details: some View {
-        if let outlook = model.parkingOutlook {
+    private func details(outlook: RiskModel.ParkingOutlook?) -> some View {
+        if let outlook {
             ParkedDetails(model: model, outlook: outlook)
         } else if model.focusedBlock != nil {
             VStack(alignment: .leading, spacing: 16) {
@@ -394,18 +411,68 @@ private struct AdviceRow: View {
 private struct RemindersRow: View {
     let model: RiskModel
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    private var selection: Binding<Int> {
+        Binding {
+            model.parking.remindersOn ? model.parking.reminderLead.rawValue : 0
+        } set: { minutes in
+            let lead = ParkingReminders.Lead(rawValue: minutes)
+            model.setParkingReminders(lead != nil, lead: lead)
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(get: { model.parking.remindersOn }, set: { model.setParkingReminders($0) })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Reminders")
-                        .font(.subheadline.weight(.semibold))
-                    Text("15 minutes before your time's up, and before tickets usually pick up.")
+        let parking = model.parking
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: parking.remindersOn ? "bell.fill" : "bell.slash")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(parking.remindersOn ? Color.accentColor : .secondary)
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Reminders")
+                            .font(.subheadline.weight(.semibold))
+                        Group {
+                            if parking.remindersOn {
+                                Text("\(parking.reminderLead.rawValue) minutes before time’s up")
+                            } else {
+                                Text("Off")
+                            }
+                        }
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
                 }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Reminders")
+            .accessibilityValue(parking.remindersOn ? Text("\(parking.reminderLead.rawValue) minutes before time’s up") : Text("Off"))
+            .accessibilityHint(expanded ? "Hide reminder options" : "Show reminder options")
+
+            if expanded {
+                PanelTimePicker(values: [0] + ParkingReminders.Lead.allCases.map(\.rawValue), selection: selection) {
+                    $0 == 0 ? String(localized: "Off") : $0.formatted()
+                }
+                .accessibilityLabel("Minutes before time’s up")
+                Text("Choose how many minutes early to be reminded. You’ll also get alerts when time runs out and before ticket activity picks up.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if model.parking.remindersOn, model.parking.alerts == .denied {
                 HStack {
@@ -421,7 +488,8 @@ private struct RemindersRow: View {
             }
         }
         .padding(14)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 20))
+        .background(Color.panelCard)
+        .clipShape(.rect(cornerRadius: 20))
     }
 }
 

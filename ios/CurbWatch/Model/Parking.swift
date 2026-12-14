@@ -57,10 +57,14 @@ extension CityRiskMap {
 enum ParkingReminders {
     static let ids = ["parking.rise", "parking.ending", "parking.ended"]
 
-    /// Reminders still ahead of `now`: before ticketing picks up, 15 minutes before
-    /// the stay ends, and when it ends.
+    enum Lead: Int, CaseIterable, Sendable {
+        case five = 5, ten = 10, fifteen = 15, twenty = 20, thirty = 30
+    }
+
+    /// Only the advance warning for the end of a stay uses the driver's lead time.
     static func make(
-        for session: ParkingSession, block: StreetBlock, city: CityRiskMap, clock: CityClock, now: Date
+        for session: ParkingSession, block: StreetBlock, city: CityRiskMap, clock: CityClock,
+        now: Date, lead: Lead = .fifteen
     ) -> [ParkingReminder] {
         var time = Date.FormatStyle(date: .omitted, time: .shortened)
         time.timeZone = clock.calendar.timeZone
@@ -78,8 +82,8 @@ enum ParkingReminders {
         }
         reminders.append(ParkingReminder(
             id: "parking.ending",
-            date: session.end.addingTimeInterval(-15 * 60),
-            title: String(localized: "15 minutes left on \(street)"),
+            date: session.end.addingTimeInterval(-TimeInterval(lead.rawValue * 60)),
+            title: String(localized: "\(lead.rawValue) minutes left on \(street)"),
             body: String(localized: "Your \(stay) stay ends at \(session.end.formatted(time)).")
         ))
         reminders.append(ParkingReminder(
@@ -100,15 +104,20 @@ final class ParkingStore {
 
     private(set) var session: ParkingSession?
     private(set) var remindersOn: Bool
+    private(set) var reminderLead: ParkingReminders.Lead
     private(set) var alerts: Alerts = .unknown
+    private(set) var bannersEnabled = false
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var scheduling: Task<Void, Never>?
     private static let sessionKey = "parking.session"
     private static let remindersKey = "parking.reminders"
+    private static let leadKey = "parking.reminderLeadMinutes"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         remindersOn = defaults.object(forKey: Self.remindersKey) as? Bool ?? true
+        reminderLead = ParkingReminders.Lead(rawValue: defaults.integer(forKey: Self.leadKey)) ?? .fifteen
         // A session a day past its end was surely forgotten, not still running.
         if let data = defaults.data(forKey: Self.sessionKey),
            let saved = try? JSONDecoder().decode(ParkingSession.self, from: data),
@@ -133,17 +142,22 @@ final class ParkingStore {
     func leave() {
         session = nil
         save()
-        cancelReminders()
+        schedule([])
     }
 
-    func setRemindersOn(_ on: Bool) {
+    func setRemindersOn(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
+        if let lead {
+            reminderLead = lead
+            defaults.set(lead.rawValue, forKey: Self.leadKey)
+        }
         remindersOn = on
         defaults.set(on, forKey: Self.remindersKey)
-        if !on { cancelReminders() }
+        if !on { schedule([]) }
     }
 
     func refreshAlerts() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
+        bannersEnabled = settings.alertSetting == .enabled && settings.alertStyle != .none
         alerts = switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral: .allowed
         case .denied: .denied
@@ -151,17 +165,40 @@ final class ParkingStore {
         }
     }
 
-    /// Replaces the scheduled reminders. Asks for permission the first time.
-    func schedule(_ reminders: [ParkingReminder]) async {
-        let center = UNUserNotificationCenter.current()
-        cancelReminders()
-        guard remindersOn, !reminders.isEmpty else { return }
-        if alerts == .unknown {
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+    /// Parking reminders and ticket alerts have independent switches but share iOS permission.
+    func requestAlertAccess() async {
+        guard alerts == .unknown else { return }
+        do {
+            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             alerts = granted ? .allowed : .denied
+            // The grant is sufficient for delivery. Read individual banner preferences separately.
+            if granted { Task { await refreshAlerts() } }
+        } catch {
+            alerts = .unknown
         }
+    }
+
+    /// An empty list clears the stay's alerts. Finish any in-flight request
+    /// before replacing it so an older removal can't erase a newer stay.
+    func schedule(_ reminders: [ParkingReminder]) {
+        let previous = scheduling
+        previous?.cancel()
+        scheduling = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await Self.clearPendingReminders()
+            guard remindersOn, !reminders.isEmpty else { return }
+            await enqueue(reminders)
+        }
+    }
+
+    private func enqueue(_ reminders: [ParkingReminder]) async {
+        guard !Task.isCancelled else { return }
+        await requestAlertAccess()
         guard alerts == .allowed else { return }
+        let center = UNUserNotificationCenter.current()
         for reminder in reminders {
+            guard !Task.isCancelled else { return }
             let delay = reminder.date.timeIntervalSinceNow
             guard delay > 1 else { continue }
             let content = UNMutableNotificationContent()
@@ -173,7 +210,9 @@ final class ParkingStore {
         }
     }
 
-    private func cancelReminders() {
+    // Notification Center can block on a system reply. Keep that wait off the UI thread.
+    @concurrent
+    private static func clearPendingReminders() async {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ParkingReminders.ids)
     }
 
@@ -186,11 +225,23 @@ final class ParkingStore {
     }
 }
 
-/// Shows parking reminders as banners even while CurbWatch is open.
-final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+/// Show banners while CurbWatch is open and hold a tapped ticket until the map is ready.
+@MainActor
+@Observable
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationPresenter()
 
-    func userNotificationCenter(
+    var selectedTicket: TicketRef?
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let ref = TicketAlert.destination(for: response.notification.request) else { return }
+        await MainActor.run { selectedTicket = ref }
+    }
+
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]

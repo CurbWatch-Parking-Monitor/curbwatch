@@ -60,7 +60,7 @@ struct RailLayer: View {
             }
             // The system adds the sheet to the window after the app's own view; once the
             // panel has settled, make sure the rail is above it.
-            .onChange(of: panel.restingBottom, initial: true) { overlay.raise() }
+            .onChange(of: frame, initial: true) { overlay.raise() }
             .onChange(of: panel.hasRail) { overlay.raise() }
             .onChange(of: panel.size) { overlay.raise() }
         }
@@ -82,15 +82,18 @@ struct RailLayer: View {
             }
     }
 
-    /// Where the rail sits, in window coordinates; nil until the panel has been measured.
+    /// Where the rail sits in window coordinates, once the panel has a width.
     private func railFrame(on screen: ScreenLayout) -> CGRect? {
         let size = CGSize(width: PanelRail.width, height: PanelRail.height)
         if panel.hasRail {
-            // The panel's bottom-trailing corner, as it rests at the middle height.
-            guard panel.restingBottom > 0, panel.trailingEdge > 0 else { return nil }
+            // The 18 Pro can report a content height that never matches the medium
+            // detent exactly. Use the floating sheet's edge until a rest sample arrives.
+            let trailing = panel.trailingEdge > 0 ? panel.trailingEdge : panel.placement.maxX
+            guard trailing > 0 else { return nil }
+            let bottom = panel.restingBottom > 0 ? panel.restingBottom : screen.window.height - 8
             let inset = PanelMetrics.cornerInset
             return CGRect(
-                origin: CGPoint(x: panel.trailingEdge - inset - size.width, y: panel.restingBottom - inset - size.height),
+                origin: CGPoint(x: trailing - inset - size.width, y: bottom - inset - size.height),
                 size: size
             )
         }
@@ -165,6 +168,13 @@ final class RailOverlay {
         raise()
     }
 
+    func detach() {
+        container.removeFromSuperview()
+        host?.view.removeFromSuperview()
+        host = nil
+        window = nil
+    }
+
     /// Leave the glass visible beneath the fading cover, without intercepting
     /// taps or coming to the front during a display change.
     func setCovered(_ covered: Bool) {
@@ -192,11 +202,13 @@ private final class PassthroughView: UIView {
 
 /// Reports the window a view lands in.
 struct WindowReader: UIViewRepresentable {
+    let onDetach: () -> Void
     let onWindow: (UIWindow) -> Void
 
     func makeUIView(context: Context) -> Probe {
         let probe = Probe()
         probe.onWindow = onWindow
+        probe.onDetach = onDetach
         probe.isUserInteractionEnabled = false
         return probe
     }
@@ -205,7 +217,12 @@ struct WindowReader: UIViewRepresentable {
         probe.onWindow = onWindow
     }
 
+    static func dismantleUIView(_ probe: Probe, coordinator: ()) {
+        probe.onDetach()
+    }
+
     final class Probe: UIView {
+        var onDetach: () -> Void = {}
         var onWindow: (UIWindow) -> Void = { _ in }
 
         override func didMoveToWindow() {

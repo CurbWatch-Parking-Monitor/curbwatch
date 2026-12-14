@@ -1,7 +1,6 @@
 # CurbWatch for iPhone
 
-Native SwiftUI app (iOS 26+, Liquid Glass). The Vue web app and FastAPI backend elsewhere in this
-repo are reference only; nothing here reuses their UI.
+Native SwiftUI app (iOS 26+, Liquid Glass). The sign-in screen uses the CurbWatch mobile API.
 
 ## Open and run
 
@@ -20,6 +19,34 @@ add in Xcode need no project changes. If you edit `project.yml`, run `xcodegen` 
 To run on your own iPhone, choose your team under Signing & Capabilities.
 
 ## What's built
+
+### Accounts
+
+- The first launch requires a CurbWatch account. Create one with first name, last name,
+  email and password, or sign in with email and password. There is no guest mode.
+- Sign-in and registration require separate checks for the Privacy Policy and Terms
+  and Conditions. The reader uses bundled copies so both work offline. Acceptance
+  dates and document versions are stored only with the current session in Keychain.
+  Signing out removes them. Parking uploads and vehicle monitoring remain separate.
+- To update the copies from the website source, run `python3 Tools/import_legal.py origin/main`
+  in `ios` after fetching the published release. Review the generated JSON and update
+  the expected versions in `AccountTests`. Current source revision is `b9c0c93`.
+- **Forgot password?** uses `password-reset/` and `password-reset/confirm/` under the same
+  auth URL. Email delivery must be enabled on the server. The eight-digit code expires
+  in 15 minutes. After a reset all sessions end and the user signs in again.
+- **Settings → Account → Delete account** requires the current password and an
+  explicit confirmation. Deploy `POST /api/v1/auth/delete-account/` before releasing
+  the client. Only HTTP 204 confirms deletion. A rejected password or unavailable
+  endpoint leaves the session intact. HTTP 401 returns to sign-in without reporting
+  a successful deletion. Shared on-device records remain independent of the account.
+- The app uses `signup/`, `login/`, `me/` and `logout/` under
+  `https://api.curbwatch.io/api/v1/auth/`. It stores the returned session and its expiry
+  in this device's Keychain. An unexpired session keeps working offline. A revoked or
+  expired session returns to sign-in. Sign out from the Account section of Settings.
+- The editable profile, vehicle list, tickets and parking timer still belong to the device.
+  Signing out leaves them available to the next account on the same phone.
+- `AccountTests` uses simulated responses and an isolated test Keychain item. It does
+  not create accounts on the production service.
 
 ### Risk
 
@@ -41,8 +68,9 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
 - Tap any street on the map, or search every Syracuse street. Pan or zoom and the streets around
   the middle of the view are drawn from the data (up to 200 blocks at a time; none when zoomed out
   past the city).
-- Everything lives in one panel that drags like the Apple Maps sheet: collapsed to just the block
-  and its risk, a summary, or full height. Street search and a street's blocks open inside that
+- Everything lives in one panel with collapsed, summary and full heights. When collapsed,
+  the block stays in the header and its risk dial appears in the map's top-left corner.
+  Street search and a street's blocks open inside that
   same panel, sliding in beside the rail. Moving between pages never changes the panel's height:
   it stays where you left it until you drag it, tap More or start typing (tapping the search field
   takes it to full height). On a narrow screen, opening a street moves the map to show it.
@@ -60,23 +88,35 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
 - While the panel is collapsed, the countdown and the time to leave by float in the map's
   top-leading corner (`ParkingTimerChip`). Opening the panel hides it, since the ring shows the
   same thing; tap it to open Parked.
-- Reminders (local notifications, asked for the first time you park): before ticketing picks up,
-  15 minutes before your time is up, and when it's up. They can be turned off on the page.
+- Tap Reminders to turn parking notifications off or choose a warning 5, 10, 15, 20 or 30
+  minutes before your stay ends. The default is 15 minutes. Changes apply to the current
+  stay and future stays. When enabled, you also get alerts before ticket activity picks up
+  and when time runs out.
 - The session stays on the phone (`UserDefaults`) and is forgotten a day after it ends.
 
 ### Vehicles
 
-- Save cars and plates on the phone, with no account. Each shows as a license-plate card with
+- Save vehicles on the phone. Each shows as a license-plate card with
   its balance owed and total paid, and its tickets newest first. Total paid adds up the recorded
   charges of tickets marked Paid in full; Syracuse's site doesn't itemize partial payments.
+- **Add** opens the full-height form. The name is optional. An unnamed vehicle appears under its
+  plate number. Saving returns to the vehicle list with the updated totals.
 - Add a plate by typing it or scanning it: the live camera (VisionKit) or a photo (Vision), read
   on the phone. A scanned plate needs the same text in two frames, and you confirm every
   character before checking it. The camera never guesses the state.
 - A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
-- Checks run when you open Vehicles (only for vehicles not checked for 30 minutes), or when you
-  tap Check Now. One check runs at a time, at most once a minute per vehicle, and tickets are
-  merged by number and never deleted.
+- Turn on **Settings → Notifications → Ticket alerts** to watch all saved plates. Allow
+  notifications when prompted. **Send test alert** previews a banner without adding a ticket. This switch is independent of parking reminders. Tickets already
+  present when a plate is saved form the baseline. Each newly found ticket or change of status
+  gets a local notification. Tap it to open the ticket. A balance edit alone stays silent.
+- Opening Vehicles checks plates last checked at least 30 minutes ago. With alerts on, CurbWatch
+  also checks while active, on return, and during iOS Background App Refresh. iOS chooses when
+  background checks run. A change is reported when observed, so a status that starts and ends
+  between checks can be missed. Check Now requests an earlier check (once per minute per plate).
+- All checks share the same queue. Tickets are merged by number and never deleted by a check.
+  Pending alerts are stored with the vehicle archive until iOS accepts them. Turning alerts off
+  clears unsent alerts. Removing a vehicle removes its pending alerts.
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the
   bundled street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
   appears only at a corner, and a place it can't match isn't mapped.
@@ -85,6 +125,30 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
   `https://mvb.syr.gov`, read-only: the tickets page for a session cookie, the ticket search and a
   ticket's detail (`TicketPortal`). Nothing ever goes to a payment page, there's no web view, and
   there are no analytics.
+
+The subscription preview is hidden in Settings for early builds. To restore it, add
+`CW_SUBSCRIPTION_PREVIEW` to the app target’s Active Compilation Conditions.
+
+### Launch
+
+- A splash draws the CurbWatch mark (`LaunchSplashView`, about 2.8 s): the Mustang glides in and
+  brakes, its front wheel lights up, and the light leaves the wheel to trace the C. Where it
+  passes the W's top-left tip it forks and writes the W, and the two lights meet again at the
+  W's top-right tip, which sits on the same circle. A glint crosses the mark and it zooms away
+  into the app. In light mode the C's trail cools from the gradient to the icon's navy behind
+  the light, so each mode ends on its own icon. With Reduce Motion on, the mark just fades in
+  and out.
+- Debug builds play the same splash by default. To skip it in Xcode, open Edit Scheme →
+  Run → Arguments, enable `-CWSkipSplash`, then run the app. Demo launches
+  (`-CWVehiclesDemo`) always skip it.
+- Release builds play it once per cold launch, in a window above the app's (`LaunchSplash`), since the
+  panel is a sheet that would cover an overlay. The app loads beneath it. The launch screen is
+  the splash's first colour (`LaunchBackground`), so nothing flashes in between.
+- The Home Screen icon uses the light and dark designs in `Support/Branding`. The 1024 × 1024
+  PNGs in `AppIcon.appiconset` extend the background into the corners so iOS can apply its mask.
+  Run `swift Tools/render_app_icon.swift` from `ios/` to regenerate both icons.
+- The outlines are the icon's own SVG paths (`CurbWatchMark`). Every frame is a function of
+  time alone, with the beats in `SplashTimeline`.
 
 ### Layout
 
@@ -135,9 +199,10 @@ python3 ios/Tools/build_risk_snapshot.py
 | `CurbWatch/Model` | Data loading (`CityRiskMap`), risk math (`RiskEngine`), GPS-to-block matching (`BlockMatcher`), location (`LocationService`), parking session and reminders (`Parking`), screen state (`RiskModel`) |
 | `CurbWatch/Model/Vehicles` | Saved vehicles (`VehicleStore`, `VehicleRecords`), the read-only ticket site client (`TicketPortal`, `PortalParser`), placing tickets on streets (`TicketLocator`), the scanner's plate filter (`PlateCandidates`) |
 | `CurbWatch/Views` | The screen (`RiskHomeView`), the panel's state (`PanelModel`), its pages (`RiskPanel`, `StreetSearch`, `ParkedPage`) and rail (`PanelRail`), shared panel pieces (`PanelComponents`), dial, hourly chart, map |
+| `CurbWatch/Views/Splash` | The launch splash: the mark's outlines and colours (`CurbWatchMark`), the animation (`LaunchSplashView`), its window (`LaunchSplash`) |
 | `CurbWatch/Views/Vehicles` | The Vehicles pages (list, vehicle, ticket, Add a Vehicle, scanner), the plate card and shared rows |
 | `CurbWatchTests` | Swift Testing tests for the risk math, matching, parking reminders, the ticket site client (against a stub, never the network), saved vehicles, ticket placement and the plate filter |
-| `Tools` | Data snapshot builder and the placeholder app icon renderer |
+| `Tools` | Data snapshot builder and the light and dark app icon renderer |
 
 ## How the panel works
 
@@ -146,9 +211,9 @@ dragging and scrolling are the system's own. On iOS 27 it uses `presentationPlac
 a 390-point width, which the system ignores on narrow screens. Its three heights are measured from
 the content: the header alone (collapsed), the header plus the summary, and the full screen.
 `PanelDetents` explains how measured heights reach the sheet. Only the risk page reports heights, so
-switching pages never resizes the panel. The map is never dimmed and never
-moves when the panel is dragged or the keyboard appears: its insets depend only on the screen and
-the panel's width.
+switching pages never resizes the panel. MapKit keeps the Apple Maps logo and Legal link in the lower-left
+corner of the exposed map. Insets use the panel’s resting sizes, so collapsing the panel frees
+the space above it without updating the camera on every drag frame.
 
 Each map line is its own MapKit overlay. Past a few hundred of them MapKit's renderer keeps
 evicting and rebuilding its buffers, and memory climbs into gigabytes, so `RiskModel.maxMapBlocks`
@@ -163,3 +228,9 @@ page. The tests in `CurbWatchTests` describe the expected behaviour. For the pan
 `BottomSheetScaffold` with three anchored heights plays the same role as the sheet here, and a
 `NavigationRail`-style column pinned to the screen's bottom-trailing corner, above the sheet,
 plays the rail.
+
+For the splash, `CurbWatchMark.swift` holds the SVG path data and the circle the light follows
+(centre 512, 512, radius 325 in the icon's 1024-unit space; the wheel at 53.1°, the W's tips at
+218.7° and 321.1°, clockwise from three o'clock). `SplashTimeline` lists every beat in seconds,
+and a Compose `Canvas` with `Path.addPath`, `PathMeasure` for the trimmed reveal strokes and a
+`sweepGradient` for the cooling ink can redraw it frame for frame.

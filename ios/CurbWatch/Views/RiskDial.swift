@@ -5,6 +5,7 @@ struct RiskDial: View {
     let chance: Double
     let level: RiskLevel
     var diameter: CGFloat = 118
+    var showsCaption = true
 
     private let sweep = 0.75
     private var lineWidth: CGFloat { diameter * 0.095 }
@@ -31,10 +32,12 @@ struct RiskDial: View {
                     .contentTransition(.numericText(value: chance))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
-                Text("chance")
-                    .font(.caption2.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
+                if showsCaption {
+                    Text("chance")
+                        .font(.caption2.weight(.semibold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(.horizontal, lineWidth * 1.6)
             .offset(y: diameter * 0.03)

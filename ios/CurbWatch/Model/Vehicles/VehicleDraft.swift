@@ -15,20 +15,13 @@ final class VehicleDraft: Hashable {
         case failed(String)
     }
 
-    /// Switching to `.plate` sets the state to New York when none is chosen.
-    var kind: Vehicle.Kind = .car {
-        didSet {
-            if kind == .plate && state == nil { state = .newYork }
-        }
-    }
-
     /// What's typed. Changing its normalized text throws away the check and the
     /// confirmation, and an answer still on its way is ignored.
     var plateText = "" {
         didSet { plateTextChanged(from: oldValue) }
     }
 
-    var state: PlateState?
+    var state: PlateState? = .newYork
     var nickname = ""
     /// "I checked the plate text and want to save it even though no tickets were found."
     var confirmedNoTickets = false
@@ -44,10 +37,8 @@ final class VehicleDraft: Hashable {
     /// so an abandoned plate waiting its turn is never sent.
     @ObservationIgnored private var checkTask: Task<Void, Never>?
 
-    init(kind: Vehicle.Kind = .car, plate: String = "") {
-        self.kind = kind
+    init(plate: String = "") {
         self.plateText = plate
-        if kind == .plate { state = .newYork }
     }
 
     /// The plate as it would be saved, or nil.
@@ -62,12 +53,9 @@ final class VehicleDraft: Hashable {
         normalizedPlate != nil && check != .checking
     }
 
-    /// A successful check of exactly this plate, the no-tickets confirmation when it found
-    /// none, and a state for a plate-only record. (Expiry is reported by `save`, so the
-    /// button doesn't go dead without a reason.)
+    /// Check this exact plate and confirm an empty result. A name is always optional.
     var canSave: Bool {
         guard let plate = normalizedPlate, case .checked(let lookup) = check, lookup.plate == plate else { return false }
-        guard kind == .car || state != nil else { return false }
         return lookup.foundTickets || confirmedNoTickets
     }
 
@@ -127,7 +115,7 @@ final class VehicleDraft: Hashable {
         guard let plate = normalizedPlate else { throw .invalidPlate }
         guard case .checked(let lookup) = check, lookup.plate == plate else { throw .lookupRequired }
         return try store.add(
-            lookup, kind: kind, nickname: kind == .car ? nickname : nil, state: state,
+            lookup, kind: .car, nickname: nickname, state: state,
             confirmedNoTickets: confirmedNoTickets
         )
     }

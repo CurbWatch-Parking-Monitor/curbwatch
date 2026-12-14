@@ -29,6 +29,7 @@ struct RiskPanel: View {
         GeometryReader { proxy in
             let obstruction = PanelObstruction(proxy)
             let isCollapsed = panel.size == .peek
+            let usesStreetHeader = panel.section == .parked || (panel.section == .risk && panel.page == .home)
             let width = max(proxy.size.width, 1)
             let progress = min(1, backOffset / width)
             ZStack(alignment: .top) {
@@ -70,6 +71,7 @@ struct RiskPanel: View {
             }
             .environment(\.panelRailWidth, panel.hasRail ? PanelRail.width : 0)
             .environment(\.isPanelCollapsed, isCollapsed)
+            .environment(\.collapsedHeaderHeight, isCollapsed && !usesStreetHeader ? panel.peekHeight : nil)
             .environment(\.isPanelFull, panel.size == .full)
             .environment(\.collapsedLift, isCollapsed ? panel.peekTuck / 2 : 0)
             .onGeometryChange(for: SheetRest.self) {
@@ -117,7 +119,9 @@ struct RiskPanel: View {
                 switch panel.vehiclePage {
                 case .list:
                     VehiclesPage(model: model, panel: panel, obstruction: obstruction)
-                        .transition(pageTransition)
+                        // The list is the root. Its exit always goes left, even if
+                        // SwiftUI retains the transition from the previous Back.
+                        .transition(.asymmetric(insertion: pageTransition, removal: .move(edge: .leading)))
                 case .vehicle(let id):
                     VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction)
                         .transition(pageTransition)
@@ -126,7 +130,9 @@ struct RiskPanel: View {
                         .transition(pageTransition)
                 case .add(let draft):
                     AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction)
-                        .transition(pageTransition)
+                        // Keep the fields at their resting contrast as the sheet expands.
+                        .background { PanelBackdrop() }
+                        .transition(panel.move == .forward ? .move(edge: .trailing) : pageTransition)
                 case .scan(let draft):
                     PlateScanPage(model: model, panel: panel, draft: draft, obstruction: obstruction)
                         .transition(pageTransition)
@@ -411,7 +417,6 @@ private struct ResultHeader: View {
     let panel: PanelModel
     let block: StreetBlock
     @Environment(\.collapsedLift) private var collapsedLift
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let here = model.isShowingYourBlock
@@ -433,31 +438,13 @@ private struct ResultHeader: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            HStack(spacing: 12) {
-                // Collapsed, the panel is just this header: keep the risk in view.
-                // At the largest text sizes there's only room for the button.
-                if isCollapsed, !typeSize.isAccessibilitySize, let result = model.risk(for: block) {
-                    RiskPill(result: result)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
-                Button("Change") { panel.openSearch() }
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.soft(.small))
-            }
-            .fixedSize()
-            .offset(y: -collapsedLift)
+            Button("Change") { panel.openSearch() }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.soft(.small))
+                .fixedSize()
+                .offset(y: -collapsedLift)
         }
         .animation(.spring(duration: 0.4, bounce: 0.25), value: isCollapsed)
-    }
-}
-
-private struct RiskPill: View {
-    let result: RiskResult
-
-    var body: some View {
-        ValuePill(text: result.chance.percentText, color: result.level.color)
-            .contentTransition(.numericText(value: result.chance))
-            .accessibilityLabel(Text("Chance of a ticket: \(result.chance.percentText)"))
     }
 }
 

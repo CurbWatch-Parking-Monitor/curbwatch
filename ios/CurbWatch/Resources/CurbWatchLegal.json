@@ -1,0 +1,149 @@
+{
+  "privacy": {
+    "title": "Privacy Policy",
+    "version": "2026-12-13",
+    "date": "December 13, 2026",
+    "sections": [
+      {
+        "title": "",
+        "paragraphs": [
+          "This policy covers the CurbWatch website, iPhone app and services we run. If you use a separately hosted copy, ask its operator how they handle your information.",
+          "You can try the website without an account or use the app’s offline Syracuse data. The app gives you separate choices for nearby streets, saving parking to an account and monitoring vehicles. [Manage your data or request deletion](https://curbwatch.io/privacy/#choices)."
+        ]
+      },
+      {
+        "title": "The website and demo",
+        "anchor": null,
+        "paragraphs": [
+          "The interactive demo uses sample locations, a sample vehicle and historical ticket counts. It doesn’t ask for your location or check a real plate. Reloading clears your demo selections and timer.",
+          "If you change the appearance, the site stores your choice in your browser under `curbwatch.theme`. Switching back to your device’s current appearance or clearing site data removes it. The site loads fonts and artwork locally and uses no advertising cookies.",
+          "When monitoring is enabled, we use Sentry to find errors, measure page speed and see which parts of the demo people use. Sentry receives technical details about your browser, the page, errors and actions such as starting a demo timer. We distinguish simulated taps from visitor actions. Sentry receives your IP address when your browser connects to its servers. We don’t record your screen or send account details, license plates or precise locations as part of this monitoring.",
+          "When you connect to the site or app service, the server receives technical details such as your IP address, request time, requested path and browser or app information. We use these to deliver pages, troubleshoot errors and limit abuse. Hosting providers may keep access logs."
+        ]
+      },
+      {
+        "title": "Your iPhone and location",
+        "anchor": null,
+        "paragraphs": [
+          "The profile you edit on your phone, including an optional photo, name and email, stays on the device. This profile is separate from your sign-in details.",
+          "With location permission, the app uses your position to identify nearby blocks. You can also select a street manually. With **Nearby streets** enabled, the app sends latitude and longitude rounded to three decimal places to CurbWatch to load streets within about one kilometer. The request alone does not save a parking stay.",
+          "Turn off Nearby streets to match blocks using the built-in Syracuse data. The map itself uses Apple’s mapping services, which may still request map content. See [Apple Maps & Privacy](https://www.apple.com/legal/privacy/data/en/apple-maps/)."
+        ]
+      },
+      {
+        "title": "Parking history",
+        "anchor": null,
+        "paragraphs": [
+          "When you tap **I Parked Here**, the app saves a GPS pin or a block midpoint, the source of that location, the start time and the planned duration on your phone. It updates the duration when you extend a stay. Tapping **I’ve Left** records that time and clears the pin.",
+          "If you enable **Save parking to my account**, the app also sends new stays and their updates to CurbWatch, including a stay identifier, city, block when available and the details above. A GPS pin can reveal your precise location. Both local and uploaded stays have no automatic deletion date. Turning off uploads leaves existing records in place."
+        ]
+      },
+      {
+        "title": "Vehicles and tickets",
+        "anchor": null,
+        "paragraphs": [
+          "When you scan a plate, your iPhone reads the camera view or selected photo on the device. The app sends the confirmed plate number to the [City of Syracuse ticket portal](https://mvb.syr.gov/) to check tickets when you add or refresh a vehicle. The app can refresh older results when you open Vehicles. Your phone stores the plate, state and returned ticket details, including dates, locations, amounts and status.",
+          "If you authorize **Ticket monitoring**, CurbWatch stores the plate and state with your account, checks the plate with the city about once an hour when available, and saves returned tickets and changes for alerts. The city searches by plate number alone, so results may include a different vehicle. Signing out or removing a vehicle from your phone does not stop account monitoring.",
+          "Separately, CurbWatch keeps a public municipal archive to calculate street activity. The archive includes ticket numbers, dates, locations and outcomes. It has no automatic expiration and can retain withdrawn records outside the active map. Removing private account data does not change public records."
+        ]
+      },
+      {
+        "title": "Accounts and messages",
+        "anchor": null,
+        "paragraphs": [
+          "When you sign up, we use your first and last name, email and password to create and protect your account. The server stores a password hash. Your phone keeps a session token in Keychain and the server stores a digest of that token. Sessions expire after 30 days unless revoked sooner.",
+          "Parking reminders run on your phone. For account alerts, we use your email address and, if you enable push, a device token. When delivery is enabled, Brevo delivers account email, recovery codes and ticket alerts, and Apple delivers iPhone push notifications. Ticket alert messages omit plates, locations and amounts. We retain delivery status and attempt records to manage delivery.",
+          "We use service providers for hosting, storage and message delivery. We may disclose information when required by law or to investigate abuse. We do not sell personal information or use it for targeted advertising."
+        ]
+      },
+      {
+        "title": "Your choices and deletion requests",
+        "anchor": "choices",
+        "paragraphs": [
+          "•  Change location, camera and notification permissions in iPhone Settings. In CurbWatch Settings, you can turn off Nearby streets, parking uploads and parking reminders.",
+          "•  Remove a local vehicle in Vehicles. To end recurring checks, go to **Settings → Ticket monitoring** and confirm **Stop monitoring**. This removes that plate’s monitoring record, associated tickets and notifications from the account. Your local vehicle and saved stays are separate.",
+          "•  Turn off ticket push alerts under **Settings → Account**. Signing out ends that session and leaves your local data on the device.",
+          "To request access, correction or deletion of account information, including saved parking history or your whole account, email [hello@curbwatch.io](mailto:hello@curbwatch.io) from your account address. Tell us what you want to change. Please leave out passwords, reset codes and precise locations. We may need to verify your identity.",
+          "Account records stay on the service until removed. We may retain records required by law and copies in backups until those backups rotate. Deleting server records does not erase copies on your phone. Remove local data separately, including by deleting the app. Your own device backups may contain copies."
+        ]
+      },
+      {
+        "title": "Questions and updates",
+        "anchor": null,
+        "paragraphs": [
+          "If you contact us, we use your email and the details you send to handle your request. For privacy questions, including concerns about a child’s data, contact [hello@curbwatch.io](mailto:hello@curbwatch.io). We’ll post changes here with a new date and request consent where required."
+        ]
+      }
+    ]
+  },
+  "terms": {
+    "title": "Terms and Conditions",
+    "version": "2026-12-13",
+    "date": "December 13, 2026",
+    "sections": [
+      {
+        "title": "",
+        "paragraphs": [
+          "These terms cover your use of the CurbWatch website, demo, iPhone app and services we operate. By using CurbWatch, you agree to these terms. If you don’t agree, please don’t use the service. Our [Privacy Policy](https://curbwatch.io/privacy/) explains how we handle your information."
+        ]
+      },
+      {
+        "title": "Check the signs before you park",
+        "anchor": null,
+        "paragraphs": [
+          "CurbWatch is an independent parking information service. We have no authority to permit parking, reserve a space or change a city rule. Check the signs, meters, temporary restrictions and local rules for your exact spot. Use the app only when it’s safe to do so.",
+          "The activity percentage describes how often a block had at least one ticket during comparable times in the past. It cannot predict whether you will receive a ticket. A green block or a zero reading does not mean parking is allowed. Historical counts may include tickets later dismissed or voided."
+        ]
+      },
+      {
+        "title": "Maps, timers and alerts",
+        "anchor": null,
+        "paragraphs": [
+          "The website demo uses an illustrative map, fixed examples and a sample vehicle. Its timer sends no notifications. The iPhone app is in development, and coverage and features can change.",
+          "Location estimates, street matching and city records can be inaccurate or out of date. Timers and alerts can be delayed, duplicated or missed. Starting a timer does not pay a meter, extend a parking session with the city or change a deadline. You are responsible for checking your time and moving your vehicle."
+        ]
+      },
+      {
+        "title": "Ticket checks and vehicle monitoring",
+        "anchor": null,
+        "paragraphs": [
+          "Only look up or monitor a vehicle you own or have permission to manage. Confirm the plate before running a check. Syracuse matches the plate number alone, so verify that a ticket belongs to your vehicle before acting on it.",
+          "Enrolling a plate authorizes recurring checks and related alerts until you stop monitoring. To withdraw that authorization, use **Settings → Ticket monitoring → Stop monitoring**. Signing out, deleting the app or removing a local vehicle does not stop server checks.",
+          "CurbWatch does not issue tickets, take payments or submit disputes. Confirm balances, status and deadlines with the issuing authority. For Syracuse, use the [official Municipal Violations Bureau portal](https://mvb.syr.gov/) or the city’s [dispute instructions](https://www.syr.gov/Departments/Municipal-Violations-Bureau/PVB/Dispute-a-Parking-Ticket)."
+        ]
+      },
+      {
+        "title": "Accounts and acceptable use",
+        "anchor": null,
+        "paragraphs": [
+          "You can explore the demo without an account. If you create an account, provide accurate details, keep your credentials private and let us know if you suspect unauthorized access.",
+          "Use the service lawfully. Don’t use it to track or harass someone, access another person’s account or records without permission, bypass access controls, or interfere with CurbWatch or a city’s systems. We may restrict access to address misuse, protect users or comply with legal obligations."
+        ]
+      },
+      {
+        "title": "Third parties and software rights",
+        "anchor": null,
+        "paragraphs": [
+          "City portals, map services and external websites operate under their own terms and privacy practices. Their availability and records are outside our control. Operators of independently hosted copies are responsible for their own services.",
+          "The software’s [PolyForm Noncommercial license](https://polyformproject.org/licenses/noncommercial/1.0.0/) governs use of the published source code. These terms do not change that license. Municipal data, fonts and other third-party materials remain subject to their own terms."
+        ]
+      },
+      {
+        "title": "Availability and responsibility",
+        "anchor": null,
+        "paragraphs": [
+          "To the extent permitted by law, we provide CurbWatch as available, without warranties of uninterrupted service, accuracy or fitness for a particular purpose. We do not guarantee that using the service will prevent a ticket, tow or other charge.",
+          "To the extent permitted by law, we are not responsible for parking fines, towing costs, missed deadlines or indirect losses arising from reliance on the service. Nothing in these terms limits rights or remedies that applicable law protects."
+        ]
+      },
+      {
+        "title": "Changes and contact",
+        "anchor": null,
+        "paragraphs": [
+          "We may update these terms as the service changes. We’ll post the revised terms here, update the date above and provide additional notice where required. You may stop using CurbWatch at any time. See [your privacy choices](https://curbwatch.io/privacy/#choices) for instructions on removing records or requesting account deletion.",
+          "Questions about these terms? Email [hello@curbwatch.io](mailto:hello@curbwatch.io)."
+        ]
+      }
+    ]
+  }
+}

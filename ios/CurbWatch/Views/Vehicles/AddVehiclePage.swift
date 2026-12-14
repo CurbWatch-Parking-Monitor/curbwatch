@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Add Vehicle form, a page in the panel: a car or just a plate, its plate typed or scanned
+/// The Add Vehicle form: a plate typed or scanned
 /// (checked as you type and drawn as you type it), an optional name, the plate's state (New
 /// York unless you choose another), then a ticket check with Syracuse before it can be saved.
 ///
@@ -28,13 +28,6 @@ struct AddVehiclePage: View {
             )
         } content: {
             VStack(alignment: .leading, spacing: 18) {
-                Picker("Kind", selection: $draft.kind) {
-                    Text("Car").tag(Vehicle.Kind.car)
-                    Text("Plate Only").tag(Vehicle.Kind.plate)
-                }
-                .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: draft.kind)
-
                 preview
                 fields
                 checkResult
@@ -42,7 +35,6 @@ struct AddVehiclePage: View {
                 VehicleFootnote("CurbWatch looks the plate up on the City of Syracuse's public ticket site (mvb.syr.gov). Nothing else is sent anywhere, and your plates stay on this iPhone.")
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: draft.check)
-            .animation(.smooth(duration: 0.25), value: draft.kind)
         }
         .sensoryFeedback(.success, trigger: saves)
         .sensoryFeedback(.error, trigger: saveFailures)
@@ -80,7 +72,7 @@ struct AddVehiclePage: View {
     private var preview: some View {
         let saved = draft.normalizedPlate
         let shown = saved ?? (draft.plateText.isEmpty ? "ABC1234" : String(PlateText.normalize(draft.plateText).prefix(PlateText.maxLength)))
-        return PlateCard(plate: shown, state: draft.state, kind: draft.kind)
+        return PlateCard(plate: shown, state: draft.state)
             .frame(maxWidth: 240)
             .opacity(saved == nil ? 0.45 : 1)
             .frame(maxWidth: .infinity)
@@ -107,7 +99,7 @@ struct AddVehiclePage: View {
                         .accessibilityLabel(Text("License plate"))
                         .padding(.horizontal, 14)
                         .frame(minHeight: 48)
-                        .background(.background.opacity(0.6), in: .rect(cornerRadius: 14))
+                        .background(VehicleStyle.field, in: .rect(cornerRadius: 14))
                     CircleIconButton(symbol: "camera.viewfinder", label: "Scan a plate") {
                         focus = nil
                         // The camera needs the room, and only runs at full height.
@@ -117,19 +109,16 @@ struct AddVehiclePage: View {
                 }
                 plateHint
             }
-            if draft.kind == .car {
-                VStack(alignment: .leading, spacing: 6) {
-                    FieldLabel("Name (optional)")
-                    TextField("e.g. My daily driver", text: $draft.nickname)
-                        .textInputAutocapitalization(.sentences)
-                        .submitLabel(.done)
-                        .focused($focus, equals: .name)
-                        .accessibilityLabel(Text("Name, optional"))
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48)
-                        .background(.background.opacity(0.6), in: .rect(cornerRadius: 14))
-                }
-                .transition(.opacity)
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel("Name (optional)")
+                TextField("e.g. My daily driver", text: $draft.nickname)
+                    .textInputAutocapitalization(.sentences)
+                    .submitLabel(.done)
+                    .focused($focus, equals: .name)
+                    .accessibilityLabel(Text("Name, optional"))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .background(VehicleStyle.field, in: .rect(cornerRadius: 14))
             }
             VStack(alignment: .leading, spacing: 6) {
                 // The chosen state on one line beside the label, or under it when a long name
@@ -154,15 +143,13 @@ struct AddVehiclePage: View {
             }
         }
         .padding(16)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 22))
+        .background(Color.panelCard, in: .rect(cornerRadius: 22))
     }
 
-    /// "Not set" (a car only) and the 56 states, as "New York (NY)".
+    /// "Not set" and the 56 states, as "New York (NY)".
     private var statePicker: some View {
         Picker("Plate state", selection: $draft.state) {
-            if draft.kind == .car {
-                Text("Not set").tag(PlateState?.none)
-            }
+            Text("Not set").tag(PlateState?.none)
             ForEach(PlateState.byName) { state in
                 Text(verbatim: "\(state.name) (\(state.code))").tag(Optional(state))
             }
@@ -299,7 +286,8 @@ struct AddVehiclePage: View {
             let vehicle = try draft.save(in: model.garage)
             saves += 1
             announceForVoiceOver(String(localized: "\(vehicle.plate) saved."))
-            panel.showVehicles(.vehicle(vehicle.id))
+            focus = nil
+            panel.showVehicles(.list)
         } catch {
             saveError = error.message
             saveFailures += 1
@@ -387,7 +375,7 @@ private struct ResultCard<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(14)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 20))
+        .background(Color.panelCard, in: .rect(cornerRadius: 20))
         .accessibilityElement(children: .contain)
     }
 }

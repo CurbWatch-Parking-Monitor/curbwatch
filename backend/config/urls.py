@@ -57,6 +57,7 @@ urlpatterns = [
         ),
     ),
     path("site-config.json", site.browser_config),
+    path("web-config.json", site.browser_config, {"web": True}),
     path("admin/", admin.site.urls),
     path("health/", health),
     path("api/schema/", SpectacularAPIView.as_view()),

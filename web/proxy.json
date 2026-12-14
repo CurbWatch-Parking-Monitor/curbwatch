@@ -1,5 +1,6 @@
 {
   "/api/**": { "target": "http://127.0.0.1:8086", "changeOrigin": false },
+  "/web-config.json": { "target": "http://127.0.0.1:8086" },
   "/privacy/**": { "target": "http://127.0.0.1:8086" },
   "/terms/**": { "target": "http://127.0.0.1:8086" }
 }

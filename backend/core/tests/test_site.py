@@ -77,6 +77,28 @@ class PublicSiteTests(SimpleTestCase):
                     },
                 )
 
+    def test_web_monitoring_is_public_uncached_and_separate(self):
+        web = "https://client@o1.ingest.us.sentry.io/1"
+        landing = "https://landing@example.invalid/2"
+        with patch.dict(
+            os.environ,
+            SENTRY_DSN="https://backend@o1.ingest.us.sentry.io/3",
+            SENTRY_LANDING_DSN=landing,
+            SENTRY_WEB_DSN=web,
+            SENTRY_ENVIRONMENT="production",
+            SENTRY_WEB_RELEASE="curbwatch-web@1",
+        ):
+            response = self.client.get("/web-config.json")
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(
+                response.json(),
+                {"dsn": web, "environment": "production", "release": "curbwatch-web@1"},
+            )
+            self.assertEqual(self.client.get("/site-config.json").json()["dsn"], landing)
+            for invalid in ("", "invalid", web.replace("client", "client:secret"), landing):
+                with self.subTest(dsn=invalid), patch.dict(os.environ, SENTRY_WEB_DSN=invalid):
+                    self.assertEqual(self.client.get("/web-config.json").json(), {})
+
     def test_site_does_not_replace_api_routes(self):
         self.assertEqual(self.client.get("/api/v1/unknown/").status_code, 404)
         self.assertEqual(self.client.get("/backend/config/settings.py").status_code, 404)

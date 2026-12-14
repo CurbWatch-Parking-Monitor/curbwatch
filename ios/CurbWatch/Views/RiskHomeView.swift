@@ -27,6 +27,7 @@ struct RiskHomeView: View {
     @State private var streetFocus: StreetFocus?
     @State private var railOverlay = RailOverlay()
     @State private var showsSettings = false
+    @State private var showingBugReport = false
     @State private var settingsVisible = false
     @State private var profile = ProfileStore()
     @Environment(\.scenePhase) private var scenePhase
@@ -89,8 +90,8 @@ struct RiskHomeView: View {
             // Lay out in window coordinates: the map runs edge to edge, and the
             // buttons are placed against the real screen corners.
             .ignoresSafeArea()
-            .onChange(of: screen.profileFrame, initial: true) { _, frame in
-                panel.profileFrame = frame
+            .onChange(of: screen.mapButtons, initial: true) { _, buttons in
+                panel.mapButtons = buttons
             }
             .onChange(of: summaryLimit(on: screen), initial: true) { _, limit in
                 panel.maxSummaryHeight = limit
@@ -116,9 +117,14 @@ struct RiskHomeView: View {
             WindowReader(onDetach: railOverlay.detach) { window in
                 railOverlay.attach(to: window, content: RailLayer(
                     model: model, panel: panel, overlay: railOverlay, profile: profile,
-                    settingsVisible: $settingsVisible, onLocate: locate
+                    settingsVisible: $settingsVisible, onLocate: locate, onReport: {
+                        guard !showsSettings, !showingBugReport else { return }
+                        cancelStreetFocus()
+                        railOverlay.setCovered(true)
+                        showingBugReport = true
+                    }
                 ) {
-                    guard !showsSettings else { return }
+                    guard !showsSettings, !showingBugReport else { return }
                     cancelStreetFocus()
                     railOverlay.setCovered(true)
                     setSettingsPresented(true)
@@ -147,6 +153,11 @@ struct RiskHomeView: View {
                 .onChange(of: cameraReady && panel.restingBottom > 0 && panel.trailingEdge > 0
                           && model.phase != .loading && model.phase != .locating, initial: true) { _, ready in
                     if ready { reveal.ready(.home) }
+                }
+                .sheet(isPresented: $showingBugReport, onDismiss: {
+                    railOverlay.setCovered(false)
+                }) {
+                    BugReportView()
                 }
                 .fullScreenCover(isPresented: $showsSettings, onDismiss: {
                     settingsVisible = false
@@ -273,10 +284,10 @@ struct RiskHomeView: View {
                     panel.showSection(.parked)
                 }
                 .padding(.top, narrow && collapsedRisk != nil ? 84 : 0)
-                .padding(.top, narrow ? max(screen.safe.top, 12) + 6 : screen.profileFrame.minY)
+                .padding(.top, narrow ? max(screen.safe.top, 12) + 6 : screen.mapButtons.profile.minY)
                 .padding(.leading, max(screen.safe.leading, mapInsets(on: screen).leading) + 16)
                 .padding(.trailing, narrow ? max(screen.safe.trailing, screen.column.width) + 16
-                                           : screen.window.width - screen.profileFrame.minX + 10)
+                                           : screen.window.width - screen.mapButtons.profile.minX + 10)
                 .transition(.blurReplace.combined(with: .scale(0.85, anchor: .topLeading)))
             }
         }
@@ -538,19 +549,13 @@ struct ScreenLayout {
         column == .zero ? safe.trailing + 16 : max(12, (column.width - PanelRail.width) / 2)
     }
 
-    var profileFrame: CGRect {
-        // On both Duo displays, the native navigation controls occupy a
-        // 48-point glass circle directly below the status column.
-        if column != .zero {
-            let diameter: CGFloat = 48
-            return CGRect(x: window.width - diameter - 24, y: column.height,
-                          width: diameter, height: diameter)
-        }
-        let top = safe.top + 16
-        let besideRail = top + 44 + 10 > window.height - railBottom - PanelRail.height
-        let shift = besideRail ? PanelRail.width + 10 : 0
-        return CGRect(x: window.width - railTrailing - PanelRail.width / 2 - 22 - shift,
-                      y: top, width: 44, height: 44)
+    var mapButtons: MapButtonFrames {
+        // Match the Duo's 48-point navigation controls below its status column.
+        let diameter: CGFloat = column == .zero ? 44 : 48
+        let trailing = column == .zero ? railTrailing + (PanelRail.width - diameter) / 2 : 24
+        let top = column == .zero ? safe.top + 16 : column.height
+        let profile = CGRect(x: window.width - trailing - diameter, y: top, width: diameter, height: diameter)
+        return MapButtonFrames(profile: profile, railTop: window.height - railBottom - PanelRail.height)
     }
 
     var railBottom: CGFloat { max(safe.bottom, 12) + 8 }

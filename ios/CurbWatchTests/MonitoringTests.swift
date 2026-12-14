@@ -1,5 +1,6 @@
 import Foundation
 import MarketplaceKit
+import SentrySwift
 import Testing
 @testable import CurbWatch
 
@@ -23,6 +24,16 @@ import Testing
         #expect(Environment.resolve(distributor: nil, fallback: "production") == .production)
         #expect(Environment.resolve(distributor: nil, fallback: nil) == .development)
         #expect(Environment.resolve(distributor: nil, fallback: "unknown") == .development)
+    }
+
+    @Test func bugReportsOnlyAskForADescription() {
+        let form = SentryUserFeedbackFormConfiguration()
+        form.enableScreenshot = true
+        Monitoring.configureBugReport(form)
+        #expect(!form.useSentryUser)
+        #expect(!form.showName)
+        #expect(!form.showEmail)
+        #expect(!form.enableScreenshot)
     }
 
     @Test func operationNamesExcludeIdentifiers() {

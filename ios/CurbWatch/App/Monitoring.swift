@@ -91,6 +91,16 @@ enum Monitoring {
         if environment.allowsReplay { SentrySDK.replay.pauseTouchTracking() }
     }
 
+    static func configureBugReport(_ form: SentryUserFeedbackFormConfiguration) {
+        form.formTitle = String(localized: "Report a bug")
+        form.messagePlaceholder = String(localized: "What happened? What did you expect? Leave out plates, ticket numbers and personal details.")
+        form.submitButtonLabel = String(localized: "Send report")
+        form.useSentryUser = false
+        form.showName = false
+        form.showEmail = false
+        form.enableScreenshot = false
+    }
+
     static func operation(for url: URL?) -> String {
         // Never use dynamic segments (vehicle IDs, street identifiers) as span names.
         switch url?.pathComponents.dropFirst(3).first {

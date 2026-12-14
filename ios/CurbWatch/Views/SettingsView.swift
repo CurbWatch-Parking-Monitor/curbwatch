@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     let model: RiskModel
     let profile: ProfileStore
+    @State private var showingBugReport = false
     @Binding var appearance: MapAppearance
     @AppStorage("preferredPreviewPlan") private var preferred: PreviewPlan?
     @Binding var visible: Bool
@@ -95,6 +96,9 @@ struct SettingsView: View {
                         }
                         .padding(.vertical, 2)
                     }
+                    Button("Report a bug", systemImage: "ladybug") {
+                        showingBugReport = true
+                    }
                 }
 
                 Section {
@@ -135,6 +139,7 @@ struct SettingsView: View {
             }
             .scrollBounceBehavior(.always, axes: .vertical)
             .navigationTitle("Settings")
+            .sheet(isPresented: $showingBugReport) { BugReportView() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     // A native toolbar item shares the Duo's status-column slot

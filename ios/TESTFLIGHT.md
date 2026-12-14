@@ -5,7 +5,7 @@ Publish a **stable GitHub Release** for a tag such as `v0.5.0` on a commit from
 A tag push alone, a prerelease, a draft, a manual workflow run and a release edit
 do not upload builds. Use a new version for each release.
 
-GitHub runs the offline tests, simulator tests and unsigned Release build first.
+GitHub runs the offline and simulator tests before signing the Release archive.
 Only the upload job uses the `ios-testflight` environment. The app version comes
 from the tag without `v`. The build number is the iOS workflow run number and
 attempt, for example `17.2` on the second attempt of run 17. Check the run summary
@@ -38,7 +38,7 @@ After fixing a failed upload, re-run the failed job from that release run.
 ## GitHub environment
 
 A repo admin should add these **environment secrets** under
-[Settings → Environments](https://github.com/DEADSEC-SECURITY/curbwatch/settings/environments)
+[Settings → Environments](https://github.com/CurbWatch-Parking-Monitor/curbwatch/settings/environments)
 → **ios-testflight**. Use a secure password manager or enter the values directly.
 Keep the environment restricted to tags matching `v*.*.*`. Only trusted release
 maintainers should have permission to create those tags or change release workflows.

@@ -179,8 +179,16 @@ class RunHistory(TestCase):
         def check_running():
             self.assertEqual(TaskRun.objects.get().state, "running")
 
-        with patch("core.tasks.maintain_archive", side_effect=check_running):
+        with (
+            patch("core.tasks.maintain_archive", side_effect=check_running),
+            patch("core.monitoring.sentry_sdk.metrics.count") as metric,
+        ):
             result = maintain_partitions.apply()
+        metric.assert_called_once_with(
+            "curbwatch.tasks.completed",
+            1,
+            attributes={"task": "core.tasks.maintain_partitions", "outcome": "success"},
+        )
         run = TaskRun.objects.get(task_id=result.id)
         self.assertEqual(run.state, "success")
         self.assertIsNotNone(run.finished_at)

@@ -1,3 +1,4 @@
+import SentrySwift
 import SwiftUI
 
 @main
@@ -7,6 +8,10 @@ struct CurbWatchApp: App {
     @AppStorage("offlineGuest") private var guest = false
     private let account = MobileAccount.shared
 
+    init() {
+        Monitoring.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -14,6 +19,7 @@ struct CurbWatchApp: App {
                     RiskHomeView()
                 } else {
                     NavigationStack { AccountView(continueAsGuest: { guest = true }) }
+                        .sentryReplayMask()
                 }
             }
             .onChange(of: account.signedIn) { _, signedIn in

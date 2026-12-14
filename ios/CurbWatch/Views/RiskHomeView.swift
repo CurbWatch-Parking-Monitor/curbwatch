@@ -1,4 +1,5 @@
 import MapKit
+import SentrySwift
 import SwiftUI
 
 /// The main screen: a full-screen map with the panel over it.
@@ -46,6 +47,7 @@ struct RiskHomeView: View {
                 }
                 .gesture(ObserveTouch(action: cancelStreetFocus))
                 .safeAreaPadding(insets)
+                .sentryReplayMask()
                 // During a fold, the window, status area and sheet update in
                 // separate passes. Don't cross-fade the map through those
                 // intermediate layouts. Camera moves keep their own animation.
@@ -128,6 +130,7 @@ struct RiskHomeView: View {
                                  visible: $settingsVisible) {
                         setSettingsPresented(false)
                     }
+                    .sentryReplayMask()
                     .presentationBackground(.clear)
                 }
         }

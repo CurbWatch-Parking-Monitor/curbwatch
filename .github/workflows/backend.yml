@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['backend/**', 'compose.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
+    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
   pull_request:
-    paths: ['backend/**', 'compose.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
+    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check website monitoring environments
+        run: node --test tests/landing-monitoring.test.cjs
       - name: Test the Compose stack with isolated fixtures
         run: |
           python3 backend/bootstrap.py

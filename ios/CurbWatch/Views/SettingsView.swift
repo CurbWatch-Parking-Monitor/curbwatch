@@ -196,6 +196,7 @@ private struct DataDetails: View {
             Section("Vehicles") {
                 Text("Vehicles stay on this device unless enrolled in account monitoring. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")
             }
+            LegalLinks()
         }
         .scrollBounceBehavior(.always, axes: .vertical)
         .navigationTitle("Data & privacy")

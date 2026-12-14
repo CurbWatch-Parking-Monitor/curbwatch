@@ -1,0 +1,83 @@
+import os
+from unittest.mock import patch
+from urllib.parse import urljoin
+
+from django.test import SimpleTestCase
+
+
+class PublicSiteTests(SimpleTestCase):
+    def test_pages_without_an_account(self):
+        for path, heading in [
+            ("/", "Know the block"),
+            ("/privacy/", "Privacy Policy"),
+            ("/terms/", "Terms and Conditions"),
+        ]:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"].split(";")[0], "text/html")
+                html = b"".join(response.streaming_content).decode()
+                self.assertIn(f"<h1>{heading}", html)
+                self.assertIn("monitoring.js", html)
+                self.assertIn("privacy/index.html", html)
+                self.assertIn("terms/index.html", html)
+                if path != "/":
+                    self.assertIn("mailto:hello@curbwatch.io", html)
+
+    def test_static_links_and_assets(self):
+        # The same relative links work on disk and through WhiteNoise.
+        for page in ("", "privacy/", "terms/"):
+            with self.subTest(page=page):
+                url = f"/{page}index.html"
+                response = self.client.get(url)
+                self.assertIn(response.status_code, (301, 302))
+                self.assertEqual(urljoin(url, response["Location"]), f"/{page}")
+        for asset in (
+            "style.css",
+            "theme.js",
+            "demo.js",
+            "monitoring.js",
+            "logo.svg",
+            "fonts/inter.woff2",
+        ):
+            with self.subTest(asset=asset):
+                self.assertEqual(self.client.head(f"/{asset}").status_code, 200)
+
+    @patch.dict(os.environ, {"SENTRY_DSN": "server-only", "SENTRY_AUTH_TOKEN": "private"})
+    def test_browser_monitoring_only_exposes_public_settings(self):
+        for invalid in ("", "invalid", "https://public:secret@example.invalid/1"):
+            with patch.dict(os.environ, SENTRY_LANDING_DSN=invalid):
+                self.assertEqual(self.client.get("/site-config.json").json(), {})
+
+        dsn = "https://public@example.invalid/1"
+        with patch.dict(
+            os.environ,
+            SENTRY_LANDING_DSN=dsn,
+            SENTRY_ENVIRONMENT="development",
+            SENTRY_LANDING_RELEASE="",
+        ):
+            response = self.client.get("/site-config.json")
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(
+                response.json(),
+                {
+                    "dsn": dsn,
+                    "environment": "development",
+                },
+            )
+            with patch.dict(
+                os.environ, SENTRY_ENVIRONMENT="production", SENTRY_LANDING_RELEASE="web@1"
+            ):
+                self.assertEqual(
+                    self.client.get("/site-config.json").json(),
+                    {
+                        "dsn": dsn,
+                        "environment": "production",
+                        "release": "web@1",
+                    },
+                )
+
+    def test_site_does_not_replace_api_routes(self):
+        self.assertEqual(self.client.get("/api/v1/unknown/").status_code, 404)
+        self.assertEqual(self.client.get("/backend/config/settings.py").status_code, 404)
+        self.assertEqual(self.client.get("/admin/").status_code, 302)

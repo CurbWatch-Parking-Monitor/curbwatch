@@ -14,6 +14,24 @@ Bootstrap refuses to overwrite an existing .env. Protect this file and back it u
 
 The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and seeds Syracuse from the bundled iOS map only if the city is missing. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
 
+## Public website
+
+WhiteNoise serves the public landing page at `/`, the privacy policy at `/privacy/` and the terms at `/terms/` without a sign-in or database query. After starting Compose, open [the local site](http://127.0.0.1:8086/). Only put public assets in `landing/`. When adding a file, include it in `backend/Dockerfile.dockerignore` and rebuild the image.
+
+The iPhone app opens both documents on the same HTTPS origin as the mobile API. Make sure the reverse proxy forwards the two document paths and site assets. Keep the admin route restricted. To host the site separately, serve the contents of `landing/` with directory indexes and keep the legal URLs on the API origin reachable.
+
+The included text describes the CurbWatch service. Before publication, review it against the operator’s identity, contact address, enabled providers, retention practices and deletion process. Update it for any independently operated service.
+
+### Browser monitoring
+
+Set `SENTRY_LANDING_DSN` to the **curbwatch-landing** public HTTPS client DSN in the ignored root `.env` or your deployment environment. Leave it empty to disable monitoring. Optionally set `SENTRY_LANDING_RELEASE` to the deployed version. Recreate the API container after changes with `docker compose up -d --no-deps api`. A separate ignored file can be loaded with `docker compose --env-file .env --env-file .env.landing up -d --no-deps api`.
+
+The browser reports `production` on `curbwatch.io`, `www.curbwatch.io` and `api.curbwatch.io`. Localhost, loopback, private IPv4 addresses and `.local` hosts always report `development`. Other hosts default to `development` unless you set `SENTRY_ENVIRONMENT=production`. Only development gets the fallback release `curbwatch-landing@local`.
+
+The browser reads public configuration from `/site-config.json`. Never supply an auth token, secret key or backend DSN. Standalone static hosting needs to provide the same JSON alongside `monitoring.js` to enable reporting. Direct file previews skip monitoring. If you use a content security policy, allow scripts from `https://browser.sentry-cdn.com` and connections to the landing DSN’s ingest origin.
+
+All traces are sampled. The site reports JavaScript errors, page performance and named interactions. Filter `ui.action` spans by `source` to distinguish visitor actions from the simulated phone taps. Production error messages are filtered. Session Replay and console capture are off. Run the demo and check the development environment in Sentry before enabling production.
+
 ## Server setup
 
 - Only the API binds to the host at 127.0.0.1 on PORT (default 8086). Add your hostname to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.

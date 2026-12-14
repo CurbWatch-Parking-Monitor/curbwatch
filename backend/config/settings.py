@@ -13,6 +13,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 ROOT_URLCONF = "config.urls"
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "static"
+# Only the standalone web assets belong here. Keep /static/ for Django admin.
+WHITENOISE_ROOT = BASE_DIR.parent / "landing"
+WHITENOISE_INDEX_FILE = "index.html"
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 INSTALLED_APPS = [

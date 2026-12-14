@@ -4,7 +4,7 @@ from django.http import JsonResponse
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView
 
-from core import accounts, devices, nearby, private, public, recovery
+from core import accounts, devices, nearby, private, public, recovery, site
 
 
 def health(request):
@@ -36,6 +36,7 @@ api = [
     path("notifications/<int:pk>/read/", private.ReadNotification.as_view()),
 ]
 urlpatterns = [
+    path("site-config.json", site.browser_config),
     path("admin/", admin.site.urls),
     path("health/", health),
     path("api/schema/", SpectacularAPIView.as_view()),

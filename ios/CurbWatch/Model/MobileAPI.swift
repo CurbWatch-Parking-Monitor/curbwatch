@@ -10,6 +10,8 @@ private final class MobileRedirectPolicy: NSObject, URLSessionTaskDelegate, Send
 
 struct MobileAPI: Sendable {
     static let base = URL(string: "https://api.curbwatch.io/api/v1/")!
+    static let privacyURL = URL(string: "/privacy/", relativeTo: base)!.absoluteURL
+    static let termsURL = URL(string: "/terms/", relativeTo: base)!.absoluteURL
     static let shared = MobileAPI()
     private let session: URLSession
 

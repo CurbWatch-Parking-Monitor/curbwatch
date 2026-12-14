@@ -110,7 +110,7 @@ A chance of 0.25 means at least one ticket occurred on that block during the win
 
 ## Saved parking
 
-**POST parking/** saves a stay for the signed-in account only after explicit consent. Show what is being saved and how long it is retained before enabling upload. The client generates one UUID per stay. block_key is optional. location_source is gps, blockCenter or unknown.
+**POST parking/** saves a stay for the signed-in account. Explain what is saved and how long it is retained before the driver taps **I Parked Here**. This action saves to the account automatically. Send `consent: true` with that save and subsequent updates. The client generates one UUID per stay and reuses it for retries. block_key is optional. location_source is gps, blockCenter or unknown.
 
 ~~~json
 {

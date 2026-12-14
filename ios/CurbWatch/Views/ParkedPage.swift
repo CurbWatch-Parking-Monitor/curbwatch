@@ -32,10 +32,11 @@ struct ParkedPage: View {
             header(outlook: outlook)
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                if model.parking.historyUnavailable {
-                    Text("Couldn’t confirm the save. Reload your account in Settings and try again.")
+                if let notice = model.parking.saveNotice {
+                    Text(notice)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.secondary)
+                    Button("Reload parking") { Task { await model.reloadAccount() } }
                 }
                 // As tall as the risk page's summary, so the panel keeps its size when
                 // you switch pages and the summary's last row meets the rail's foot.
@@ -100,7 +101,7 @@ struct ParkedPage: View {
         } else if model.focusedBlock != nil && model.parking.session == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
-                Text("Saving a spot sends its location and times to your CurbWatch account. Ending a timer clears the pin and keeps the history.")
+                Text("Your spot and times are saved to your account and this iPhone. Ending a timer clears the pin. Your history has no automatic deletion date.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

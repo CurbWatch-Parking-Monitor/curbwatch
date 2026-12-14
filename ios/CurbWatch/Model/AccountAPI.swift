@@ -83,7 +83,7 @@ enum AccountError: LocalizedError {
     }
 }
 
-/// Local parking and plate data stay on the device.
+/// Account authentication and session management.
 struct AccountAPI: Sendable {
     private static let base = URL(string: "https://api.curbwatch.io/api/v1/auth/")!
     private static let client: URLSession = {

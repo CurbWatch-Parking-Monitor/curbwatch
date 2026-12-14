@@ -13,6 +13,7 @@ final class TicketPush {
     private(set) var state: State = .off
     private(set) var testing = false
     private(set) var testMessage: String?
+    private static let unavailable = "The server isn’t accepting ticket alerts right now. Try again later."
 
     private var session: String?
     private var preference = ""
@@ -135,7 +136,7 @@ final class TicketPush {
                 } else if enabled, state != .denied {
                     switch (error as? MobileAPI.Failure)?.status {
                     case 409: state = .failed("Push alerts aren’t available for this build of CurbWatch.")
-                    case 503: state = .failed("Ticket monitoring or Apple push alerts are unavailable on the server.")
+                    case 503: state = .failed(Self.unavailable)
                     default: state = .failed("Couldn’t register for ticket alerts. Check your connection and try again.")
                     }
                 }
@@ -157,7 +158,8 @@ final class TicketPush {
         } catch {
             guard self.session == session, state == .registered else { return }
             switch (error as? MobileAPI.Failure)?.status {
-            case 409, 503: state = .failed("Push alerts are unavailable. Retry registration.")
+            case 409: state = .failed("Retry registration to receive alerts on this iPhone.")
+            case 503: state = .failed(Self.unavailable)
             case 429: testMessage = "Wait a minute before sending another test."
             default: testMessage = "Couldn’t queue the test. Try again later."
             }

@@ -106,6 +106,7 @@ final class RiskModel {
             return
         }
         let token = generation
+        let parkingRevision = parking.revision
         accountError = nil
         loadingAccount = true
         defer { if generation == token { loadingAccount = false } }
@@ -117,8 +118,8 @@ final class RiskModel {
             profile.restore(prefs.contact)
             mapAppearance = prefs.classic == true ? .classic : .curbWatch
             preferredPlan = prefs.plan.flatMap { PreviewPlan(rawValue: $0.lowercased()) }
-            if initial || !parking.writing {
-                parking.restore(data.current, preferences: prefs)
+            if initial || (!parking.writing && parkingRevision == parking.revision) {
+                parking.restore(data.current, preferences: prefs, owner: owner)
                 if parking.alerts == .allowed { scheduleParkingReminders() }
             }
             useNearby(prefs.nearby ?? false, persist: false)
@@ -313,6 +314,7 @@ final class RiskModel {
     }
 
     func resumeParking() async {
+        parking.retryPending()
         parking.dismissOldPin()
         location.resumeIfAuthorized()
         if location.authorization != .allowed {

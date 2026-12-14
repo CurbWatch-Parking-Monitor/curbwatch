@@ -33,44 +33,45 @@ class NearbyResult(serializers.Serializer):
     snapshot = serializers.DictField(allow_null=True)
 
 
+def map_blocks():
+    return Block.objects.select_related("city").only(
+        "key",
+        "street",
+        "number",
+        "geometry",
+        "tickets",
+        "slots",
+        "map_details",
+        "city__name",
+        "city__timezone",
+        "city__coverage_start",
+        "city__coverage_end",
+        "city__weeks",
+        "city__revision",
+        "city__summary",
+    )
+
+
 def local_blocks(latitude, longitude, radius_m):
     point = Point(longitude, latitude, srid=4326)
     candidates = (
-        Block.objects.filter(geometry__dwithin=(point, D(m=radius_m)))
+        map_blocks()
+        .filter(geometry__dwithin=(point, D(m=radius_m)))
         .annotate(distance=Distance("geometry", point))
         .order_by("distance", "key")
     )
     # Resolve city and fetch geometry in a single statement, across a single revision.
     closest = Subquery(candidates.values("city_id")[:1])
-    return (
-        candidates.filter(city_id=closest)
-        .select_related("city")
-        .only(
-            "key",
-            "street",
-            "number",
-            "geometry",
-            "tickets",
-            "slots",
-            "map_details",
-            "city__name",
-            "city__timezone",
-            "city__coverage_start",
-            "city__coverage_end",
-            "city__weeks",
-            "city__revision",
-            "city__summary",
-        )[: LIMIT + 1]
-    )
+    return candidates.filter(city_id=closest)[: LIMIT + 1]
 
 
-def encode_nearby(blocks):
+def encode_blocks(blocks):
     if not blocks:
         return dict(code=None, revision=None, snapshot=None, truncated=False)
     city = blocks[0].city
     names = list(city.summary["categories"])
     by_street = {}
-    for b in blocks[:LIMIT]:
+    for b in blocks:
         details = b.map_details
         entry = {
             "key": b.key,
@@ -99,9 +100,11 @@ def encode_nearby(blocks):
         categories=names,
         streets=streets,
     )
-    return dict(
-        code=city.code, revision=city.revision, snapshot=snapshot, truncated=len(blocks) > LIMIT
-    )
+    return dict(code=city.code, revision=city.revision, snapshot=snapshot, truncated=False)
+
+
+def encode_nearby(blocks):
+    return encode_blocks(blocks[:LIMIT]) | {"truncated": len(blocks) > LIMIT}
 
 
 class Nearby(Public, APIView):

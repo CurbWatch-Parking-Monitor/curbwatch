@@ -7,6 +7,9 @@
   @if (city) {
     <cw-map
       [city]="city"
+      [allowRequests]="online && !(tab === 'parked' && stay && !stayBlock)"
+      [loaded]="neighborhood?.loaded"
+      (viewportChange)="viewport($event)"
       [cities]="places"
       (chooseCity)="startCity($event)"
       (overviewChange)="setOverview($event)"

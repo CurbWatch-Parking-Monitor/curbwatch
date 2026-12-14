@@ -9,6 +9,57 @@ export const north = (lat: number) => Math.asinh(Math.tan(lat * rad)) / rad;
 export const latitude = (y: number) => Math.atan(Math.sinh(y * rad)) / rad;
 export const scaleAt = (zoom: number) => (512 * 2 ** zoom) / 360;
 
+export type Bounds = {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+};
+
+// Round outwards at the same precision as nearby searches. A little extra
+// coverage keeps small pans and resizes within the last response.
+export function viewBounds(
+  [lng, lat]: Point,
+  zoom: number,
+  width: number,
+  height: number,
+  padding = 0,
+): Bounds {
+  const dx = (width / 2 + padding) / scaleAt(zoom);
+  const dy = (height / 2 + padding) / scaleAt(zoom);
+  const cy = north(lat);
+  return {
+    west: Math.floor((lng - dx) * 1000) / 1000,
+    south: Math.floor(latitude(cy - dy) * 1000) / 1000,
+    east: Math.ceil((lng + dx) * 1000) / 1000,
+    north: Math.ceil(latitude(cy + dy) * 1000) / 1000,
+  };
+}
+
+export function contains(outer: Bounds, inner: Bounds) {
+  return (
+    outer.west <= inner.west &&
+    outer.east >= inner.east &&
+    outer.south <= inner.south &&
+    outer.north >= inner.north
+  );
+}
+
+// Each request stays below the API's 0.08 degree span in both directions.
+export function splitView(bounds: Bounds) {
+  const parts: Bounds[] = [];
+  for (let west = bounds.west; west < bounds.east;) {
+    const east = Math.min(bounds.east, +(west + 0.06).toFixed(3));
+    for (let south = bounds.south; south < bounds.north;) {
+      const north = Math.min(bounds.north, +(south + 0.06).toFixed(3));
+      parts.push({ west, south, east, north });
+      south = north;
+    }
+    west = east;
+  }
+  return parts;
+}
+
 const cities = Object.values(places).map(({ point }) => point);
 const west = Math.min(...cities.map(([x]) => x));
 const east = Math.max(...cities.map(([x]) => x));
@@ -117,18 +168,26 @@ export class Region {
     stroke("river", dark ? "#28506a" : "#98caec", 1.3);
     stroke("road", dark ? "#39414a" : "#dfdccf", Math.min(1.5, zoom / 10));
     stroke("highway", dark ? "#585f69" : "#fff", 1.9);
-    if (zoom >= 10) {
-      g.save();
-      g.scale(0.1, 0.1);
-      stroke(
-        "street",
-        dark ? "#545e6b" : "#cfcbbf",
-        10 * Math.max(0.4, 15 * 2 ** (zoom - 16)),
-      );
-      g.restore();
-    }
     if (zoom < 10) g.setLineDash([5 / px, 3 / px]);
     stroke("border", dark ? "#868797" : "#9a999f", 1.15);
+    g.restore();
+    if (zoom >= 10) this.drawStreets(g, x, y, zoom, dark);
+  }
+
+  drawStreets(
+    g: CanvasRenderingContext2D,
+    x: (lng: number) => number,
+    y: (lat: number) => number,
+    zoom: number,
+    dark: boolean,
+  ) {
+    const px = scaleAt(zoom) / 10000;
+    g.save();
+    g.translate(x(-76), y(41));
+    g.scale(px, px);
+    g.strokeStyle = dark ? "#545e6b" : "#cfcbbf";
+    g.lineWidth = Math.min(5, Math.max(0.4, 15 * 2 ** (zoom - 16))) / px;
+    g.stroke(this.paths.street);
     g.restore();
   }
 }

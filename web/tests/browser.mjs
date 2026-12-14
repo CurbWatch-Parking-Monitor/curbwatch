@@ -72,26 +72,57 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (path === "/api/v1/web/parking/")
       return res.end(JSON.stringify({ results: [], next: null }));
-    if (path === "/api/v1/web/streets/nearby/") {
+    const viewport = path === "/api/v1/web/streets/viewport/";
+    if (viewport || path === "/api/v1/web/streets/nearby/") {
       assert.equal(req.method, "POST");
       let body = "";
       for await (const chunk of req) body += chunk;
-      const { longitude: x, latitude: y } = JSON.parse(body);
-      areaRequests.push([x, y]);
-      const code = [DC, NYC].find(
-        (id) => places[id].point[0] === x && places[id].point[1] === y,
-      );
-      assert.ok(code, "Only request a city center after selection");
+      const request = JSON.parse(body);
+      const code = viewport
+        ? request.code
+        : [DC, NYC].find(
+            (id) =>
+              places[id].point[0] === request.longitude &&
+              places[id].point[1] === request.latitude,
+          );
+      assert.ok([DC, NYC].includes(code));
+      const [x, y] = places[code].point;
+      if (!viewport) areaRequests.push([x, y]);
       const block = {
+        key: "center",
         block: 100,
         from: "First",
         to: "Second",
         tickets: 1,
         lines: [[x - 0.001, y, x + 0.001, y]],
       };
+      // More than 200 closer blocks used to hide activity at both edges.
+      const blocks = [block];
+      if (viewport) {
+        for (const side of [-1, 1]) {
+          const lon = x + side * 0.035;
+          if (lon < request.west || lon > request.east) continue;
+          blocks.push({
+            ...block,
+            key: "edge" + side,
+            block: 200 + side,
+            lines: [[lon, y - 0.002, lon, y + 0.002]],
+          });
+        }
+        for (let i = 0; i < 210; i++) {
+          const lat = y + 0.001 + i / 50000;
+          blocks.push({
+            ...block,
+            key: "inner" + i,
+            block: 300 + i,
+            lines: [[x - 0.001, lat, x + 0.001, lat]],
+          });
+        }
+      }
       return res.end(
         JSON.stringify({
           code,
+          revision: "test-revision",
           truncated: false,
           snapshot: {
             city: places[code].name,
@@ -100,9 +131,7 @@ const server = createServer(async (req, res) => {
             coverageEnd: "2026-12-09",
             attribution: "Test data",
             categories: [],
-            streets: [
-              { name: code === DC ? "10th St NW" : "W 40 St", blocks: [block] },
-            ],
+            streets: [{ name: code === DC ? "10th St NW" : "W 40 St", blocks }],
           },
         }),
       );
@@ -509,6 +538,38 @@ try {
         .locator(".eyebrow")
         .filter({ hasText: places[id].name })
         .waitFor();
+      if (id === DC) {
+        await page.setViewportSize({ width: 2519, height: 1380 });
+        await page.waitForFunction(
+          () => document.querySelector("cw-map>canvas").width === innerWidth,
+        );
+        await map.focus();
+        for (let n = 0; n < 2; n++) {
+          await page.keyboard.press("-");
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+        }
+        await page.waitForFunction(() => {
+          const canvas = document.querySelector("cw-map>canvas");
+          const g = canvas.getContext("2d");
+          return [0.08, 0.82].every((f) => {
+            const pixels = g.getImageData(
+              canvas.width * f,
+              canvas.height / 2 - 50,
+              260,
+              50,
+            ).data;
+            for (let i = 0; i < pixels.length; i += 4)
+              if (
+                pixels[i + 1] > pixels[i] + 30 &&
+                pixels[i + 1] > pixels[i + 2] + 5
+              )
+                return true;
+            return false;
+          });
+        });
+        assert.match(await page.locator(".blade").innerText(), /10th St NW/i);
+        await shot("dc-zoom-out");
+      }
     }
     assert.deepEqual(areaRequests, [places[DC].point, places[NYC].point]);
     await page.setViewportSize({ width: 390, height: 844 });

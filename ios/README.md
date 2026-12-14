@@ -38,6 +38,12 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 ```
 
+## TestFlight releases
+
+A published stable GitHub Release for a `vX.Y.Z` tag on main runs the iOS checks and uploads
+the signed build for internal testers. Public submission and release are manual.
+See [TestFlight setup and release steps](TESTFLIGHT.md).
+
 ## Account and map integration
 
 Start with AccountView for sign-in, signup and password reset. The app keeps a session token in Keychain and restores the profile on foreground. Continue offline skips account setup. Settings → Account lets you return, sign out, and opt into ticket push. Local profile edits stay on the phone. Settings offers opt-in account storage for new parking records. Pending uploads are scoped to the original account and retry on foreground. Signing out revokes the session and leaves local records intact.

@@ -48,3 +48,9 @@ frontend/public/licenses/
 sentry.properties
 *.xcarchive/
 *.dSYM/
+
+# Apple signing and upload credentials
+*.p8
+*.p12
+*.mobileprovision
+*.ipa

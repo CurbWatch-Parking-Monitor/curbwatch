@@ -7,6 +7,8 @@ on:
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
+  release:
+    types: [published]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,21 +18,34 @@ concurrency:
 
 jobs:
   snapshot:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       ios: ${{ steps.changes.outputs.ios }}
+      version: ${{ steps.changes.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'release' && '0' || '2' }}
       # Keep check names available on every PR without scheduling a Mac for unrelated changes.
-      - name: Check the PR merge commit against its base
+      - name: Check iOS changes or validate the release tag
         id: changes
         shell: bash
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            number='(0|[1-9][0-9]*)'
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v$number[.]$number[.]$number$ ]]; then
+              echo "Skipping TestFlight for a non-version tag."
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Release commit must be on main."
+              exit 1
+            fi
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             changed=$(git diff --name-only HEAD^1 HEAD -- ios/ .github/workflows/ios.yml)
             if [[ -z "$changed" ]]; then
               echo "No iOS changes."
@@ -38,7 +53,7 @@ jobs:
             fi
           fi
           echo "ios=true" >> "$GITHUB_OUTPUT"
-      - name: Test the offline snapshot and its builder
+      - name: Run offline iOS tooling tests
         if: steps.changes.outputs.ios == 'true'
         run: python3 -m unittest discover -s ios/Tools -v
 
@@ -86,3 +101,29 @@ jobs:
           xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
             -configuration Release -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO -quiet
+
+  testflight:
+    needs: [snapshot, simulator]
+    if: github.event_name == 'release' && !github.event.release.prerelease && needs.snapshot.outputs.version != ''
+    runs-on: xcode-27
+    environment: ios-testflight
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Sign and upload to App Store Connect for internal TestFlight
+        working-directory: ios
+        env:
+          VERSION: ${{ needs.snapshot.outputs.version }}
+          BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          python3 Tools/upload_testflight.py
+          echo "Uploaded CurbWatch $VERSION ($BUILD). Check processing and internal distribution in TestFlight." >> "$GITHUB_STEP_SUMMARY"

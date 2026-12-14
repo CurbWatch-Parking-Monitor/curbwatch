@@ -20,9 +20,16 @@ To run on your own iPhone, choose your team under Signing & Capabilities.
 
 ## Pull request checks
 
-For changes to `ios/` or its workflow, GitHub Actions tests the bundled risk data and snapshot
-builder offline, runs the shared CurbWatch scheme with coverage, then builds an unsigned Release
-for iPhone. The same checks run on relevant pushes to main, merge groups and manual runs.
+Linux runs the offline tests on PRs that change iOS files or the iOS workflow.
+Markdown-only changes skip these tests. To request simulator coverage and an
+unsigned Release build on a Mac, mark a draft PR **Ready for review** or add
+the `run-ios` label to a non-draft PR. For a PR opened directly for review,
+use the label. A new commit cancels stale checks and runs Linux tests only.
+Remove and reapply the label to test the updated commit.
+
+Merging to main does not repeat the checks. The merge queue tests relevant
+changes, and **Actions → iOS → Run workflow** requests a full check on demand.
+Stable releases run simulator tests before building the signed archive.
 A simulator run with no passing tests fails. The job summary reports test counts and the
 `CurbWatch.xcresult` artifact retains results and coverage for seven days.
 

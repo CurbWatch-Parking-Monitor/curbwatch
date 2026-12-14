@@ -1,37 +1,39 @@
 name: iOS
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
   merge_group:
-  push:
-    branches: [main]
-    paths:
-      - 'ios/**'
-      - '.github/workflows/ios.yml'
   release:
     types: [published]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ios-${{ github.event_name }}-${{ github.ref }}
+  # Unrelated labels must not cancel a requested simulator run.
+  group: ios-${{ github.event_name }}-${{ github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name != 'run-ios' && 'other-label' || 'checks' }}
   cancel-in-progress: true
 
 jobs:
   snapshot:
-    if: github.event_name != 'release' || !github.event.release.prerelease
+    if: |
+      (github.event_name != 'release' || !github.event.release.prerelease) &&
+      (github.event.action != 'labeled' || github.event.label.name == 'run-ios')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      ios: ${{ steps.changes.outputs.ios }}
+      mac: ${{ steps.changes.outputs.mac }}
       version: ${{ steps.changes.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'release' && '0' || '2' }}
+          fetch-depth: ${{ (github.event_name == 'release' || github.event_name == 'merge_group') && '0' || '2' }}
       # Keep check names available on every PR without scheduling a Mac for unrelated changes.
       - name: Check iOS changes or validate the release tag
         id: changes
+        env:
+          MERGE_BASE: ${{ github.event.merge_group.base_sha }}
+          REQUEST_MAC: ${{ !github.event.pull_request.draft && (github.event.action == 'ready_for_review' || github.event.action == 'labeled') }}
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
@@ -45,21 +47,30 @@ jobs:
               exit 1
             fi
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            changed=$(git diff --name-only HEAD^1 HEAD -- ios/ .github/workflows/ios.yml)
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            base=HEAD^1
+            if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+              base="${MERGE_BASE:?Missing merge group base}"
+            fi
+            changed=$(git diff --name-only "$base" HEAD -- ios/ .github/workflows/ios.yml ':(glob,exclude)ios/**/*.md')
             if [[ -z "$changed" ]]; then
               echo "No iOS changes."
               exit 0
             fi
           fi
           echo "ios=true" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || "$REQUEST_MAC" == true ]]; then
+            echo "mac=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Linux checks only. Mark ready for review or apply run-ios to request a Mac." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Run offline iOS tooling tests
         if: steps.changes.outputs.ios == 'true'
         run: python3 -m unittest discover -s ios/Tools -v
 
   simulator:
     needs: snapshot
-    if: needs.snapshot.outputs.ios == 'true'
+    if: needs.snapshot.outputs.mac == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     defaults:
@@ -96,7 +107,9 @@ jobs:
           path: ${{ runner.temp }}/CurbWatch.xcresult
           retention-days: 7
           if-no-files-found: error
+      # TestFlight builds the signed Release archive on the next job.
       - name: Build Release for iPhone without signing
+        if: github.event_name != 'release'
         run: |
           xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
             -configuration Release -destination 'generic/platform=iOS' \

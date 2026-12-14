@@ -137,11 +137,16 @@ final class AccountSession {
             if grant?.token == current.token { invalidate() }
             throw AccountError.unauthorized
         }
-        // Only the authenticated endpoint's 204 confirms deletion. Device-only
-        // records are shared across logins and have no account owner.
+        // Remove only the confirmed account's phone copy. Earlier shared files
+        // cannot safely be attributed to this driver.
         guard grant?.token == current.token else { return }
         grant = nil
         message = nil
+        do {
+            try AccountParking.erase(owner: current.user.id)
+        } catch {
+            message = "Your account was deleted. Couldn’t remove its parking copy from this iPhone."
+        }
         do {
             try vault.store(nil)
         } catch {

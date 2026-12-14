@@ -118,6 +118,26 @@ import UserNotifications
         #expect(!reopened.enabled && reopened.state == .off)
     }
 
+    @Test func registrationRecoversWhenServerEnablesApplePush() async {
+        let phone = Phone()
+        defer { phone.defaults.removePersistentDomain(forName: phone.suite) }
+        let push = phone.client()
+        push.restore(grant)
+        phone.failure = 503
+        await push.update(true)
+        await push.register(Data(repeating: 0x4a, count: 32))
+        guard case .failed = push.state else { Issue.record("Server rejected registration"); return }
+        await push.test()
+        #expect(phone.requests == ["PUT devices/current/ first"])
+        phone.failure = nil
+        await push.refresh()
+        await push.register(Data(repeating: 0x4a, count: 32))
+        #expect(push.state == .registered)
+        #expect(phone.prompts == [true, false])
+        await push.test()
+        #expect(phone.requests.last == "POST devices/current/test/ first")
+    }
+
     @Test func ticketPushOpensVehiclesAndPreviewDoesNotNavigate() {
         func destination(_ value: String) -> NotificationPresenter.Destination? {
             let content = UNMutableNotificationContent()

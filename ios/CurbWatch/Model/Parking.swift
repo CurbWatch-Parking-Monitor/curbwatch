@@ -115,6 +115,13 @@ final class ParkingStore {
     private(set) var historyUnavailable = false
     private(set) var active: AccountStay?
     private(set) var writing = false
+    private(set) var saveNotice: String?
+    private(set) var revision = 0
+    @ObservationIgnored private var owner: Int?
+    @ObservationIgnored private var copies: AccountParking?
+    @ObservationIgnored private let accountRoot: URL
+    @ObservationIgnored private let signedIn: @MainActor () -> Int?
+    @ObservationIgnored private let saveChange: @MainActor (AccountStay) async throws -> AccountStay
     private let accountBacked: Bool
     @ObservationIgnored private var history: ParkingHistory?
     @ObservationIgnored private let defaults: UserDefaults
@@ -125,15 +132,22 @@ final class ParkingStore {
     private static let leadKey = "parking.reminderLeadMinutes"
 
     init(
+        accountRoot: URL = .applicationSupportDirectory,
+        signedIn: @escaping @MainActor () -> Int? = { AccountSession.shared.user?.id },
+        saveChange: @escaping @MainActor (AccountStay) async throws -> AccountStay = { try await $0.save() },
         defaults: UserDefaults? = nil, notifications: (any ParkingNotifications)? = nil,
         openHistory: @MainActor () throws -> ParkingHistory = { try ParkingHistory() }
     ) {
+        self.accountRoot = accountRoot
+        self.signedIn = signedIn
+        self.saveChange = saveChange
         self.notifications = notifications ?? LocalParkingNotifications()
         self.defaults = defaults ?? .standard
         accountBacked = defaults == nil
         remindersOn = true
         reminderLead = .fifteen
-        // Only explicit legacy fixtures use a writable local history.
+        // Shared SwiftData records belong to earlier versions. Signed-in
+        // parking uses the account-specific copy opened during restoration.
         guard let defaults else { return }
         remindersOn = defaults.object(forKey: Self.remindersKey) as? Bool ?? true
         reminderLead = ParkingReminders.Lead(rawValue: defaults.integer(forKey: Self.leadKey)) ?? .fifteen
@@ -171,31 +185,88 @@ final class ParkingStore {
         }
     }
 
-    func restore(_ stay: AccountStay?, preferences: DriverPreferences) {
-        if stay?.client_id != active?.client_id || preferences.remind == false { cancelReminders() }
-        active = stay
-        session = stay?.session
+    func restore(_ stay: AccountStay?, preferences: DriverPreferences, owner: Int? = nil) {
+        revision &+= 1
+        writing = false
+        self.owner = owner
+        copies = nil
+        saveNotice = nil
+        if let owner {
+            do {
+                let storage = try AccountParking(owner: owner, root: accountRoot)
+                copies = storage
+                try storage.reconcile(stay)
+            } catch {
+                saveNotice = "Couldn’t update the iPhone copy. Check available storage and reload your account."
+            }
+        }
+        display(copies?.hasPending == true ? copies?.current : stay)
+        if preferences.remind == false { cancelReminders() }
         remindersOn = preferences.remind ?? true
         reminderLead = preferences.lead.flatMap(ParkingReminders.Lead.init(rawValue:)) ?? .fifteen
         historyUnavailable = false
+        retryPending()
+    }
+
+    private func display(_ stay: AccountStay?) {
+        if stay?.client_id != active?.client_id || stay == nil { cancelReminders() }
+        active = stay
+        session = stay?.session
     }
 
     func submit(_ stay: AccountStay, then completion: @escaping @MainActor () -> Void = {}) {
-        guard !writing, let owner = AccountSession.shared.user?.id else { return }
+        guard !writing, let owner, signedIn() == owner else { return }
+        do {
+            if copies == nil { copies = try AccountParking(owner: owner, root: accountRoot) }
+            try copies?.enqueue(stay)
+            sync(owner: owner, then: completion)
+        } catch {
+            // A full disk must not prevent the database save.
+            sync(owner: owner, unqueued: stay, then: completion)
+        }
+    }
+
+    func retryPending() {
+        guard !writing, let copies, copies.hasPending, signedIn() == copies.owner else { return }
+        sync(owner: copies.owner)
+    }
+
+    private func sync(owner: Int, unqueued: AccountStay? = nil,
+                      then completion: @escaping @MainActor () -> Void = {}) {
+        revision &+= 1
+        let request = revision
+        let storage = copies
         writing = true
         Task {
-            defer { writing = false }
-            guard AccountSession.shared.user?.id == owner else { return }
+            defer { if request == revision { writing = false } }
+            guard request == revision, signedIn() == owner else { return }
             do {
-                let saved = try await stay.save()
-                active = saved.current ? saved : nil
-                session = saved.session
-                historyUnavailable = false
-                if session == nil { cancelReminders() }
-                completion()
+                try await storage?.flush(signedIn: signedIn, send: saveChange)
+                guard request == revision, signedIn() == owner else { return }
+                if let unqueued {
+                    let saved = try await saveChange(unqueued)
+                    guard request == revision, signedIn() == owner else { return }
+                    display(saved.current ? saved : nil)
+                    saveNotice = "Saved to your account. Couldn’t update the iPhone copy. Check available storage."
+                } else {
+                    display(storage?.current)
+                    saveNotice = nil
+                }
+            } catch let error as MobileAPI.Failure where [400, 409].contains(error.status) {
+                guard request == revision, signedIn() == owner else { return }
+                display(storage?.current)
+                saveNotice = "Your account couldn’t accept this change. Reload your parking spot and try again."
+                return
             } catch {
-                if AccountSession.shared.user?.id == owner { historyUnavailable = true }
+                guard request == revision, signedIn() == owner else { return }
+                guard unqueued == nil, let storage, storage.hasPending else {
+                    saveNotice = "Couldn’t save this parking change. Check your connection and iPhone storage."
+                    return
+                }
+                display(storage.current)
+                saveNotice = "Saved on this iPhone. Waiting to sync with your account."
             }
+            completion()
         }
     }
 

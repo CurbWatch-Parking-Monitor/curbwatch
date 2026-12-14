@@ -123,6 +123,7 @@ final class LegacyImport {
             if includeHistory {
                 let account = try await AccountStorage.load()
                 try checkOwner()
+                let copies = try AccountParking(owner: owner)
                 let hadActive = records.contains { $0.isCurrent }
                 for record in records {
                     let place = record.uploadCity ?? Self.city(for: record.session)
@@ -130,8 +131,9 @@ final class LegacyImport {
                     stay.left_at = record.leftAt?.ISO8601Format()
                     stay.current = record.isCurrent && record.leftAt == nil && record.uploadOwner == nil
                         && (account.current == nil || account.current?.client_id == record.id)
-                    _ = try await stay.save()
+                    let saved = try await stay.save()
                     try checkOwner()
+                    try copies.keepImported(saved)
                     try history?.removeImported(record)
                     records.removeAll { $0 === record }
                 }
@@ -144,8 +146,9 @@ final class LegacyImport {
                     let id = digest.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
                     var stay = AccountStay(timer, city: Self.city(for: timer), id: id)
                     stay.current = (account.current == nil || account.current?.client_id == id) && !hadActive
-                    _ = try await stay.save()
+                    let saved = try await stay.save()
                     try checkOwner()
+                    try copies.keepImported(saved)
                     defaults.removeObject(forKey: "parking.session")
                     oldTimer = nil
                 }

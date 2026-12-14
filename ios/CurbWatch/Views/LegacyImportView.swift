@@ -35,7 +35,7 @@ struct LegacyImportView: View {
                 }
                 Section {
                     if review.stayCount > 0 {
-                        Toggle("Move parking history (\(review.stayCount)), including locations and times", isOn: $review.includeHistory)
+                        Toggle("Import parking history (\(review.stayCount)), including locations and times", isOn: $review.includeHistory)
                     }
                     if review.oldProfile != nil {
                         Toggle("Replace my account profile with the earlier profile", isOn: $review.includeProfile)
@@ -55,7 +55,7 @@ struct LegacyImportView: View {
                 } header: {
                     Text("Confirm your vehicles")
                 } footer: {
-                    Text("Importing saves your selected plates and tickets and starts recurring checks in Syracuse, New York City and Washington, DC. Verify each state and license type. Imported records are removed from this iPhone after confirmation. You can return here in Settings.")
+                    Text("Importing saves your selected plates and tickets and starts recurring checks in Syracuse, New York City and Washington, DC. Verify each state and license type. Confirmed records leave the old shared storage. Imported parking stays also have a copy on this iPhone under your account.")
                 }
             }
             .disabled(review.importing)

@@ -48,8 +48,7 @@
         "anchor": null,
         "paragraphs": [
           "When you tap **I Parked Here**, the app saves a GPS pin or a block midpoint, the source of that location, the start time and the planned duration in your account. It updates the duration when you extend a stay. Tapping **I’ve Left** records that time and clears the pin.",
-          "CurbWatch also saves a stay identifier, city and block when available. A GPS pin can reveal your precise location. Stays have no automatic deletion date. You can review earlier device records before importing them.",
-          "The iPhone app keeps a protected copy of saved stays for each account on that phone. If a connection drops, the app retries pending changes when you return. Signing out hides your copy. Deleting your account in the app removes its copy from that iPhone."
+          "CurbWatch also saves a stay identifier, city and block when available. A GPS pin can reveal your precise location. Stays have no automatic deletion date. You can review earlier device records before importing them."
         ]
       },
       {

@@ -512,7 +512,7 @@ final class RiskModel {
     func extendParking() {
         guard var stay = parking.active else { return }
         stay.hours = min(stay.hours + 1, ParkingSession.maxHours)
-        parking.submit(stay) { self.scheduleParkingReminders() }
+        parking.submit(stay) { [weak self] in self?.scheduleParkingReminders() }
     }
 
     func leaveParking() {
@@ -533,7 +533,7 @@ final class RiskModel {
         let city = parking.active?.city ?? cityCode ?? "us-ny-syracuse"
         var stay = AccountStay(session, city: city, street: parkedBlock?.streetName ?? focusedBlock?.streetName)
         stay.replaces = parking.active?.client_id
-        parking.submit(stay) { self.scheduleParkingReminders() }
+        parking.submit(stay) { [weak self] in self?.scheduleParkingReminders() }
     }
 
     private func scheduleParkingReminders() {

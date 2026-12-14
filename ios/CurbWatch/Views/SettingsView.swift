@@ -69,7 +69,7 @@ struct SettingsView: View {
                         .disabled(model.parking.writing)
                         if let error = model.accountError { Text(error).foregroundStyle(.red) }
                     } footer: {
-                        Text("Your account stores your vehicles, profile, settings and parking history. This iPhone also keeps a copy of your saved parking.")
+                        Text("Your account stores your vehicles, profile, settings and parking history. Saving requires a connection.")
                     }
                 }
 
@@ -297,7 +297,7 @@ private struct DataDetails: View {
                 Text("CurbWatch uses your name and email for your account. Your account stores your editable profile, parking timer and saved vehicles.")
             }
             Section("Parking history") {
-                Text("CurbWatch saves the GPS pin or block midpoint, start time and planned duration to your account and this iPhone. I’ve Left records your departure and clears the pin. If a connection drops, CurbWatch retries the save when you return. Saved stays have no automatic deletion date.")
+                Text("CurbWatch saves the GPS pin or block midpoint, start time and planned duration to your account. I’ve Left records your departure and clears the pin. If a connection drops, CurbWatch can retry while the app stays open. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
                 Text("Saving a vehicle starts account monitoring in Syracuse, NYC and Washington, DC. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")

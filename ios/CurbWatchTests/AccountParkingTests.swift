@@ -16,11 +16,9 @@ import Testing
     }
 
     @Test func accountSaveIsAutomaticAndRetriesOnRestore() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
         let stay = spot()
         let driver = Driver()
-        let parking = ParkingStore(accountRoot: root, signedIn: { driver.id }, saveChange: { change in
+        let parking = ParkingStore(signedIn: { driver.id }, saveChange: { change in
             driver.requests.append(change.client_id)
             if driver.requests.count == 1 { throw URLError(.networkConnectionLost) }
             return change
@@ -29,139 +27,111 @@ import Testing
         parking.submit(stay)
         while parking.writing { await Task.yield() }
         #expect(parking.saveNotice != nil)
-        #expect(parking.active?.client_id == stay.client_id)
-        driver.id = 7
-        parking.submit(spot())
-        #expect(!parking.writing)
-        parking.restore(nil, preferences: DriverPreferences(), owner: 7)
+        #expect(parking.active == nil)
         #expect(parking.session == nil)
-        driver.id = 42
         parking.restore(nil, preferences: DriverPreferences(), owner: 42)
         while parking.writing { await Task.yield() }
         #expect(parking.saveNotice == nil)
         #expect(driver.requests == [stay.client_id, stay.client_id])
-        let copies = try AccountParking(owner: 42, root: root)
-        #expect(!copies.hasPending)
-        #expect(copies.current?.client_id == stay.client_id)
+        #expect(parking.active?.client_id == stay.client_id)
     }
 
-    @Test func unavailablePhoneStorageStillSendsTheAccountSave() async throws {
-        let blocked = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try Data().write(to: blocked)
-        defer { try? FileManager.default.removeItem(at: blocked) }
+    @Test func switchingAccountsClearsTheRetry() async {
         let driver = Driver()
         let stay = spot()
-        let parking = ParkingStore(accountRoot: blocked, signedIn: { driver.id }, saveChange: { change in
+        let parking = ParkingStore(signedIn: { driver.id }, saveChange: { change in
             driver.requests.append(change.client_id)
-            return change
+            throw URLError(.networkConnectionLost)
         })
-        parking.restore(nil, preferences: DriverPreferences(), owner: driver.id)
+        parking.restore(nil, preferences: DriverPreferences(), owner: 42)
         parking.submit(stay)
         while parking.writing { await Task.yield() }
+        parking.restore(nil, preferences: DriverPreferences())
+        driver.id = 7
+        parking.restore(nil, preferences: DriverPreferences(), owner: 7)
+        driver.id = 42
+        parking.restore(nil, preferences: DriverPreferences(), owner: 42)
+        #expect(!parking.writing)
+        #expect(parking.session == nil)
         #expect(driver.requests == [stay.client_id])
-        #expect(parking.active?.client_id == stay.client_id)
-        #expect(parking.saveNotice?.contains("iPhone copy") == true)
     }
 
-    @Test func interruptedSaveRetriesInOrderAndRetainsPhoneHistory() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let first = try AccountParking(owner: 42, root: root)
-        var change = spot()
-        try first.enqueue(change)
+    @Test func interruptedChangeDoesNotOverwriteConfirmedPinOrWriteFiles() async throws {
+        let owner = Int.random(in: 100000000...999999999)
+        let directory = URL.applicationSupportDirectory.appending(path: "AccountParking/\(owner)")
+        let account = AccountParking(owner: owner)
+        let confirmed = spot()
+        account.reconcile(confirmed)
+        var change = confirmed
+        change.hours += 1
+        account.enqueue(change)
         do {
-            try await first.flush(signedIn: { 42 }) { _ in throw URLError(.notConnectedToInternet) }
+            try await account.flush(signedIn: { owner }) { _ in throw URLError(.notConnectedToInternet) }
             Issue.record("Expected an interrupted save")
         } catch is URLError {}
-        let reopened = try AccountParking(owner: 42, root: root)
-        #expect(reopened.hasPending)
-        #expect(reopened.current?.client_id == change.client_id)
-        change.hours += 1
-        try reopened.enqueue(change)
+        #expect(account.current?.hours == confirmed.hours)
+        #expect(AccountParking(owner: owner).pending == nil)
+        try await account.flush(signedIn: { owner }) { $0 }
+        #expect(account.current?.hours == change.hours)
         change.current = false
         change.left_at = "2027-01-15T09:00:00Z"
-        try reopened.enqueue(change)
-        #expect(reopened.current == nil)
-        var requests: [AccountStay] = []
-        try await reopened.flush(signedIn: { 42 }) { item in
-            requests.append(item)
-            return item
-        }
-        #expect(requests.map(\.hours) == [2, 3, 3])
-        #expect(requests.allSatisfy { $0.client_id == change.client_id })
-        #expect(requests.last?.left_at == change.left_at)
-        let saved = try AccountParking(owner: 42, root: root)
-        #expect(!saved.hasPending && saved.current == nil)
-        let file = root.appending(path: "AccountParking/42/\(change.client_id.uuidString).json")
-        let archived = try JSONDecoder().decode(AccountStay.self, from: Data(contentsOf: file))
-        #expect(archived.left_at == change.left_at && archived.hours == 3)
+        account.enqueue(change)
+        try await account.flush(signedIn: { owner }) { $0 }
+        #expect(account.current == nil)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
     }
 
-    @Test func restartPreservesOldSpotAndDoesNotReportDeparture() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let copies = try AccountParking(owner: 42, root: root)
+    @Test func restartPreservesOldSpotUntilConfirmation() async throws {
+        let account = AccountParking(owner: 42)
         let original = spot()
-        try copies.reconcile(original)
+        account.reconcile(original)
         var restart = spot()
         restart.replaces = original.client_id
-        try copies.enqueue(restart)
-        try await copies.flush(signedIn: { 42 }) { item in
+        account.enqueue(restart)
+        #expect(account.current?.client_id == original.client_id)
+        try await account.flush(signedIn: { 42 }) { item in
             #expect(item.replaces == original.client_id)
             var saved = item
             saved.replaces = nil
             return saved
         }
-        let reopened = try AccountParking(owner: 42, root: root)
-        #expect(reopened.current?.client_id == restart.client_id)
-        #expect(reopened.current?.replaces == nil)
-        let file = root.appending(path: "AccountParking/42/\(original.client_id.uuidString).json")
-        let archived = try JSONDecoder().decode(AccountStay.self, from: Data(contentsOf: file))
-        #expect(!archived.current && archived.left_at == nil)
+        #expect(account.current?.client_id == restart.client_id)
+        #expect(account.current?.replaces == nil)
     }
 
-    @Test func changeOfDriverDoesNotTransferOrAcknowledgePendingRecords() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let one = try AccountParking(owner: 1, root: root)
-        let two = try AccountParking(owner: 2, root: root)
-        try one.enqueue(spot())
-        #expect(!two.hasPending && two.current == nil)
-        var driver = 1
+    @Test func changeOfDriverDoesNotAcknowledgePendingRecords() async throws {
+        let one = AccountParking(owner: 1)
+        one.enqueue(spot())
+        let driver = Driver()
+        driver.id = 1
         do {
-            try await one.flush(signedIn: { driver }) { stay in
-                driver = 2
+            try await one.flush(signedIn: { driver.id }) { stay in
+                driver.id = 2
                 return stay
             }
             Issue.record("Account switched during the request")
         } catch is CancellationError {}
-        #expect(one.hasPending)
+        #expect(one.pending != nil)
         do {
-            try await one.flush(signedIn: { driver }) { item in
+            try await one.flush(signedIn: { driver.id }) { item in
                 Issue.record("Must never send under another account")
                 return item
             }
         } catch is CancellationError {}
-        try two.enqueue(spot())
-        try AccountParking.erase(owner: 2, root: root)
-        #expect(try AccountParking(owner: 1, root: root).hasPending)
-        #expect(try AccountParking(owner: 2, root: root).current == nil)
     }
 
     @Test func conflictKeepsServerStayAndDoesNotRetryRejectedPin() async throws {
-        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let copies = try AccountParking(owner: 42, root: root)
+        let copies = AccountParking(owner: 42)
         let otherPhone = spot()
-        try copies.enqueue(spot())
-        try copies.reconcile(otherPhone)
+        copies.enqueue(spot())
+        copies.reconcile(otherPhone)
         do {
             try await copies.flush(signedIn: { 42 }) { _ in throw MobileAPI.Failure(409, Data()) }
             Issue.record("Expected a conflict")
         } catch let error as MobileAPI.Failure {
             #expect(error.status == 409)
         }
-        #expect(!copies.hasPending)
+        #expect(copies.pending == nil)
         #expect(copies.current?.client_id == otherPhone.client_id)
     }
 }

@@ -101,7 +101,7 @@ struct ParkedPage: View {
         } else if model.focusedBlock != nil && model.parking.session == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
-                Text("Your spot and times are saved to your account and this iPhone. Ending a timer clears the pin. Your history has no automatic deletion date.")
+                Text("Saving your spot sends its location and times to your account. Ending a timer clears the pin. Your history has no automatic deletion date.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

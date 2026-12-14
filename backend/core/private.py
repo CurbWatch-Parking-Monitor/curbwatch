@@ -16,6 +16,7 @@ from .models import (
     DriverSettings,
     GarageCar,
     Notification,
+    PushDevice,
     Stay,
     Ticket,
     User,
@@ -299,6 +300,9 @@ class AccountData(APIView):
         return Response(
             {
                 "profile": profile.preferences if profile else {},
+                "pushRegistered": PushDevice.objects.filter(
+                    session=request.auth, platform="ios"
+                ).exists(),
                 "cars": [car_data(c) for c in GarageCar.objects.filter(user=request.user)],
                 "current": StayData(current).data if current else None,
             }

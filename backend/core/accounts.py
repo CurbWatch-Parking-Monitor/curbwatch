@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 
 from .auth import digest, verified_account
 from .delivery import queue_event
-from .models import Session, Stay, User
+from .models import DriverSettings, Session, Stay, User
 
 
 class Profile(serializers.ModelSerializer):
@@ -54,7 +54,13 @@ WEB_COOKIE = "__Host-curbwatch"
 
 
 @transaction.atomic
-def issue_session(user, code, browser_request=None):
+def issue_session(user, code, browser_request=None, *, documents=None):
+    if documents:
+        # Record the versions supplied by the client at sign-in, never a grant of
+        # permission for a specific stay or plate. Keep older clients compatible.
+        row, _ = DriverSettings.objects.select_for_update().get_or_create(user=user)
+        row.preferences["acceptance"] = {**documents, "date": timezone.now().isoformat()}
+        row.save()
     token = secrets.token_urlsafe(32)
     session = Session.objects.create(
         user=user,
@@ -83,6 +89,15 @@ def issue_session(user, code, browser_request=None):
     )
 
 
+def document_versions(request):
+    if "privacy_version" not in request.data and "terms_version" not in request.data:
+        return None
+    return {
+        key: serializers.DateField().run_validation(request.data.get(key + "_version")).isoformat()
+        for key in ("privacy", "terms")
+    }
+
+
 class Signup(APIView):
     browser = False
     authentication_classes = []
@@ -97,7 +112,10 @@ class Signup(APIView):
             with transaction.atomic():
                 user = User.objects.create_user(**form.validated_data)
                 return issue_session(
-                    user, status.HTTP_201_CREATED, request if self.browser else None
+                    user,
+                    status.HTTP_201_CREATED,
+                    request if self.browser else None,
+                    documents=document_versions(request),
                 )
         except IntegrityError:
             if User.objects.filter(email=form.validated_data["email"]).exists():
@@ -120,7 +138,12 @@ class Login(APIView):
         user = authenticate(request=request, **form.validated_data)
         if user is None:
             return Response({"detail": "Invalid email or password."}, status=401)
-        return issue_session(user, status.HTTP_200_OK, request if self.browser else None)
+        return issue_session(
+            user,
+            status.HTTP_200_OK,
+            request if self.browser else None,
+            documents=document_versions(request),
+        )
 
 
 class Me(APIView):

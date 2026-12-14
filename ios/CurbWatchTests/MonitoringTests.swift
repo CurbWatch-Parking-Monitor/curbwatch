@@ -4,6 +4,16 @@ import Testing
 @testable import CurbWatch
 
 @Suite struct MonitoringTests {
+    @Test func distributedBuildsNeverReplaySessionsOrErrors() {
+        #expect(!Monitoring.Environment.testflight.allowsReplay)
+        #expect(!Monitoring.Environment.production.allowsReplay)
+        #if DEBUG
+        #expect(Monitoring.Environment.development.allowsReplay)
+        #else
+        #expect(!Monitoring.Environment.development.allowsReplay)
+        #endif
+    }
+
     @Test func installSourceOverridesArchiveLabel() {
         typealias Environment = Monitoring.Environment
         #expect(Environment.resolve(distributor: .testFlight, fallback: "production") == .testflight)

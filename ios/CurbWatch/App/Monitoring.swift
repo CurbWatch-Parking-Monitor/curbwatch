@@ -16,6 +16,15 @@ enum Monitoring {
     enum Environment: String, Sendable {
         case development, testflight, production
 
+        var allowsReplay: Bool {
+            #if DEBUG
+            self == .development
+            #else
+            // A release must stay private even if the installer cannot be identified.
+            false
+            #endif
+        }
+
         static func current(fallback: String?) async -> Self {
             let distributor = try? await AppDistributor.current
             return resolve(distributor: distributor, fallback: fallback)
@@ -62,8 +71,8 @@ enum Monitoring {
                 profile.profileAppStarts = true
             }
             options.enableMetricKit = true
-            options.sessionReplay.sessionSampleRate = distributed ? 0.01 : 1
-            options.sessionReplay.onErrorSampleRate = 1
+            options.sessionReplay.sessionSampleRate = environment.allowsReplay ? 1 : 0
+            options.sessionReplay.onErrorSampleRate = environment.allowsReplay ? 1 : 0
             options.sessionReplay.maskAllText = true
             options.sessionReplay.maskAllImages = true
             options.sessionReplay.maskedViewClasses = [MKMapView.self]
@@ -79,7 +88,7 @@ enum Monitoring {
             options.enableUserInteractionTracing = false
             options.enableFileIOTracing = false
         }
-        SentrySDK.replay.pauseTouchTracking()
+        if environment.allowsReplay { SentrySDK.replay.pauseTouchTracking() }
     }
 
     static func operation(for url: URL?) -> String {

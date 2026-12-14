@@ -343,8 +343,8 @@ version and build number.
 
 Monitoring includes crashes, hangs, MetricKit diagnostics, API spans linked to Django,
 response and transport counters, and server error logs. Trace and profiling-session
-rates are each 100% in development and 10% in TestFlight and production. Replay samples all development
-sessions, 1% of TestFlight and production sessions and buffers for errors in the rest. Text and images
+rates are each 100% in development and 10% in TestFlight and production. Only Debug development builds enable session replay. Release builds disable
+both regular replay and replay on errors, including when installer detection fails. In development, text and images
 are masked, with additional masks on maps, account, settings and vehicle screens.
 Replay pauses during plate scanning. Touch recording and automatic network capture are disabled. Before distribution, verify
 the masks on-device with synthetic data, especially during scanning and transitions,

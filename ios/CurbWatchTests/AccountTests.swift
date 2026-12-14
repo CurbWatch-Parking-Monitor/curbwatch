@@ -108,8 +108,8 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         await session.authenticate(form)
         #expect(session.user == sampleUser)
         #expect(vault.value?.token == "test-session")
-        #expect(vault.value?.localAcceptance?.privacy == "2026-12-13")
-        #expect(vault.value?.localAcceptance?.terms == "2026-12-13")
+        #expect(vault.value?.localAcceptance?.privacy == "2026-12-14")
+        #expect(vault.value?.localAcceptance?.terms == "2026-12-14")
         #expect(session.message == nil)
     }
 

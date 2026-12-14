@@ -142,7 +142,7 @@ export class Garage {
   async lookup(plate: string) {
     if (!this.store.service) await this.store.restore();
     return (
-      await this.store.request<{ tickets: Ticket[] }>("lookup/", "POST", {
+      await this.store.private<{ tickets: Ticket[] }>("lookup/", "POST", {
         plate,
         confirmed: true,
       })
@@ -197,14 +197,12 @@ export class Garage {
         checked: Date.now(),
         success: Date.now(),
       };
-      if (owner !== undefined) {
-        await this.store.private("vehicles/garage/", "POST", {
-          plate,
-          state,
-          license_type,
-          confirmed: true,
-        });
-      }
+      await this.store.private("vehicles/garage/", "POST", {
+        plate,
+        state,
+        license_type,
+        confirmed: true,
+      });
       await this.store.garage(plate, c);
       this.pendingLookup = undefined;
       if (!this.destroyed && this.page === "add") this.detail(c);

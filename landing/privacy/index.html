@@ -34,7 +34,7 @@
       <h1>Privacy Policy</h1>
       <p class="updated">Last updated <time datetime="2026-12-14">December 14, 2026</time></p>
       <p>This policy covers the CurbWatch website, web app, iPhone app and services we run. If you use a separately hosted copy, ask its operator how they handle your information.</p>
-      <p>You can try the website without an account or use the app’s offline Syracuse data. The app gives you separate choices for nearby streets, saving parking to an account and monitoring vehicles. <a href="#choices">Manage your data or request deletion</a>.</p>
+      <p>You can try the website demo without an account. The web app requires an account. The app gives you separate choices for nearby streets, saving parking to an account and monitoring vehicles. <a href="#choices">Manage your data or request deletion</a>.</p>
 
       <h2>The website and demo</h2>
       <p>The interactive demo uses sample locations, a sample vehicle and historical ticket counts. It doesn’t ask for your location or check a real plate. Reloading clears your demo selections and timer.</p>
@@ -44,10 +44,10 @@
 
       <h2>The installable web app</h2>
       <p>When error reporting is enabled, the web app sends Sentry the type of error, where it happened in the app’s code and the app version when available. Sentry receives your IP address when your browser connects. These reports exclude error messages, account details, license plates and locations. We don’t record your screen.</p>
-      <p>We store the app and Syracuse map in your browser for offline use. Local vehicles, tickets, profile photos, preferences and parking records stay in this browser until you remove them or the browser clears them. Signing in on another device only restores account data. Signing out leaves local data on the device. On a shared computer, also use Settings → Data &amp; privacy → Clear local data.</p>
-      <p>The browser uses a secure session cookie for sign-in and a separate cookie to protect requests. The server stores a digest of your session credential. Browser sessions last up to 30 days. You can use the local map and parking timer without an account.</p>
+      <p>We store the app and Syracuse map in your browser for offline use. The web app keeps local data separate for each account. Vehicles, tickets, profile photos, preferences and parking records saved locally stay in this browser until you remove them or the browser clears them. Signing in on another device only restores account data. Signing out leaves local data on the device. On a shared computer, also use Settings → Data &amp; privacy → Clear local data.</p>
+      <p>The browser uses a secure session cookie for sign-in and a separate cookie to protect requests. The server stores a digest of your session credential. Browser sessions last up to 30 days. The web app checks your session online each time you open or reload it. Once signed in, you can keep using the local map and parking timer if you lose your connection.</p>
       <p>With permission the web app can match your location on the device. Nearby streets sends CurbWatch coordinates rounded to three decimal places. Browsing a remote map sends its center. If you enable parking uploads, new stays and later changes sync as described below. Pending updates can be sent when you reconnect to the same account.</p>
-      <p>Plate scans run locally. For a Syracuse lookup or refresh, CurbWatch relays the confirmed plate to the city and returns the results to this browser. The service keeps a keyed digest for up to one minute to limit duplicate requests. Signed-out saves stay local. Signing in later does not upload earlier saves.</p>
+      <p>Plate scans run locally. For a Syracuse lookup or refresh, CurbWatch relays the confirmed plate to the city and returns the results to this browser. The service keeps a keyed digest for up to one minute to limit duplicate requests. The web app does not upload earlier guest saves when you sign in.</p>
       <p>If you enable background parking alerts, we keep a browser push subscription, event types and delivery times for the upcoming reminders. The delivery worker clears cancelled, delivered or stale reminders. While offline, an old schedule may still send alerts. Ticket alerts use a separate subscription registration linked to your signed-in session. Your browser’s push provider delivers the alerts. You can revoke permission in browser settings.</p>
 
       <h2>Your iPhone and location</h2>

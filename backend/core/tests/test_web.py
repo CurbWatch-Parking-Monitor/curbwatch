@@ -91,9 +91,30 @@ class BrowserTests(APITestCase):
         other = self.client.get(WEB + "tickets/", {"vehicle": str(car.id)})
         self.assertEqual(other.json()["count"], 0)
 
+    def test_browser_app_requires_a_current_session(self):
+        def locked():
+            self.assertIsNone(self.client.get(WEB + "bootstrap/").json()["user"])
+            self.assertEqual(self.client.get(WEB + "cities/").status_code, 401)
+            self.assertEqual(self.write("streets/nearby/").status_code, 401)
+            self.assertEqual(self.write("lookup/").status_code, 401)
+            self.assertEqual(self.write("reminders/", method="put").status_code, 401)
+
+        locked()
+        signup = self.write("auth/signup/", PROFILE).json()
+        boot = self.client.get(WEB + "bootstrap/").json()
+        self.assertEqual(boot["user"], signup["user"])
+        self.assertEqual(boot["expires_at"], signup["expires_at"])
+        self.assertEqual(self.client.get(WEB + "cities/").status_code, 200)
+        point = {"latitude": 43, "longitude": -76}
+        self.assertEqual(self.write("streets/nearby/", point).status_code, 200)
+        Session.objects.update(expires_at=timezone.now())
+        locked()
+        self.assertEqual(self.client.get(API + "cities/").status_code, 200)
+
     @override_settings(ENABLE_CHECKS=True)
     @patch("core.web.syracuse_portal.check", return_value=[])
     def test_transient_lookup(self, check):
+        self.write("auth/signup/", PROFILE)
         self.assertEqual(self.write("lookup/", ["plate"]).status_code, 400)
         self.assertEqual(self.write("lookup/", {"plate": None, "confirmed": True}).status_code, 400)
         self.assertEqual(self.write("lookup/", {"plate": "DEMO123"}).status_code, 400)
@@ -106,6 +127,7 @@ class BrowserTests(APITestCase):
     @override_settings(WEB_PUSH_PUBLIC_KEY="example", WEB_PUSH_PRIVATE_KEY="example")
     @patch("core.webpush.send", return_value=True)
     def test_push_reminders(self, send):
+        self.write("auth/signup/", PROFILE)
         pub = (
             ec.generate_private_key(ec.SECP256R1())
             .public_key()
@@ -129,7 +151,6 @@ class BrowserTests(APITestCase):
         flush_reminders()
         send.assert_called_once()
         self.assertFalse(ParkingReminder.objects.exists())
-        self.write("auth/signup/", PROFILE)
         self.assertEqual(self.write("push/", sub, "put").status_code, 204)
         self.assertTrue(PushDevice.objects.exists())
         self.assertTrue(self.client.get(WEB + "bootstrap/").json()["ticket_push"])

@@ -4,8 +4,10 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import assert from "node:assert/strict";
 let lookups = 0;
-let signedIn = false;
 let enrollments = 0;
+const email = "driver-" + Date.now() + "@example.invalid";
+const password = "Testing-9072-Fake!";
+const driver = { id: 1, email, first_name: "Test", last_name: "Driver" };
 const fixture = {
   tickets: [
     {
@@ -21,59 +23,90 @@ const fixture = {
 };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-  if (path === "/api/v1/web/vehicles/garage/") {
-    assert.equal(req.headers["x-curbwatch-owner"], "71");
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    assert.deepEqual(JSON.parse(body), {
-      plate: "NEW731",
-      state: "PA",
-      license_type: "COM",
-      confirmed: true,
-    });
-    enrollments++;
-    res.setHeader("Content-Type", "application/json");
-    if (enrollments === 1) {
-      res.statusCode = 503;
-      return res.end(JSON.stringify({ detail: "Retry enrollment" }));
-    }
-    return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
-  }
   if (path === "/web-config.json") {
     res.setHeader("Content-Type", "application/json");
     return res.end("{}");
   }
-  if (path === "/api/v1/web/lookup/") {
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    assert.deepEqual(JSON.parse(body), {
-      plate: signedIn ? "NEW731" : "TEST482",
-      confirmed: true,
-    });
-    lookups++;
-    res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify(signedIn ? { tickets: [] } : fixture));
-  }
-  if (path === "/api/v1/cities/") {
-    res.setHeader("Content-Type", "application/json");
-    return res.end(JSON.stringify({ results: [{ code: "us-ny-syracuse" }] }));
-  }
+  const signedIn = req.headers.cookie?.includes("test-driver=1");
   if (path === "/api/v1/web/bootstrap/") {
     res.setHeader("Content-Type", "application/json");
     return res.end(
       JSON.stringify({
-        user: signedIn
-          ? {
-              id: 71,
-              first_name: "Test",
-              last_name: "Driver",
-              email: "garage@example.invalid",
-            }
-          : null,
+        user: signedIn ? driver : null,
+        expires_at: signedIn ? "2099-01-01T00:00:00Z" : null,
         push_key: "",
         ticket_push: false,
       }),
     );
+  }
+  if (path.startsWith("/api/v1/web/auth/")) {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const data = JSON.parse(body);
+    res.setHeader("Content-Type", "application/json");
+    if (path.endsWith("/logout/")) {
+      res.setHeader("Set-Cookie", "test-driver=; Max-Age=0; Path=/");
+      res.writeHead(204);
+      return res.end();
+    }
+    if (data.email !== email || data.password !== password) {
+      res.writeHead(401);
+      return res.end(JSON.stringify({ detail: "Invalid email or password." }));
+    }
+    if (path.endsWith("/signup/")) {
+      assert.equal(data.first_name, driver.first_name);
+      assert.equal(data.last_name, driver.last_name);
+    } else assert.equal(path, "/api/v1/web/auth/login/");
+    res.setHeader("Set-Cookie", "test-driver=1; Path=/; HttpOnly");
+    return res.end(JSON.stringify({ user: driver }));
+  }
+  if (path.startsWith("/api/v1/web/")) {
+    if (!signedIn) {
+      res.writeHead(401);
+      return res.end();
+    }
+    assert.equal(req.headers["x-curbwatch-owner"], String(driver.id));
+    res.setHeader("Content-Type", "application/json");
+    if (path === "/api/v1/web/parking/")
+      return res.end(JSON.stringify({ results: [], next: null }));
+    if (path === "/api/v1/web/cities/")
+      return res.end(JSON.stringify({ results: [{ code: "us-ny-syracuse" }] }));
+    if (path === "/api/v1/web/vehicles/garage/") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const data = JSON.parse(body);
+      if (data.plate === "TEST482") {
+        assert.deepEqual(data, {
+          plate: "TEST482",
+          state: "NY",
+          license_type: "PAS",
+          confirmed: true,
+        });
+        return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
+      }
+      assert.deepEqual(data, {
+        plate: "NEW731",
+        state: "PA",
+        license_type: "COM",
+        confirmed: true,
+      });
+      enrollments++;
+      if (enrollments === 1) {
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ detail: "Retry enrollment" }));
+      }
+      return res.end(JSON.stringify([{ city: "us-ny-syracuse" }]));
+    }
+
+    assert.equal(path, "/api/v1/web/lookup/");
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    assert.deepEqual(JSON.parse(body), {
+      plate: lookups === 0 ? "TEST482" : "NEW731",
+      confirmed: true,
+    });
+    lookups++;
+    return res.end(JSON.stringify(lookups === 1 ? fixture : { tickets: [] }));
   }
   try {
     const bytes = await readFile(
@@ -124,7 +157,7 @@ async function checkMonitoring(browser, url) {
     }),
   );
   await page.goto(url + "/?code=PRIVATE_TOKEN#PRIVATE_ROUTE");
-  await page.getByText("Marshall St", { exact: true }).first().waitFor();
+  await page.getByRole("heading", { name: "Log in" }).waitFor();
   const envelope = page.waitForRequest(
     (req) =>
       req.method() === "POST" &&
@@ -205,12 +238,46 @@ try {
       });
   };
   await page.clock.setFixedTime(new Date("2026-12-08T10:00:00-05:00"));
-  await page.goto(url);
-  await page.getByText("Marshall St", { exact: true }).first().waitFor();
-  await page.waitForFunction(() => navigator.serviceWorker?.controller != null);
-
   const button = (name) => page.getByRole("button", { name, exact: true });
   const click = (name) => button(name).click();
+  const credentials = async (value = password) => {
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.locator("input[name=password]").fill(value);
+  };
+  const locked = async () => {
+    await button("Log in").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await page.locator("cw-map, cw-settings, cw-garage").count(),
+      0,
+    );
+    assert.equal(await button("Continue offline").count(), 0);
+  };
+  await page.goto(url + "/#vehicles");
+  await locked();
+  await shot("login");
+  await click("Forgot password?");
+  await click("I already have a code");
+  await page.getByLabel("8-digit code").waitFor();
+  await click("Back to login");
+  if (!process.env.PWA_URL) {
+    await credentials("wrong");
+    await click("Log in");
+    await page
+      .getByRole("alert")
+      .filter({ hasText: "Invalid email" })
+      .waitFor();
+    await locked();
+  }
+  await page.goto(url + "/#signup");
+  await page.getByLabel("First name").fill("Test");
+  await page.getByLabel("Last name").fill("Driver");
+  await shot("signup");
+  await credentials();
+  await click("Sign up");
+  await page.getByText("Marshall St", { exact: true }).first().waitFor();
+  assert.equal(page.url(), url + "/");
+  await page.waitForFunction(() => navigator.serviceWorker?.controller != null);
   page.on("response", (r) => {
     if (r.status() >= 400) console.log(r.status(), r.url());
   });
@@ -292,13 +359,20 @@ try {
   await click("Find Car");
   await page.keyboard.press("Escape");
   await page.locator(".timer").waitFor();
-  console.log("Offline reload at", page.url());
-
   await ctx.setOffline(true);
-  await page.reload();
+  await see("Offline · local data");
+  await click("Expand panel");
   await see("5h 0m");
   await click("Find Car");
   await shot("parked");
+  // A cached app shell alone must never unlock the garage or timer.
+  await page.reload();
+  await locked();
+  await ctx.setOffline(false);
+  // Chromium can report navigator.onLine throughout an offline reload.
+  if (!process.env.WEBKIT && (await button("Retry").isVisible()))
+    await click("Retry");
+  await see("5h 0m");
   await page.clock.setFixedTime(new Date("2026-12-08T15:01:00-05:00"));
   await page.reload();
   await click("Start Again");
@@ -307,7 +381,6 @@ try {
   await see("Parking for");
   await button("Change").waitFor();
   await page.waitForURL("**/#risk");
-  await ctx.setOffline(false);
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
@@ -354,7 +427,11 @@ try {
   );
   await suggestion.first().click();
   assert.equal(await page.getByRole("checkbox").isChecked(), false);
-  if (process.env.PWA_URL)
+  if (process.env.PWA_URL) {
+    // Never enroll the synthetic plate with a live provider.
+    await page.route("**/api/v1/web/vehicles/garage/", (route) =>
+      route.fulfill({ json: [] }),
+    );
     await page.route("**/api/v1/web/lookup/", (route) => {
       assert.deepEqual(route.request().postDataJSON(), {
         plate: "TEST482",
@@ -363,9 +440,10 @@ try {
       lookups++;
       return route.fulfill({ json: fixture });
     });
+  }
   await page.getByLabel("Plate number").fill("test-482");
   await page.getByRole("checkbox").check();
-  await click("Check and save");
+  await click("Check, save and monitor");
   await page.getByText("Sample ticket").waitFor();
   await shot("detail");
   await page.getByText("Sample ticket").click();
@@ -375,14 +453,17 @@ try {
   assert.equal(lookups, 1);
   if (!process.env.PWA_URL) {
     assert.equal(enrollments, 0);
-    signedIn = true;
     await page.reload();
     await page.locator(".cardrow").first().waitFor();
     await click("Add");
     await page.getByLabel("Plate number").fill("new-731");
     await page.getByLabel("Registration state").selectOption("PA");
     await page.getByLabel("NYC license type").selectOption("COM");
-    await page.getByRole("checkbox").check();
+    // Verify keyboard consent as well as the pointer path above.
+    const consent = page.getByRole("checkbox");
+    assert.equal(await consent.isChecked(), false);
+    await consent.press("Space");
+    assert.equal(await consent.isChecked(), true);
     await click("Check, save and monitor");
     await see("No tickets found. Confirm that NEW731 is correct.");
     assert.equal(enrollments, 0);
@@ -406,7 +487,7 @@ try {
   );
   if (process.env.PWA_URL) {
     await click("Ticket risk");
-    const catalog = await ctx.request.get(url + "/api/v1/cities/");
+    const catalog = await ctx.request.get(url + "/api/v1/web/cities/");
     assert.ok(catalog.ok());
     const codes = new Set((await catalog.json()).results.map((c) => c.code));
     for (const [code, label, shotName] of [
@@ -425,13 +506,6 @@ try {
     }
     await click("Profile and settings");
     await page.locator(".account-head").click();
-    await click("Create account");
-    const email = "driver-" + Date.now() + "@example.invalid";
-    await page.getByLabel("First name").fill("Test");
-    await page.getByLabel("Last name").fill("Driver");
-    await page.getByLabel("Email").fill(email);
-    await page.locator("input[name=password]").fill("Testing-9072-Fake!");
-    await click("Create account");
     await page.getByText(email, { exact: true }).first().waitFor();
     assert.ok(
       (await ctx.cookies()).find(
@@ -450,22 +524,33 @@ try {
     const upload = await uploaded;
     assert.ok(upload.ok(), await upload.text());
     await page.reload();
-    await click("Profile and settings");
-    await page.locator(".account-head").click();
-    await page.getByText(email, { exact: true }).first().waitFor();
-    const second = await ctx.newPage();
-    await second.goto(url + "/#settings/account");
-    await second.getByText(email, { exact: true }).waitFor();
-    await click("Sign out");
-    await second
-      .getByText(email, { exact: true })
-      .waitFor({ state: "detached" });
-    await second.close();
-    await page.locator("dialog").waitFor({ state: "detached" });
-    assert.ok(
-      !(await ctx.cookies()).some((c) => c.name === "__Host-curbwatch"),
-    );
   }
+  await click("Profile and settings");
+  await page.locator(".account-head").click();
+  await page.getByText(email, { exact: true }).first().waitFor();
+  const second = await ctx.newPage();
+  await second.goto(url + "/#settings/account");
+  await second.getByText(email, { exact: true }).waitFor();
+  await click("Sign out");
+  await locked();
+  await second.getByRole("heading", { name: "Log in" }).waitFor();
+  await second.close();
+  assert.ok(!(await ctx.cookies()).some((c) => c.name === "__Host-curbwatch"));
+  await page.goto(url + "/#settings/account");
+  await locked();
+  await click("Sign up");
+  await see("Create your account");
+  await click("Log in");
+  await button("Forgot password?").waitFor();
+  await credentials();
+  const login = page.waitForResponse("**/web/auth/login/");
+  await page.locator('button[type="submit"]').click();
+  assert.ok((await login).ok());
+  await see(email);
+  assert.equal(page.url(), url + "/#settings/account");
+  await ctx.clearCookies();
+  await click("Notifications");
+  await locked();
   console.log("Browser checks passed for " + url);
 
   assert.deepEqual(errors, []);

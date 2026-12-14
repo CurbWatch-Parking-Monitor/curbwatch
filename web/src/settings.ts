@@ -51,7 +51,7 @@ export class Settings {
     plans: "Plan preview",
     tickets: "Ticket history",
   };
-  accounts = ["account", "monitor", "inbox", "history", "profile", "plans"];
+  accounts = ["monitor", "inbox", "history", "profile", "plans"];
   names = places;
   locations = Object.entries(places);
   states = states;
@@ -66,24 +66,11 @@ export class Settings {
     ["Family", "Everything in Plus, household garage and family reminders"],
   ];
   types = licenseTypes;
-  current = "login";
-  email = "";
-  first = "";
-  last = "";
+  changingPassword = false;
   password = "";
-  confirmCode = "";
   newPassword = "";
-  labels: Record<string, string> = {
-    login: "Sign in",
-    signup: "Create account",
-    "password-reset": "Send reset code",
-    "password-reset/confirm": "Reset password",
-    "password-change": "Change password",
-    logout: "Sign out",
-  };
   busy = false;
   error = "";
-  note = "";
   cities: CityInfo[] = [];
   vehicles: Enrolled[] = [];
   tickets: { number: string; details: Ticket }[] = [];
@@ -137,18 +124,10 @@ export class Settings {
     }
     this.page = page;
     this.error = "";
-    this.note = "";
-    this.mode("login");
+    this.changingPassword = false;
+    this.password = this.newPassword = "";
     this.dialog?.nativeElement.scrollTo(0, 0);
-    if (
-      page === "monitor" ||
-      page === "inbox" ||
-      (page === "history" && this.store.user)
-    ) {
-      if (!this.store.user) {
-        this.page = "account";
-        return;
-      }
+    if (page === "monitor" || page === "inbox" || page === "history") {
       void this.run(async () => {
         if (page === "monitor") await this.load();
         else if (page === "history")
@@ -157,52 +136,20 @@ export class Settings {
       });
     }
   }
-  mode(mode: string) {
-    this.current = mode;
-    this.password = "";
-    this.newPassword = "";
-    this.confirmCode = "";
-    this.error = "";
-    this.note = "";
+  signOut() {
+    void this.run(() => this.store.auth("logout", {}));
   }
-  submit() {
-    void this.run(async () => {
-      const m = this.current;
-      const body: Record<string, string> =
-        m === "logout" ? {} : { email: this.email };
-      if (m === "login" || m === "signup") body["password"] = this.password;
-      if (m === "signup")
-        Object.assign(body, { first_name: this.first, last_name: this.last });
-      if (m === "password-change" || m === "password-reset/confirm") {
-        body["new_password"] = this.newPassword;
-        if (m === "password-change") body["current_password"] = this.password;
-        else body["code"] = this.confirmCode;
-      }
-      await this.store.auth(m, body);
-      if (
-        this.store.user &&
-        /^#settings\/developer(?:\/[\w-]{43})?$/.test(location.hash)
-      )
-        this.show("developer");
-      if (this.store.user && location.hash === "#settings/inbox")
-        setTimeout(() => this.show("inbox"));
-      this.mode(m === "password-reset" ? "password-reset/confirm" : "login");
-      if (m === "password-reset")
-        this.note = "Check your email for the eight-digit code.";
-      if (["password-change", "password-reset/confirm"].includes(m))
-        this.note = "Password changed. Sign in again.";
-      if (m === "logout") {
-        this.email = "";
-        this.vehicles = [];
-        this.messages = [];
-        this.tickets = [];
-        this.history = [];
-      }
-    });
+  changePassword() {
+    void this.run(() =>
+      this.store.auth("password-change", {
+        current_password: this.password,
+        new_password: this.newPassword,
+      }),
+    );
   }
   async load() {
     this.cities = (
-      await this.store.public<{ results: CityInfo[] }>("cities/")
+      await this.store.private<{ results: CityInfo[] }>("cities/")
     ).results.filter((c) => c.ticket_checks && places[c.code]);
     if (!this.cities.some((c) => c.code === this.code))
       this.code = this.cities[0]?.code || SYR;

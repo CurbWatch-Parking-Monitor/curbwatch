@@ -149,19 +149,33 @@ export const defaultProfile = (): Profile => ({
   remind: false,
   remote: false,
 });
-@Injectable({ providedIn: "root" })
-export class Store {
-  http = inject(HttpClient);
-  db = openDB("curbwatch-pwa", 1, {
+
+function openLocal(id: number) {
+  // Never expose another driver's local garage or parking pins after sign-out.
+  return openDB("curbwatch-pwa-" + id, 1, {
     upgrade(db) {
       for (const name of ["prefs", "stays", "cars"]) db.createObjectStore(name);
     },
   });
+}
+
+@Injectable({ providedIn: "root" })
+export class Store {
+  http = inject(HttpClient);
+  private local?: ReturnType<typeof openLocal>;
+  get db() {
+    if (!this.user) throw Error("Sign in to continue.");
+    return (this.local ??= openLocal(this.user.id));
+  }
+  get nearbyKey() {
+    return "cw-nearby-" + this.user?.id;
+  }
   channel =
     typeof BroadcastChannel === "function"
       ? new BroadcastChannel("cw-changes")
       : null;
   user?: User;
+  expiresAt = 0;
   pushKey = "";
   ticketPush = false;
   syncing = false;
@@ -175,7 +189,6 @@ export class Store {
   noteId = 0;
   generation = 0;
   syncAgain = false;
-  onLogout = () => {};
   get current() {
     return this.stays.find((s) => s.current);
   }
@@ -184,7 +197,8 @@ export class Store {
       if (e.data === "auth") {
         this.setUser();
         await this.restore();
-      } else if (e.data === "consent") await this.restore();
+      } else if (!this.user) return;
+      else if (e.data === "consent") await this.restore();
       else if (e.data === "clear") location.reload();
       else await this.readLocal();
     });
@@ -195,12 +209,14 @@ export class Store {
     this.noteId = window.setTimeout(() => (this.note = ""), 6000);
   }
   async readLocal() {
+    const generation = this.generation;
     const db = await this.db;
     const [prefs, stays, cars] = await Promise.all([
       db.get("prefs", "profile"),
       db.getAll("stays"),
       db.getAll("cars"),
     ]);
+    if (generation !== this.generation) return;
     this.profile = prefs || defaultProfile();
     this.stays = stays.sort((a, b) => b.start - a.start);
     this.cars = cars;
@@ -251,14 +267,6 @@ export class Store {
     if (!this.user) throw Error("Sign in to continue.");
     return this.request<T>(path, method, body, true);
   }
-  public<T>(path: string, body?: unknown) {
-    return firstValueFrom(
-      this.http.request<T>(body ? "POST" : "GET", "/api/v1/" + path, {
-        body,
-        timeout: 15000,
-      }),
-    );
-  }
   async pages<T>(path: string) {
     const rows: T[] = [];
     for (let p = 1; ; p++) {
@@ -269,14 +277,20 @@ export class Store {
       if (!data.next) return rows;
     }
   }
-  setUser(user?: User) {
+  setUser(user?: User, expiresAt = 0) {
     if (user?.id !== this.user?.id) {
       this.generation++;
+      void this.local?.then((db) => db.close()).catch(() => {});
+      this.local = undefined;
+      this.stays = [];
+      this.cars = [];
+      this.profile = defaultProfile();
+      this.note = "";
       this.saving = false;
       this.ticketPush = false;
       this.syncError = "";
-      if (this.user) this.onLogout();
     }
+    this.expiresAt = expiresAt;
     this.user = user;
   }
   async restore() {
@@ -284,27 +298,44 @@ export class Store {
     try {
       const b = await this.request<{
         user: User | null;
+        expires_at?: string;
         push_key: string;
         ticket_push: boolean;
       }>("bootstrap/");
       if (g !== this.generation) return;
       this.service = true;
       this.pushKey = b.push_key;
-      this.setUser(b.user || undefined);
-      this.ticketPush = b.ticket_push;
-      if (this.user) {
-        const id = this.user.id;
-        const saving = !!(await (await this.db).get("prefs", "sync-" + id));
-        if (this.user?.id !== id) return;
-        this.saving = saving;
-        void this.sync();
+      if (this.user && b.user && b.user.id !== this.user.id) {
+        this.setUser();
+        location.reload();
+        return;
       }
+      const expiresAt = b.expires_at ? Date.parse(b.expires_at) : Infinity;
+      this.setUser(
+        b.user && expiresAt > Date.now() ? b.user : undefined,
+        expiresAt,
+      );
+      this.ticketPush = b.ticket_push;
     } catch {
-      this.service = false;
+      if (g === this.generation) this.service = false;
+      return;
+    }
+    if (this.user) {
+      const id = this.user.id;
+      const saving = await this.db
+        .then((db) => db.get("prefs", "sync-" + id))
+        .catch(() => false);
+      if (this.user?.id !== id) return;
+      this.saving = !!saving;
+      void this.sync();
     }
   }
   async auth(mode: string, body: object) {
     if (!this.service) await this.restore();
+    if (!this.service)
+      throw Error(
+        "Could not reach CurbWatch. Check your connection and try again.",
+      );
     if (["password-change", "logout"].includes(mode) && !this.user)
       throw Error("Sign in to continue.");
     const result = await this.request<{ user: User }>(
@@ -313,14 +344,21 @@ export class Store {
       body,
       mode === "password-change" || mode === "logout",
     );
-    if (result?.user) {
-      this.setUser(result.user);
+    if (mode === "login" || mode === "signup") {
+      // Only open the app once a new request confirms the browser kept the cookie.
       await this.restore();
+      if (!this.user || this.user.id !== result?.user?.id)
+        throw Error(
+          "Could not verify your session. Check your connection and allow cookies, then log in.",
+        );
     } else if (
       ["password-change", "logout", "password-reset/confirm"].includes(mode)
     ) {
+      if (mode !== "password-reset/confirm")
+        history.replaceState(null, "", "#login");
       this.setUser();
-      await this.restore();
+      if (mode === "password-change")
+        this.notify("Password changed. Log in again.");
     }
     if (mode !== "password-reset") this.channel?.postMessage("auth");
   }
@@ -418,6 +456,7 @@ export class Store {
     }
   }
   async garage(plate: string, car?: Car, expected?: Car) {
+    const generation = this.generation;
     const db = await this.db,
       tx = db.transaction("cars", "readwrite");
     const current = await tx.store.get(plate);
@@ -430,7 +469,9 @@ export class Store {
     if (car) await tx.store.put(car, plate);
     else await tx.store.delete(plate);
     await tx.done;
-    this.cars = await db.getAll("cars");
+    const cars = await db.getAll("cars");
+    if (generation !== this.generation) return;
+    this.cars = cars;
     this.channel?.postMessage("data");
   }
   async clearLocal() {
@@ -440,7 +481,7 @@ export class Store {
       await tx.objectStore(name).clear();
     await tx.done;
     try {
-      localStorage.removeItem("cw-nearby");
+      localStorage.removeItem(this.nearbyKey);
     } catch {}
     this.channel?.postMessage("consent");
     this.saving = false;
@@ -497,7 +538,7 @@ export class Store {
         if (stamp > Date.now()) events[key] = new Date(stamp).toISOString();
       }
     }
-    await this.request("reminders/", "PUT", {
+    await this.private("reminders/", "PUT", {
       subscription: sub.toJSON(),
       events,
     });

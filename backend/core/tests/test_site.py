@@ -2,7 +2,7 @@ import os
 from unittest.mock import patch
 from urllib.parse import urljoin
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 
 class PublicSiteTests(SimpleTestCase):
@@ -23,6 +23,23 @@ class PublicSiteTests(SimpleTestCase):
                 self.assertIn("terms/index.html", html)
                 if path != "/":
                     self.assertIn("mailto:hello@curbwatch.io", html)
+                else:
+                    self.assertIn('href="app/login/"', html)
+                    self.assertIn('href="app/signup/"', html)
+
+    @override_settings(WEB_ORIGIN="https://app.example.org")
+    def test_account_links_use_app_origin(self):
+        for mode in ("login", "signup"):
+            response = self.client.get(f"/app/{mode}/?next=https://other.invalid")
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response["Location"], f"https://app.example.org/#{mode}")
+            self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(self.client.get("/app/other/").status_code, 404)
+
+    @override_settings(WEB_ORIGIN="https://app.curbwatch.io", WEB_PORT=4180)
+    def test_local_account_link(self):
+        response = self.client.get("/app/signup/", HTTP_HOST="localhost:8086")
+        self.assertEqual(response["Location"], "http://localhost:4180/#signup")
 
     def test_static_links_and_assets(self):
         # The same relative links work on disk and through WhiteNoise.

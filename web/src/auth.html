@@ -1,0 +1,138 @@
+<section aria-labelledby="auth-title">
+  <div class="brand">
+    <img src="/icon-192.png" alt="" width="40" height="40" />CurbWatch
+  </div>
+  <h1 id="auth-title">
+    @switch (mode) {
+      @case ("signup") {
+        Create your account
+      }
+      @case ("login") {
+        Log in
+      }
+      @case ("password-reset") {
+        Forgot your password?
+      }
+      @case ("password-reset/confirm") {
+        Reset your password
+      }
+    }
+  </h1>
+  @if (note) {
+    <p role="status">{{ note }}</p>
+  }
+  @if (!store.service && !error) {
+    <p class="error" role="alert">
+      Couldn’t verify your session. Check your connection and try again.
+    </p>
+    <button class="bare" [disabled]="busy" (click)="retry()">Retry</button>
+  }
+  <form class="list" (ngSubmit)="submit()" ngNativeValidate>
+    @if (mode === "signup") {
+      <div class="names">
+        <label
+          >First name<input
+            name="first"
+            autocomplete="given-name"
+            [(ngModel)]="first"
+            maxlength="150"
+            required
+        /></label>
+        <label
+          >Last name<input
+            name="last"
+            autocomplete="family-name"
+            [(ngModel)]="last"
+            maxlength="150"
+            required
+        /></label>
+      </div>
+    }
+    <label
+      >Email<input
+        type="email"
+        name="email"
+        autocomplete="username"
+        [(ngModel)]="email"
+        maxlength="254"
+        required
+    /></label>
+    @if (mode === "password-reset/confirm") {
+      <label
+        >8-digit code<input
+          name="code"
+          [(ngModel)]="code"
+          autocomplete="one-time-code"
+          inputmode="numeric"
+          pattern="[0-9]{8}"
+          maxlength="8"
+          required
+      /></label>
+    }
+    @if (mode !== "password-reset") {
+      <label
+        >{{ mode === "password-reset/confirm" ? "New password" : "Password" }}
+        <input
+          type="password"
+          name="password"
+          [(ngModel)]="password"
+          [autocomplete]="
+            mode === 'login' ? 'current-password' : 'new-password'
+          "
+          [minlength]="mode === 'login' ? 1 : 8"
+          maxlength="512"
+          required
+        />
+      </label>
+      @if (mode !== "login") {
+        <small>Use at least 8 characters.</small>
+      }
+    }
+    @if (mode === "login") {
+      <button
+        class="bare forgot"
+        type="button"
+        [disabled]="busy"
+        (click)="show('password-reset')"
+      >
+        Forgot password?
+      </button>
+    }
+    @if (error) {
+      <p class="error" role="alert">{{ error }}</p>
+    }
+    <button type="submit" class="primary" [disabled]="busy">
+      {{ busy ? "Please wait…" : actions[mode] }}
+    </button>
+  </form>
+  @if (mode === "password-reset") {
+    <button
+      class="bare"
+      [disabled]="busy"
+      (click)="show('password-reset/confirm')"
+    >
+      I already have a code
+    </button>
+  }
+  <p class="switch">
+    @if (mode === "login") {
+      New to CurbWatch?
+      <button class="bare" [disabled]="busy" (click)="show('signup')">
+        Sign up
+      </button>
+    } @else if (mode === "signup") {
+      Already have an account?
+      <button class="bare" [disabled]="busy" (click)="show('login')">
+        Log in
+      </button>
+    } @else {
+      <button class="bare" [disabled]="busy" (click)="show('login')">
+        Back to login
+      </button>
+    }
+  </p>
+</section>
+<footer class="fine">
+  <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>
+  <a href="/terms/" target="_blank" rel="noopener">Terms and Conditions</a>
+</footer>

@@ -85,8 +85,7 @@ enum Monitoring {
             let result = try await session.data(for: traced)
             let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
             span.setData(value: status, key: "http.response.status_code")
-            SentrySDK.metrics.count("curbwatch.api.responses", value: 1,
-                                    options: .init(attributes: ["status": status]))
+            await APIMetrics.response(status: status)
             if status >= 500 || status == 0 {
                 SentrySDK.logger.error("CurbWatch API failure", attributes: ["http.response.status_code": status])
                 SentrySDK.capture(error: NSError(domain: "CurbWatch.API", code: status)) { scope in
@@ -100,7 +99,7 @@ enum Monitoring {
         } catch {
             let cancelled = (error as? URLError)?.code == .cancelled || error is CancellationError
             span.finish(status: cancelled ? .cancelled : .unavailable)
-            if !cancelled { SentrySDK.metrics.count("curbwatch.api.transport_failures") }
+            if !cancelled { await APIMetrics.transportFailure() }
             throw error
         }
     }

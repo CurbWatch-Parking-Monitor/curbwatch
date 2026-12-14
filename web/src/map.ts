@@ -21,22 +21,88 @@ import {
   windowAt,
 } from "./risk.ts";
 import { Icon } from "./icons";
+import {
+  blockZoom,
+  constrain,
+  latitude,
+  north,
+  overview,
+  Region,
+  scaleAt,
+  streetZoom,
+} from "./region.ts";
 
 type Shape = [string, number[], string];
 @Component({
   selector: "cw-map",
   imports: [Icon],
   changeDetection: ChangeDetectionStrategy.Default,
-  template:
-    '<div #base class="map-base" aria-label="Street activity map"></div><canvas #surface aria-hidden="true"></canvas>' +
-    '@if(sign && active && !classic && !ticket.length){<div class="blade" [style.left.px]="sign[0]" [style.top.px]="sign[1]"><span>{{active.name}}</span>@if(active.block){<b>{{active.block}}</b>}</div>}' +
-    '@if(dot){<i class="gps" [style.left.px]="dot[0]" [style.top.px]="dot[1]"></i>}' +
-    '@if(pin){<button class="marker" aria-label="Show parked car" (click)="carTap.emit()" [style.left.px]="pin[0]" [style.top.px]="pin[1]"><cw-icon name="car"/></button>}' +
-    '@if(corner){<i class="marker" [style.left.px]="corner[0]" [style.top.px]="corner[1]"><cw-icon name="ticket"/></i>}' +
-    '<small class="credits">{{city.data.attribution}} @if(city.code===syr){ · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>}</small>',
+  template: `
+    <div #base class="map-base" aria-label="Street activity map">
+      <div #labels>
+        @for (p of cityPins; track p.code) {
+          <button
+            class="city-pin"
+            [class.current]="city.code === p.code"
+            [attr.aria-label]="'Explore ' + p.name"
+            [style.left.px]="p.x"
+            [style.top.px]="p.y"
+            (click)="chooseCity.emit(p.code)"
+          >
+            {{ p.name }}<cw-icon name="right" />
+          </button>
+        }
+      </div>
+    </div>
+    <canvas #surface aria-hidden="true"></canvas>
+    @if (sign && active && !classic && !ticket.length) {
+      <div class="blade" [style.left.px]="sign[0]" [style.top.px]="sign[1]">
+        <span>{{ active.name }}</span>
+        @if (active.block) {
+          <b>{{ active.block }}</b>
+        }
+      </div>
+    }
+    @if (dot) {
+      <i class="gps" [style.left.px]="dot[0]" [style.top.px]="dot[1]"></i>
+    }
+    @if (pin) {
+      <button
+        class="marker"
+        aria-label="Show parked car"
+        (click)="carTap.emit()"
+        [style.left.px]="pin[0]"
+        [style.top.px]="pin[1]"
+      >
+        <cw-icon name="car" />
+      </button>
+    }
+    @if (corner) {
+      <i class="marker" [style.left.px]="corner[0]" [style.top.px]="corner[1]">
+        <cw-icon name="ticket" />
+      </i>
+    }
+    <small class="credits">
+      @if (wide) {
+        Natural Earth · Syracuse, DC &amp; NYC Open Data
+      } @else {
+        {{ city.data.attribution }}
+        @if (city.code === syr) {
+          ·
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener"
+            >© OpenStreetMap</a
+          >
+        }
+      }
+    </small>
+  `,
 })
 export class StreetMap {
   @Input({ required: true }) city!: City;
+  @Input({ required: true }) cities!: [string, (typeof places)[string]][];
   @Input() active?: Block;
   @Input() car?: Point;
   @Input() gps?: Point;
@@ -50,7 +116,10 @@ export class StreetMap {
   @Output() select = new EventEmitter<Block>();
   @Output() carTap = new EventEmitter<void>();
   @Output() moved = new EventEmitter<Point>();
+  @Output() chooseCity = new EventEmitter<string>();
+  @Output() overviewChange = new EventEmitter<boolean>();
   @ViewChild("base") base!: ElementRef<HTMLDivElement>;
+  @ViewChild("labels") labels!: ElementRef<HTMLDivElement>;
   @ViewChild("surface") surface!: ElementRef<HTMLCanvasElement>;
   syr = SYR;
   sign?: Point;
@@ -60,10 +129,15 @@ export class StreetMap {
   zone = inject(NgZone);
   map?: MapGL;
   shapes: Shape[] = [];
+  region?: Region;
+  cityPins: { code: string; name: string; x: number; y: number }[] = [];
+  wide = false;
+  fit = overview(innerWidth, innerHeight);
   center: Point = places[SYR].point;
   scale = 1;
   frame = 0;
-  zoom = 16.25;
+  moveTimer?: number;
+  zoom = blockZoom;
   observer?: ResizeObserver;
   focus: Point = this.center;
   destroyed = false;
@@ -72,11 +146,22 @@ export class StreetMap {
     this.focus = this.active?.center || this.center;
     this.zone.runOutsideAngular(() => {
       this.observer = new ResizeObserver(() => {
+        const fitted = this.zoom <= this.fit.zoom + 0.01;
+        this.fit = overview(el.clientWidth, el.clientHeight);
         this.map?.resize();
-        this.fly(this.focus);
+        if (fitted) this.showAll();
+        else if (this.wide) this.redraw();
+        else this.fly(this.focus);
       });
       this.observer.observe(el);
       this.fly(this.focus);
+      fetch("/region.json")
+        .then((r) => r.json())
+        .then((data) => {
+          this.region = new Region(data);
+          this.redraw();
+        })
+        .catch(() => {});
       fetch("/syracuse-context.json")
         .then((r) => r.json())
         .then((data) => {
@@ -101,25 +186,36 @@ export class StreetMap {
           style: { version: 8, sources: {}, layers: [] },
           center: this.center,
           zoom: this.zoom,
-          minZoom: 12,
+          minZoom: 4,
           maxZoom: 19,
+          transformConstrain: (p, z) => {
+            const { center, zoom } = constrain([p.lng, p.lat], z, this.fit);
+            return { center: new lib.LngLat(...center), zoom };
+          },
           attributionControl: false,
           dragRotate: false,
           pitchWithRotate: false,
           touchPitch: false,
           renderWorldCopies: false,
         }));
+        // Let wheel and pinch events over a city label reach the map handlers.
+        map.getCanvasContainer().append(this.labels.nativeElement);
         map.touchZoomRotate.disableRotation();
+        map.keyboard.disableRotation();
+        let startZoom = this.zoom;
+        map.on("movestart", () => (startZoom = this.zoom));
         map.on("move", () => {
           const c = map.getCenter();
           this.center = [c.lng, c.lat];
           this.zoom = map.getZoom();
           this.redraw();
         });
-        map.on("click", (e) => this.pick([e.lngLat.lng, e.lngLat.lat]));
+        map.on("click", (e) => {
+          if (!(e.originalEvent.target as Element).closest("button"))
+            this.pick([e.lngLat.lng, e.lngLat.lat]);
+        });
         map.on("moveend", (e) => {
-          if (e.originalEvent)
-            this.zone.run(() => this.moved.emit(this.center));
+          if (e.originalEvent && this.zoom >= startZoom) this.reportMove();
         });
         this.fly(this.focus);
       });
@@ -134,6 +230,7 @@ export class StreetMap {
     this.destroyed = true;
     this.observer?.disconnect();
     this.map?.remove();
+    clearTimeout(this.moveTimer);
     cancelAnimationFrame(this.frame);
   }
   redraw() {
@@ -143,25 +240,39 @@ export class StreetMap {
         this.draw();
       });
   }
-  fly(p: Point, zoom?: number) {
+  showAll() {
+    clearTimeout(this.moveTimer);
+    this.center = this.fit.center;
+    this.zoom = this.fit.zoom;
+    this.scale = scaleAt(this.zoom);
+    this.map?.jumpTo(this.fit);
+    this.redraw();
+  }
+  reportMove() {
+    if (this.zoom >= streetZoom)
+      this.zone.run(() => this.moved.emit(this.center));
+  }
+  fly(p: Point) {
+    clearTimeout(this.moveTimer);
     this.focus = p;
     const el = this.base?.nativeElement;
     if (!el) return;
     const w = el.clientWidth,
       h = el.clientHeight,
       narrow = w < 730;
-    this.zoom = zoom ?? this.zoom;
-    this.scale = (512 * 2 ** this.zoom) / 360;
+    if (this.wide || this.zoom < streetZoom) this.zoom = blockZoom;
+    this.scale = scaleAt(this.zoom);
     const dx = narrow ? 0 : Math.min(165, w * 0.14),
       dy = narrow ? -Math.min(h * 0.235, 190) : -Math.min(90, h * 0.1);
     this.center = [
       p[0] - dx / this.scale,
-      p[1] + (dy * Math.cos((p[1] * Math.PI) / 180)) / this.scale,
+      latitude(north(p[1]) + dy / this.scale),
     ];
     this.map?.jumpTo({ center: this.center, zoom: this.zoom });
     this.redraw();
   }
   pick(p: Point) {
+    if (this.zoom < streetZoom) return;
     const hit = nearest(
       p,
       this.city.blocks,
@@ -173,21 +284,34 @@ export class StreetMap {
   fallback(el: HTMLElement) {
     el.tabIndex = 0;
     const pointers = new Map<number, Point>();
-    let travel = 0;
+    let travel = 0,
+      startZoom = this.zoom;
     const gap = () => {
       const [a, b] = [...pointers.values()];
       return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
     };
-    const update = (dx: number, dy: number, dz = 0) => {
-      this.center = [
-        this.center[0] - dx / this.scale,
-        this.center[1] +
-          (dy * Math.cos((this.center[1] * Math.PI) / 180)) / this.scale,
+    const update = (
+      dx: number,
+      dy: number,
+      dz = 0,
+      anchorX = 0,
+      anchorY = 0,
+    ) => {
+      const nextZoom = Math.max(this.fit.zoom, Math.min(19, this.zoom + dz));
+      const shift = 1 / this.scale - 1 / scaleAt(nextZoom);
+      const p: Point = [
+        this.center[0] - dx / this.scale + anchorX * shift,
+        latitude(north(this.center[1]) + dy / this.scale - anchorY * shift),
       ];
-      this.zoom = Math.max(12, Math.min(19, this.zoom + dz));
+      const { center, zoom } = constrain(p, nextZoom, this.fit);
+      this.center = center;
+      this.zoom = zoom;
+      this.scale = scaleAt(zoom);
       this.redraw();
     };
     el.onpointerdown = (e) => {
+      if ((e.target as Element).closest("button")) return;
+      if (!pointers.size) startZoom = this.zoom;
       el.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
       travel = pointers.size > 1 ? 50 : 0;
@@ -200,36 +324,67 @@ export class StreetMap {
       const dx = e.clientX - prev[0],
         dy = e.clientY - prev[1];
       travel += Math.hypot(dx, dy);
-      if (old) update(0, 0, Math.log2(gap() / old));
-      else update(dx, dy);
+      if (old) {
+        const [a, b] = [...pointers.values()];
+        update(
+          dx / 2,
+          dy / 2,
+          Math.log2(gap() / old),
+          (a[0] + b[0] - el.clientWidth) / 2,
+          (a[1] + b[1] - el.clientHeight) / 2,
+        );
+      } else update(dx, dy);
     };
     el.onpointercancel = (e) => {
       pointers.delete(e.pointerId);
       travel = 50;
     };
     el.onpointerup = (e) => {
-      pointers.delete(e.pointerId);
+      if (!pointers.delete(e.pointerId)) return;
       if (travel < 6)
         this.pick([
           this.center[0] + (e.clientX - el.clientWidth / 2) / this.scale,
-          this.center[1] -
-            ((e.clientY - el.clientHeight / 2) *
-              Math.cos((this.center[1] * Math.PI) / 180)) /
-              this.scale,
+          latitude(
+            north(this.center[1]) -
+              (e.clientY - el.clientHeight / 2) / this.scale,
+          ),
         ]);
-      else if (!pointers.size) this.moved.emit(this.center);
+      else if (!pointers.size && this.zoom >= startZoom) this.reportMove();
     };
     el.onwheel = (e) => {
       e.preventDefault();
-      update(0, 0, -e.deltaY / 400);
+      update(
+        0,
+        0,
+        -e.deltaY / 400,
+        e.clientX - el.clientWidth / 2,
+        e.clientY - el.clientHeight / 2,
+      );
+      clearTimeout(this.moveTimer);
+      if (e.deltaY < 0)
+        this.moveTimer = window.setTimeout(() => this.reportMove(), 200);
     };
     el.onkeydown = (e) => {
       const k = e.key;
+      if (
+        ![
+          "ArrowLeft",
+          "ArrowRight",
+          "ArrowUp",
+          "ArrowDown",
+          "+",
+          "=",
+          "-",
+        ].includes(k)
+      )
+        return;
+      e.preventDefault();
       update(
         k === "ArrowLeft" ? 80 : k === "ArrowRight" ? -80 : 0,
         k === "ArrowUp" ? 80 : k === "ArrowDown" ? -80 : 0,
-        k === "+" ? 1 : k === "-" ? -1 : 0,
+        k === "+" || k === "=" ? 1 : k === "-" ? -1 : 0,
       );
+      if (k !== "-") this.reportMove();
     };
   }
   draw() {
@@ -244,17 +399,42 @@ export class StreetMap {
     c.height = h * r;
     g.scale(r, r);
     const [lng, lat] = this.center,
-      sx = (this.scale = (512 * 2 ** this.zoom) / 360),
-      sy = sx / Math.cos((lat * Math.PI) / 180);
+      sx = (this.scale = scaleAt(this.zoom)),
+      cy = north(lat);
     const x = (n: number) => w / 2 + (n - lng) * sx,
-      y = (n: number) => h / 2 - (n - lat) * sy;
+      y = (n: number) => h / 2 - (north(n) - cy) * sx;
     const project = (p?: Point): Point | undefined =>
       p ? [x(p[0]), y(p[1])] : undefined;
+    const visible =
+      this.zoom < 10
+        ? []
+        : this.city.blocks.filter(
+            ({ bounds: [a, b, c, d] }) =>
+              x(c) > -40 && x(a) < w + 40 && y(d) < h + 40 && y(b) > -40,
+          );
+    const car = project(this.car);
+    const carInView =
+      car && car[0] >= 0 && car[0] < w && car[1] >= 0 && car[1] < h;
+    const wide = this.zoom < streetZoom || (!visible.length && !carInView);
     this.zone.run(() => {
-      this.sign = project(this.active?.center);
-      this.pin = project(this.car);
-      this.dot = project(this.gps);
-      this.corner = project(this.ticketPin || undefined);
+      if (wide !== this.wide) {
+        this.wide = wide;
+        this.overviewChange.emit(wide);
+      }
+      this.cityPins = wide
+        ? this.cities
+            .map(([code, { name, point }]) => ({
+              code,
+              name,
+              x: x(point[0]),
+              y: y(point[1]),
+            }))
+            .filter((p) => p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h)
+        : [];
+      this.sign = wide ? undefined : project(this.active?.center);
+      this.pin = wide ? undefined : car;
+      this.dot = wide ? undefined : project(this.gps);
+      this.corner = wide ? undefined : project(this.ticketPin || undefined);
     });
     const dark = this.dark,
       palette: Record<string, string> = dark
@@ -280,6 +460,7 @@ export class StreetMap {
           };
     g.fillStyle = palette["base"];
     g.fillRect(0, 0, w, h);
+    if (wide) this.region?.draw(g, x, y, this.zoom, dark);
     const path = (a: number[]) => {
       g.moveTo(x(a[0]), y(a[1]));
       for (let i = 2; i < a.length; i += 2) g.lineTo(x(a[i]), y(a[i + 1]));
@@ -289,11 +470,11 @@ export class StreetMap {
       g.strokeStyle = color;
       g.stroke();
     }
-    const size = Math.max(0.45, Math.min(2.8, 2 ** (this.zoom - 16)));
+    const size = Math.min(2.8, 2 ** (this.zoom - 16));
     const landmarks: Shape[] = [];
     g.lineJoin = "round";
     g.lineCap = "round";
-    if (this.city.code === SYR && this.zoom > 13) {
+    if (this.city.code === SYR && !wide) {
       const groups: Record<string, number[][]> = {};
       for (const shape of this.shapes) {
         const [kind, line, label] = shape;
@@ -327,54 +508,14 @@ export class StreetMap {
         }
       }
     }
-    const visible = this.city.blocks.filter(
-      ({ bounds: [a, b, c, d] }) =>
-        x(c) > -40 && x(a) < w + 40 && y(d) < h + 40 && y(b) > -40,
-    );
     const roads = visible.flatMap((b) => b.lines);
     g.beginPath();
     roads.forEach(path);
-    stroke(palette["edge"], size * 15 + 2);
-    stroke(palette["road"], size * 15);
-    const win = windowAt(
-      this.minute * 60000,
-      this.city.data.timeZone,
-      this.hours,
+    if (!wide) stroke(palette["edge"], size * 15 + 2);
+    stroke(
+      wide && dark ? "#626e7c" : palette["road"],
+      Math.max(0.5, size * 15),
     );
-    const selected = this.active;
-    const sorted = visible.sort(
-      (a, b) =>
-        Math.hypot(x(a.center[0]) - w / 2, y(a.center[1]) - h / 2) -
-        Math.hypot(x(b.center[0]) - w / 2, y(b.center[1]) - h / 2),
-    );
-    for (const b of [
-      ...sorted.slice(0, 200),
-      ...(selected ? [selected] : []),
-      ...this.ticket,
-    ]) {
-      const focus = selected === b,
-        isTicket = this.ticket.includes(b),
-        street = b.name === this.street;
-      const a = this.city.rate(b, win.day, win.start, win.count);
-      if (!a && !focus && !street && !isTicket) continue;
-      const color = isTicket ? "#2e6bff" : a ? colors[a.level] : "#999da5";
-      g.beginPath();
-      b.lines.forEach(path);
-      if (focus || isTicket) {
-        stroke("#fff", 15);
-        if (!this.classic) stroke("#16363f", 12);
-        stroke(color, 9);
-        if (!this.classic && !isTicket && this.zoom > 14) {
-          g.setLineDash([4, 6]);
-          stroke("#ffffffed", 1.4);
-          g.setLineDash([]);
-        }
-      } else {
-        g.globalAlpha = street ? 1 : this.classic ? 0.78 : 0.7;
-        stroke(color, street ? 7 : Math.min(5, 3.8 * size));
-        g.globalAlpha = 1;
-      }
-    }
     const occupied: number[][] = [];
     if (this.sign)
       occupied.push([this.sign[0] - 96, this.sign[1] - 72, 192, 96]);
@@ -417,6 +558,55 @@ export class StreetMap {
       g.restore();
       return true;
     };
+    if (wide) {
+      for (const p of this.cityPins)
+        occupied.push([p.x - 94, p.y - 62, 188, 76]);
+      for (const [pop, name, lng, lat] of this.region?.towns || []) {
+        if (this.zoom < 7 && pop < 200000) continue;
+        if (x(lng) < 0 || x(lng) > w || y(lat) < 0 || y(lat) > h) continue;
+        label(name, x(lng), y(lat), 0);
+      }
+      return;
+    }
+    const win = windowAt(
+      this.minute * 60000,
+      this.city.data.timeZone,
+      this.hours,
+    );
+    const selected = this.active;
+    const sorted = visible.sort(
+      (a, b) =>
+        Math.hypot(x(a.center[0]) - w / 2, y(a.center[1]) - h / 2) -
+        Math.hypot(x(b.center[0]) - w / 2, y(b.center[1]) - h / 2),
+    );
+    for (const b of [
+      ...sorted.slice(0, 200),
+      ...(selected ? [selected] : []),
+      ...this.ticket,
+    ]) {
+      const focus = selected === b,
+        isTicket = this.ticket.includes(b),
+        street = b.name === this.street;
+      const a = this.city.rate(b, win.day, win.start, win.count);
+      if (!a && !focus && !street && !isTicket) continue;
+      const color = isTicket ? "#2e6bff" : a ? colors[a.level] : "#999da5";
+      g.beginPath();
+      b.lines.forEach(path);
+      if (focus || isTicket) {
+        stroke("#fff", 15);
+        if (!this.classic) stroke("#16363f", 12);
+        stroke(color, 9);
+        if (!this.classic && !isTicket && this.zoom > 14) {
+          g.setLineDash([4, 6]);
+          stroke("#ffffffed", 1.4);
+          g.setLineDash([]);
+        }
+      } else {
+        g.globalAlpha = street ? 1 : this.classic ? 0.78 : 0.7;
+        stroke(color, street ? 7 : Math.min(5, 3.8 * size));
+        g.globalAlpha = 1;
+      }
+    }
     const used = new Set<string>();
     for (const b of sorted) {
       if (used.has(b.name) || b === selected) continue;

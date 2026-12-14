@@ -3,7 +3,10 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import assert from "node:assert/strict";
+import { DC, NYC, places, SYR } from "../src/risk.ts";
 let lookups = 0;
+const areaRequests = [];
+let cityCodes = [SYR];
 let enrollments = 0;
 const email = "driver-" + Date.now() + "@example.invalid";
 const password = "Testing-9072-Fake!";
@@ -69,8 +72,45 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (path === "/api/v1/web/parking/")
       return res.end(JSON.stringify({ results: [], next: null }));
+    if (path === "/api/v1/web/streets/nearby/") {
+      assert.equal(req.method, "POST");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const { longitude: x, latitude: y } = JSON.parse(body);
+      areaRequests.push([x, y]);
+      const code = [DC, NYC].find(
+        (id) => places[id].point[0] === x && places[id].point[1] === y,
+      );
+      assert.ok(code, "Only request a city center after selection");
+      const block = {
+        block: 100,
+        from: "First",
+        to: "Second",
+        tickets: 1,
+        lines: [[x - 0.001, y, x + 0.001, y]],
+      };
+      return res.end(
+        JSON.stringify({
+          code,
+          truncated: false,
+          snapshot: {
+            city: places[code].name,
+            timeZone: "America/New_York",
+            weeks: 52,
+            coverageEnd: "2026-12-09",
+            attribution: "Test data",
+            categories: [],
+            streets: [
+              { name: code === DC ? "10th St NW" : "W 40 St", blocks: [block] },
+            ],
+          },
+        }),
+      );
+    }
     if (path === "/api/v1/web/cities/")
-      return res.end(JSON.stringify({ results: [{ code: "us-ny-syracuse" }] }));
+      return res.end(
+        JSON.stringify({ results: cityCodes.map((code) => ({ code })) }),
+      );
     if (path === "/api/v1/web/vehicles/garage/") {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -384,6 +424,8 @@ try {
   await see("Parking for");
   await button("Change").waitFor();
   await page.waitForURL("**/#risk");
+  // The initial search above covers a Syracuse-only server. Now offer both remote maps.
+  cityCodes = [SYR, DC, NYC];
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
@@ -393,6 +435,41 @@ try {
   assert.equal(await page.locator("dialog article").count(), 2);
   await click("Close settings");
   await shot("dark");
+  if (!process.env.PWA_URL) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [width, height, id, street] of [
+      [1280, 800, DC, "10th St NW"],
+      [320, 568, NYC, "W 40 St"],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(
+        () => document.querySelector("cw-map>canvas").width === innerWidth,
+      );
+      const map = page.locator(".maplibregl-canvas, .map-base[tabindex]");
+      await map.focus();
+      for (let n = 0; n < 4; n++) {
+        await page.keyboard.press("-");
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+      }
+      await click("Show all");
+      await button("Explore Washington, DC").waitFor();
+      await button("Explore New York City").waitFor();
+      assert.equal(await page.locator(".blade").count(), 0);
+      await shot("cities-" + width);
+      await click("Explore " + places[id].name);
+      await page.locator(".blade").filter({ hasText: street }).waitFor();
+      await page
+        .locator(".eyebrow")
+        .filter({ hasText: places[id].name })
+        .waitFor();
+    }
+    assert.deepEqual(areaRequests, [places[DC].point, places[NYC].point]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await click("Change");
+    await click("Syracuse");
+    await page.locator(".blade").filter({ hasText: "Marshall St" }).waitFor();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+  }
   await click("Vehicles");
   await click("Add");
   await shot("add");
@@ -486,6 +563,7 @@ try {
   );
   assert.ok(
     paths.includes("/syracuse.json") &&
+      paths.includes("/region.json") &&
       !paths.some((p) => p.startsWith("/api/")),
   );
   if (process.env.PWA_URL) {

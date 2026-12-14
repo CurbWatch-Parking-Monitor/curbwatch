@@ -9,6 +9,7 @@ import {
 import { FormsModule } from "@angular/forms";
 import { NgTemplateOutlet } from "@angular/common";
 import { StreetMap } from "./map";
+import { cityAt, streetZoom } from "./region.ts";
 import { Icon } from "./icons";
 import { Settings } from "./settings";
 import { Garage } from "./garage";
@@ -52,6 +53,7 @@ export class App {
   settings = "";
   previous: Tab = "risk";
   places = Object.entries(places).filter(([code]) => code === SYR);
+  overview = false;
   syr = SYR;
   end = end;
   city!: City;
@@ -210,13 +212,9 @@ export class App {
       ).json();
       await prefs;
       if (signal.aborted) return;
-      this.offline = this.city = new City(data);
+      this.offline = new City(data);
+      this.showSyracuse();
       this.insights = this.city.totals();
-      this.pick(
-        this.city.blocks.find(
-          (b) => b.name === "Marshall St" && b.block === 100,
-        ) ?? this.city.blocks[0],
-      );
       this.pickSlot(this.date.day * 24 + this.date.hour);
     } catch {
       this.failed = true;
@@ -470,27 +468,26 @@ export class App {
     if (!automatic && this.city && this.tab !== "risk") this.go("risk");
     this.map?.fly(b.center);
   }
-  reset() {
-    if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
-    this.watch = undefined;
+  showSyracuse() {
     this.lastFix = undefined;
-    this.follow = false;
-    this.pin = undefined;
-    this.request++;
-    this.waiting = false;
     this.nearby = false;
     this.coverage = "";
     this.truncated = false;
+    this.city = this.offline;
+    this.pick(
+      this.offline.streets.get("Marshall St")?.find((b) => b.block === 100) ??
+        this.offline.blocks[0],
+    );
+  }
+  reset() {
+    if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
+    this.watch = undefined;
+    this.pin = undefined;
     this.useNearby = false;
     try {
       localStorage.removeItem(this.store.nearbyKey);
     } catch {}
-    this.city = this.offline;
-    this.pick(
-      this.offline.blocks.find(
-        (b) => b.name === "Marshall St" && b.block === 100,
-      ) ?? this.offline.blocks[0],
-    );
+    this.showSyracuse();
     this.go("risk");
   }
   async area(point: Point, manual = true, stay?: Stay) {
@@ -538,14 +535,26 @@ export class App {
     }
   }
   moved(p: Point) {
-    if (
-      this.nearby &&
-      this.lastFix &&
-      !this.waiting &&
-      distance(p, this.lastFix) > 400 &&
-      this.tab === "risk"
-    )
+    if (this.tab !== "risk" || this.waiting) return;
+    const code = cityAt(p);
+    if (!code || !this.places.some(([id]) => id === code)) return;
+    if (code !== this.city.code) {
+      // Zooming into a different city uses its public center, just like Search.
+      this.startCity(code);
+      return;
+    }
+    if (this.nearby && this.lastFix && distance(p, this.lastFix) > 400)
       void this.area(p);
+  }
+  setOverview(wide: boolean) {
+    this.overview = wide;
+    if (wide && this.map && this.map.zoom < streetZoom) {
+      // A pending street lookup or GPS update must not undo a zoom out.
+      this.request++;
+      this.waiting = false;
+      this.follow = false;
+      this.coverage = "";
+    }
   }
   locate(remote = this.useNearby || this.nearby) {
     if (!navigator.geolocation) {
@@ -617,8 +626,12 @@ export class App {
   }
   startCity(code: string) {
     if (this.settings) this.closeSettings();
+    if (code === "nearby") return this.locate(true);
+    if (this.overview || this.tab === "search") this.resize("summary");
     if (code === "offline") this.reset();
-    else if (code === "nearby") this.locate(true);
+    else if (code === SYR) this.showSyracuse();
+    else if (!this.online)
+      this.coverage = "Connect to load streets in " + places[code].name + ".";
     else void this.area(places[code].point);
   }
   showCar() {

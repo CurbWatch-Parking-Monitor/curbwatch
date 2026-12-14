@@ -2,10 +2,14 @@
   [class.dark]="dark"
   [class.compact]="size === 'peek'"
   [class.expanded]="size === 'full'"
+  [class.choosing]="overview && tab === 'risk'"
 >
   @if (city) {
     <cw-map
       [city]="city"
+      [cities]="places"
+      (chooseCity)="startCity($event)"
+      (overviewChange)="setOverview($event)"
       [active]="tab === 'parked' && stay ? stayBlock : block"
       [car]="stay?.point"
       [gps]="pin"
@@ -53,6 +57,15 @@
         <button (click)="update()">Update available · Reload</button>
       }
     </div>
+    @if (overview && tab === "risk") {
+      <section class="city-picker">
+        <header>
+          <h1>Choose a city</h1>
+          <button class="bare" (click)="map?.showAll()">Show all</button>
+        </header>
+        <ng-container *ngTemplateOutlet="cityList" />
+      </section>
+    }
     <div
       class="tray"
       [class.dragging]="drag"
@@ -390,19 +403,7 @@
                 [(ngModel)]="search"
               />
               @if (!search) {
-                <div class="cities">
-                  @for (place of places; track place[0]) {
-                    <button
-                      class="soft"
-                      [class.chosen]="city.code === place[0]"
-                      (click)="
-                        startCity(place[0] === syr ? 'offline' : place[0])
-                      "
-                    >
-                      {{ place[1].name }}
-                    </button>
-                  }
-                </div>
+                <ng-container *ngTemplateOutlet="cityList" />
                 @if (!nearby && insights) {
                   <button class="row" (click)="resize('full')">
                     Ticket activity across Syracuse <cw-icon name="up" />
@@ -517,6 +518,19 @@
       </button>
     </nav>
 
+    <ng-template #cityList>
+      <div class="cities">
+        @for (place of places; track place[0]) {
+          <button
+            class="soft"
+            [class.chosen]="city.code === place[0]"
+            (click)="startCity(place[0])"
+          >
+            {{ place[1].name }}
+          </button>
+        }
+      </div>
+    </ng-template>
     <ng-template #picker
       ><div class="picker">
         <h3>Parking for</h3>

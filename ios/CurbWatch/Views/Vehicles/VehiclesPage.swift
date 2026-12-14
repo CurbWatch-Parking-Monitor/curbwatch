@@ -57,7 +57,7 @@ struct VehiclesPage: View {
         let garage = model.garage
         let isEmpty = garage.vehicles.isEmpty
         let showsDetail = showsHeaderDetail
-        PanelPage(obstruction: obstruction, onHeaderHeight: { height in
+        return PanelPage(obstruction: obstruction, onHeaderHeight: { height in
             if showsDetail { headerHeight = height }
         }) {
             if isEmpty {

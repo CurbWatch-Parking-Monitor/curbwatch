@@ -1,7 +1,7 @@
 import CoreLocation
 import Observation
 
-/// Live location with the modern Core Location async API. Nothing leaves the device.
+/// Live location with the modern Core Location async API.
 @MainActor
 @Observable
 final class LocationService {

@@ -324,7 +324,7 @@ private struct HomePage: View {
     private var header: some View {
         switch model.phase {
         case .loading:
-            PanelTitle(symbol: "map", title: "Loading Syracuse streets") { ProgressView() }
+            PanelTitle(symbol: "map", title: "Loading streets") { ProgressView() }
         case .failed:
             PanelTitle(symbol: "exclamationmark.triangle", title: "Couldn't load ticket history") { EmptyView() }
         case .needsPermission:
@@ -334,7 +334,7 @@ private struct HomePage: View {
         case .locating:
             PanelTitle(symbol: "location.magnifyingglass", title: "Finding your block", pulses: true) { ProgressView() }
         case .outside:
-            PanelTitle(symbol: "map", title: "You're outside Syracuse") { searchButton }
+            PanelTitle(symbol: "map", title: "No matching block") { searchButton }
         case .choosing:
             PanelTitle(symbol: "location.fill", caption: "Near you", title: "Which block are you on?") { searchButton }
         case .result(let block):
@@ -348,33 +348,38 @@ private struct HomePage: View {
         case .loading:
             Message("Getting a year of ticket history ready.")
         case .failed:
-            Message("Reinstall CurbWatch to restore its street data.")
+            if model.online {
+                Message("Check your connection or switch to the offline map in Settings.")
+                SecondaryButton(title: "Try Again") { model.retryNearby() }
+            } else {
+                Message("Reinstall CurbWatch to restore its street data.")
+            }
         case .needsPermission:
             VStack(alignment: .leading, spacing: 18) {
-                Message("CurbWatch checks the block you're on against a year of Syracuse ticket records. Your location stays on this iPhone.")
+                Message(model.online ? "CurbWatch sends your approximate location to load nearby streets." : "CurbWatch matches your location to the offline Syracuse map on this iPhone.")
                 VStack(spacing: 10) {
                     PrimaryButton(title: "Use My Location", symbol: "location.fill") { model.requestLocation() }
-                    SecondaryButton(title: "Choose a Street") { panel.openSearch() }
+                    if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
                 }
             }
         case .denied:
             VStack(alignment: .leading, spacing: 18) {
-                Message("Turn on location for CurbWatch in Settings, or pick your street by hand.")
+                Message("Turn on location for CurbWatch in Settings to find your block.")
                 VStack(spacing: 10) {
                     PrimaryButton(title: "Open Settings", symbol: "gear") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
-                    SecondaryButton(title: "Choose a Street") { panel.openSearch() }
+                    if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
                 }
             }
         case .locating:
             Message("This is quickest outdoors with a clear view of the sky.")
         case .outside:
             VStack(alignment: .leading, spacing: 18) {
-                Message("CurbWatch covers Syracuse, NY for now. Explore its busiest block or pick any street.")
+                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Explore Syracuse or pick any street.")
                 VStack(spacing: 10) {
-                    PrimaryButton(title: "Explore Syracuse", symbol: "sparkle.magnifyingglass") { model.exploreBusiestBlock() }
-                    SecondaryButton(title: "Choose a Street") { panel.openSearch() }
+                    if !model.online { PrimaryButton(title: "Explore Syracuse", symbol: "sparkle.magnifyingglass") { model.exploreBusiestBlock() } }
+                    if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
                 }
             }
         case .choosing(let candidates):

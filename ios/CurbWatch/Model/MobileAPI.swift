@@ -1,0 +1,91 @@
+import Foundation
+
+/// Keep credentials and coordinates on the configured HTTPS origin, even on redirects.
+private final class MobileRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? { nil }
+}
+
+struct MobileAPI: Sendable {
+    static let base = URL(string: "https://api.curbwatch.io/api/v1/")!
+    static let shared = MobileAPI()
+    private let session: URLSession
+
+    init(configuration: URLSessionConfiguration = .ephemeral) {
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.timeoutIntervalForRequest = 15
+        session = URLSession(configuration: configuration, delegate: MobileRedirectPolicy(), delegateQueue: nil)
+    }
+
+    struct Failure: LocalizedError {
+        let status: Int
+        let errorDescription: String?
+        init(_ status: Int, _ data: Data) {
+            self.status = status
+            if status == 400, let fields = try? JSONDecoder().decode([String: [String]].self, from: data),
+               let message = fields.values.compactMap({ $0.first }).first {
+                errorDescription = message
+            } else if status == 400 || status == 401 {
+                errorDescription = (try? JSONDecoder().decode([String: String].self, from: data))?["detail"]
+                    ?? "Check your information and try again."
+            } else if status == 429 {
+                errorDescription = "Too many attempts. Please wait a minute and try again."
+            } else {
+                errorDescription = "CurbWatch is unavailable right now. Please try again later."
+            }
+        }
+    }
+
+    @discardableResult
+    func send(_ path: String, method: String = "POST", token: String? = nil, body: Data? = nil) async throws -> Data {
+        var request = URLRequest(url: Self.base.appendingPathComponent(path))
+        request.httpMethod = method
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else { throw Failure(http.statusCode, data) }
+        return data
+    }
+
+    struct Radius: Encodable {
+        let latitude: Double
+        let longitude: Double
+        let radius_m = 1000
+
+        init(_ lat: Double, _ lon: Double) {
+            latitude = (lat * 1000).rounded() / 1000
+            longitude = (lon * 1000).rounded() / 1000
+        }
+    }
+
+    struct Area: Decodable, Sendable {
+        let code: String?
+        let snapshot: RiskSnapshot?
+        let truncated: Bool
+
+        func map() throws -> CityRiskMap? {
+            guard let snapshot else {
+                guard code == nil else { throw CityRiskMap.LoadError.invalid }
+                return nil
+            }
+            guard code != nil, snapshot.version == 1, (1...52).contains(snapshot.weeks)
+            else { throw CityRiskMap.LoadError.invalid }
+            let map = try CityRiskMap(snapshot: snapshot)
+            guard (1...250).contains(map.blocks.count), map.blocks.allSatisfy({ $0.key != nil })
+            else { throw CityRiskMap.LoadError.invalid }
+            return map
+        }
+    }
+
+    func nearby(_ point: Radius) async throws -> (CityRiskMap?, String?, Bool) {
+        let data = try await send("streets/nearby/", body: JSONEncoder().encode(point))
+        let area = try JSONDecoder().decode(Area.self, from: data)
+        return (try area.map(), area.code, area.truncated)
+    }
+}

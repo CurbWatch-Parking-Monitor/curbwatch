@@ -1,0 +1,112 @@
+name: curbwatch-mobile
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME}-api
+  pull_policy: never
+  restart: unless-stopped
+  environment: &app-env
+    MAIL_ENABLED: ${MAIL_ENABLED:-false}
+    APNS_ENABLED: ${APNS_ENABLED:-false}
+    FCM_ENABLED: ${FCM_ENABLED:-false}
+    SECRET_KEY: ${SECRET_KEY:?Run python3 backend/bootstrap.py}
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+    DB_PASSWORD: ${DB_PASSWORD:?}
+    BROKER_PASSWORD: ${BROKER_PASSWORD:?}
+    SYNC_PUBLIC: ${SYNC_PUBLIC:-false}
+    ENABLE_CHECKS: ${ENABLE_CHECKS:-false}
+  depends_on:
+    init: {condition: service_completed_successfully}
+    broker: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  db:
+    build: ./backend/postgres
+    image: ${COMPOSE_PROJECT_NAME}-postgres
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: curbwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./backend/db-init.sql:/docker-entrypoint-initdb.d/99-app.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "curbwatch"]
+      interval: 5s
+      timeout: 4s
+      retries: 25
+  extensions:
+    image: ${COMPOSE_PROJECT_NAME}-postgres
+    pull_policy: never
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - ./backend/postgres/enable.sql:/enable.sql:ro
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", "db", "-U", "postgres", "-d", "curbwatch", "-f", "/enable.sql"]
+  broker:
+    image: rabbitmq:4-alpine
+    hostname: broker
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: curbwatch
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:?}
+    volumes: ["broker:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 8s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  init:
+    <<: *app
+    build: {context: ., dockerfile: backend/Dockerfile}
+    restart: "no"
+    depends_on:
+      extensions: {condition: service_completed_successfully}
+    command: ["sh", "-ec", "python manage.py migrate --noinput && python manage.py import_city us-ny-syracuse /seed/syracuse.json --if-empty"]
+  api:
+    <<: *app
+    ports: ["127.0.0.1:${PORT:-8086}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+  imports:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "-Q", "imports", "-c", "1", "-l", "INFO"]
+  checks:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "-Q", "checks", "-c", "1", "-l", "INFO"]
+  delivery:
+    <<: *app
+    environment:
+      <<: *app-env
+      DELIVERY_WORKER: "true"
+      BREVO_SMTP_LOGIN: ${BREVO_SMTP_LOGIN:-}
+      BREVO_SMTP_KEY: ${BREVO_SMTP_KEY:-}
+      APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-com.curbwatch.app}
+      APNS_SANDBOX: ${APNS_SANDBOX:-true}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+    command: ["celery", "-A", "config", "worker", "-Q", "delivery", "-c", "1", "-l", "INFO"]
+  scheduler:
+    <<: *app
+    command: ["celery", "-A", "config", "beat", "-s", "/tmp/schedule", "-l", "INFO"]
+volumes:
+  db:
+  broker:

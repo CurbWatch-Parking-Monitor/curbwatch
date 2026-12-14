@@ -1,0 +1,132 @@
+"""Recover missed deliveries from durable due dates. Broker messages contain IDs only."""
+
+import logging
+import time
+import uuid
+from datetime import timedelta
+
+from celery import shared_task
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from .archive import synchronize
+from .delivery import flush_deliveries, queue_event
+from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
+from .partitions import maintain_archive
+from .providers import CHECKERS, IMPORTERS
+from .schedule import next_night, nightly_window
+
+log = logging.getLogger(__name__)
+
+
+def enqueue(queryset, queue):
+    # Claim at most a minute's work. Expired claims can safely be reissued.
+    with transaction.atomic():
+        targets = []
+        fields = ["pk", "timezone"] if queue == "imports" else ["pk"]
+        for target in (
+            queryset.select_for_update(skip_locked=True).only(*fields).order_by("next_check")[:20]
+        ):
+            now = timezone.now()
+            if queue == "imports" and not nightly_window(now, target.timezone):
+                target.next_check = next_night(now, target.timezone)
+                target.lease = None
+                target.save(update_fields=["next_check", "lease"])
+                continue
+            targets.append(target)
+            target.lease = uuid.uuid4()
+            target.next_check = timezone.now() + timedelta(minutes=35)
+            target.save(update_fields=["next_check", "lease"])
+    for target in targets:
+        refresh.apply_async(args=[queue, str(target.pk), str(target.lease)], queue=queue)
+
+
+@shared_task
+def dispatch():
+    now = timezone.now()
+    PasswordChallenge.objects.filter(expires_at__lte=now).delete()
+    Session.objects.filter(expires_at__lte=now).delete()
+    if settings.SYNC_PUBLIC:
+        enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
+    if settings.ENABLE_CHECKS:
+        enqueue(
+            Vehicle.objects.filter(city_id__in=CHECKERS, next_check__lte=now, user__is_active=True),
+            "checks",
+        )
+
+
+def reconcile(vehicle, rows):
+    for row in rows:
+        number = row["ticket_number"]
+        ticket, created = Ticket.objects.get_or_create(
+            vehicle=vehicle, number=number, defaults={"details": row}
+        )
+        status_changed = any(
+            ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
+        )
+        if not created:
+            if ticket.details == row:
+                continue
+            ticket.details = row
+            ticket.save()
+        item = Notification.objects.create(ticket=ticket, event="new" if created else "changed")
+        # Initial lookup establishes a baseline, not a burst of historical alerts.
+        if vehicle.last_success and (created or status_changed):
+            queue_event(
+                vehicle.user, "new_ticket" if created else "ticket_status", notification=item
+            )
+
+
+@shared_task
+def refresh(queue, pk, claim):
+    importing = queue == "imports"
+    model = City if importing else Vehicle
+    query = model.objects.filter(pk=pk, lease=claim)
+    if importing and not settings.SYNC_PUBLIC:
+        return
+    if not importing:
+        if not settings.ENABLE_CHECKS:
+            return
+        query = query.filter(user__is_active=True)
+    target = query.first()
+    if not target:
+        return
+    try:
+        if importing:
+            now = timezone.now()
+            if not nightly_window(now, target.timezone):
+                query.update(lease=None, next_check=next_night(now, target.timezone))
+                return
+            synchronize(pk, claim=claim)
+            return
+        # A single checks worker serializes searches across accounts.
+        time.sleep(1.1)
+        rows = CHECKERS[target.city_id](target.plate)
+        with transaction.atomic():
+            current = query.select_for_update(of=("self",)).first()
+            if not current:
+                return
+            reconcile(current, rows)
+            now = timezone.now()
+            interval = timedelta(hours=1)
+            query.update(lease=None, last_success=now, next_check=now + interval, failures=0)
+    except Exception as exc:
+        delay = min(60, 2 ** min(6, target.failures + 1))
+        query.update(
+            lease=None,
+            failures=target.failures + 1,
+            next_check=timezone.now() + timedelta(minutes=delay),
+        )
+        # Remote payloads may include identifiers. Log only the exception type.
+        log.error("%s job failed (%s), retry in %d min", queue, type(exc).__name__, delay)
+
+
+@shared_task
+def maintain_partitions():
+    maintain_archive()
+
+
+@shared_task
+def deliver():
+    flush_deliveries()

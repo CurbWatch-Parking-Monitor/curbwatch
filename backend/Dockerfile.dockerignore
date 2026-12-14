@@ -1,0 +1,6 @@
+**
+!backend/
+backend/**
+!backend/**/*.py
+!backend/requirements.txt
+!ios/CurbWatch/Resources/syracuse-risk.json

@@ -39,7 +39,7 @@ struct AddVehiclePage: View {
                 fields
                 checkResult
                 buttons
-                VehicleFootnote("CurbWatch looks the plate up on the City of Syracuse's public ticket site (mvb.syr.gov). Nothing else is sent anywhere, and your plates stay on this iPhone.")
+                VehicleFootnote("CurbWatch looks the plate up on the City of Syracuse's public ticket site (mvb.syr.gov). Enrolling a plate in monitoring also saves it to your CurbWatch account.")
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: draft.check)
             .animation(.smooth(duration: 0.25), value: draft.kind)

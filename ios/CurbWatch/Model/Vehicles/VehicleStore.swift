@@ -177,7 +177,7 @@ private struct Lenient<Value: Decodable>: Decodable {
 ///   for a vehicle already queued joins it rather than queueing again.
 /// - Not more than once a minute: unless `force`, a vehicle whose last successful check is
 ///   under 60 s old is skipped. Automatic checks (`refreshIfStale`) only touch vehicles not
-///   checked for 30 minutes. Failures can be retried at once; the portal's own backoff and
+///   checked for one hour. Failures can be retried at once; the portal's own backoff and
 ///   1.1 s spacing still apply.
 /// - A run stops asking once the site is unreachable (no session, HTTP failure or timeout
 ///   after the portal's retries, offline): the vehicles after it record the same failure
@@ -194,7 +194,7 @@ private struct Lenient<Value: Decodable>: Decodable {
 @Observable
 final class VehicleStore {
     static let minimumRefreshInterval: TimeInterval = 60
-    static let automaticRefreshInterval: TimeInterval = 30 * 60
+    static let automaticRefreshInterval: TimeInterval = 60 * 60
 
     nonisolated static let defaultFileURL = URL.applicationSupportDirectory
         .appending(components: "Vehicles", "vehicles.json")
@@ -411,7 +411,7 @@ final class VehicleStore {
     }
 
     /// The automatic check when Vehicles opens or the app comes back: only vehicles whose
-    /// last check (successful or not) is 30 minutes old or more. Nil when none are.
+    /// last check (successful or not) is one hour old or more. Nil when none are.
     @discardableResult
     func refreshIfStale() async -> RefreshReport? {
         loadIfNeeded()

@@ -91,16 +91,89 @@ final class RiskModel {
         location.onUpdate = { [weak self] location in self?.locationChanged(location) }
     }
 
+    private(set) var online = MobileAccount.shared.signedIn && UserDefaults.standard.bool(forKey: "onlineStreets")
+    private(set) var mapRevision = 0
+    private(set) var truncated = false
+    private var noCoverage = false
+    private var cityCode: String?
+    @ObservationIgnored private var queryCenter: CLLocation?
+    @ObservationIgnored private var queriedAt = Date.distantPast
+    @ObservationIgnored private var download: Task<Void, Never>?
+
+    func useNearby(_ enabled: Bool) {
+        guard online != enabled else { return }
+        UserDefaults.standard.set(enabled, forKey: "onlineStreets")
+        online = enabled
+        download?.cancel()
+        queryCenter = nil
+        replaceMap(nil)
+        Task { await load() }
+    }
+
+    private func replaceMap(_ map: CityRiskMap?) {
+        mapRevision += 1
+        city = map
+        cityCode = nil
+        ticketLocator = nil
+        insights = nil
+        nearby = []
+        manualBlockID = nil
+        manualAnchor = nil
+        didFailToLoad = false
+        noCoverage = false
+        truncated = false
+    }
+
+    func retryNearby() {
+        queryCenter = nil
+        if let fix = location.location { locationChanged(fix) }
+    }
+
+    private func fetchNearby(_ fix: CLLocation) {
+        guard online, location.authorization == .allowed, fix.horizontalAccuracy >= 0 else { return }
+        if let queryCenter, queryCenter.distance(from: fix) < 400,
+           Date.now.timeIntervalSince(queriedAt) < (didFailToLoad ? 30 : 900) { return }
+        queryCenter = fix
+        queriedAt = .now
+        download?.cancel()
+        if city != nil || noCoverage || didFailToLoad { replaceMap(nil) }
+        let point = MobileAPI.Radius(fix.coordinate.latitude, fix.coordinate.longitude)
+        download = Task {
+            do {
+                let (map, code, clipped) = try await MobileAPI.shared.nearby(point)
+                guard !Task.isCancelled, online, location.authorization == .allowed else { return }
+                replaceMap(map)
+                cityCode = code
+                noCoverage = map == nil
+                truncated = clipped
+                if let map, code == "us-ny-syracuse" { ticketLocator = TicketLocator(city: map) }
+                if let current = location.location {
+                    nearby = map?.candidates(near: current.coordinate, within: 250) ?? []
+                }
+                if parkedBlock != nil { await parking.refreshAlerts { self.parkingReminders() } }
+            } catch {
+                if !Task.isCancelled { didFailToLoad = true }
+            }
+        }
+    }
+
     // MARK: - Loading
 
     func load() async {
         guard city == nil else { return }
+        if online {
+            await resumeParking()
+            return
+        }
+        let generation = mapRevision
         do {
             let (city, locator, insights) = try await Task.detached(priority: .userInitiated) {
                 let city = try CityRiskMap.loadBundled()
                 return (city, TicketLocator(city: city), CityInsights(city: city))
             }.value
+            guard !online, mapRevision == generation else { return }
             self.city = city
+            cityCode = "us-ny-syracuse"
             self.insights = insights
             ticketLocator = locator
         } catch {
@@ -113,9 +186,19 @@ final class RiskModel {
 
     func resumeParking() async {
         parking.dismissOldPin()
+        parking.syncIfNeeded()
         location.resumeIfAuthorized()
-        if location.authorization != .allowed { nearby = [] }
-        guard city != nil else { return }
+        if location.authorization != .allowed {
+            nearby = []
+            if online {
+                download?.cancel()
+                queryCenter = nil
+                replaceMap(nil)
+            }
+        } else if online, let fix = location.location {
+            locationChanged(fix)
+        }
+        guard city != nil, parking.session == nil || parkedBlock != nil else { return }
         await parking.refreshAlerts {
             self.parkingReminders()
         }
@@ -124,14 +207,15 @@ final class RiskModel {
     // MARK: - What to show
 
     var phase: Phase {
-        guard let city else { return didFailToLoad ? .failed : .loading }
-        if let manualBlockID { return .result(city.blocks[manualBlockID]) }
+        if !online && city == nil { return didFailToLoad ? .failed : .loading }
+        if let city, let manualBlockID { return .result(city.blocks[manualBlockID]) }
         switch location.authorization {
         case .denied: return .denied
         case .notDetermined: return location.isRequesting ? .locating : .needsPermission
         case .allowed: break
         }
         guard let current = location.location else { return .locating }
+        if city == nil { return didFailToLoad ? .failed : (noCoverage ? .outside : .loading) }
         let radius = Self.matchRadius(for: current)
         let close = nearby.filter { $0.distance <= radius }
         guard let best = close.first else { return .outside }
@@ -221,7 +305,7 @@ final class RiskModel {
         let streetIDs = Set(street?.blockIDs ?? [])
         let ticketIDs = ticket?.highlightedBlockIDs ?? []
         var shown = Set(blocks.map(\.id))
-        for id in (street?.blockIDs ?? []) + ticketIDs + [focusedID].compactMap(\.self) where shown.insert(id).inserted {
+        for id in (street?.blockIDs ?? []) + ticketIDs + [focusedID].compactMap(\.self) where city.blocks.indices.contains(id) && shown.insert(id).inserted {
             blocks.append(city.blocks[id])
         }
         let ticketSet = Set(ticketIDs)
@@ -229,7 +313,7 @@ final class RiskModel {
             let activity = city.activity(for: block, in: stayWindow)
             return block.lines.enumerated().map { index, line in
                 MapSegment(
-                    id: "\(block.id)-\(index)", coordinates: line, level: activity?.level ?? .low,
+                    id: "\(mapRevision)-\(block.id)-\(index)", coordinates: line, level: activity?.level ?? .low,
                     hasHistory: activity != nil, isFocused: block.id == focusedID,
                     isOnStreet: streetIDs.contains(block.id), isTicketPlace: ticketSet.contains(block.id)
                 )
@@ -248,8 +332,10 @@ final class RiskModel {
 
     /// The block you parked on.
     var parkedBlock: StreetBlock? {
-        guard let city, let id = parking.session?.blockID, city.blocks.indices.contains(id) else { return nil }
-        return city.blocks[id]
+        guard let city, let session = parking.session else { return nil }
+        if let key = session.blockKey { return city.blocks.first { $0.key == key } }
+        guard !online, city.blocks.indices.contains(session.blockID) else { return nil }
+        return city.blocks[session.blockID]
     }
 
     var parkingOutlook: ParkingOutlook? {
@@ -280,7 +366,7 @@ final class RiskModel {
         now = .now
         startParking(ParkingSession(
             blockID: block.id, start: now, hours: stayHours, latitude: spot.latitude, longitude: spot.longitude,
-            source: source
+            source: source, blockKey: block.key
         ))
     }
 
@@ -307,7 +393,7 @@ final class RiskModel {
     }
 
     private func startParking(_ session: ParkingSession) {
-        parking.park(session)
+        parking.park(session, city: cityCode, owner: MobileAccount.shared.parkingOwner)
         scheduleParkingReminders()
     }
 
@@ -327,6 +413,7 @@ final class RiskModel {
     }
 
     func select(_ block: StreetBlock) {
+        guard let city, city.blocks.indices.contains(block.id), city.blocks[block.id] == block else { return }
         manualBlockID = block.id
         manualAnchor = location.location
     }
@@ -351,6 +438,7 @@ final class RiskModel {
     }
 
     private func locationChanged(_ current: CLLocation) {
+        if online { fetchNearby(current) }
         guard let city else { return }
         nearby = city.candidates(near: current.coordinate, within: 250)
         if let manualAnchor, current.distance(from: manualAnchor) > 250 {

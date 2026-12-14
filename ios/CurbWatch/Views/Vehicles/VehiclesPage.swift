@@ -67,7 +67,7 @@ struct VehiclesPage: View {
     }
 
     private var sourceNote: LocalizedStringKey {
-        "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most every 30 minutes, or when you tap Check Now. Your plates stay on this iPhone. Times are Eastern Time."
+        "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Plates stay on this iPhone unless enrolled in account monitoring. Times are Eastern Time."
     }
 }
 
@@ -379,7 +379,7 @@ private struct EmptyVehiclesSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. No account needed, and your plates stay on this iPhone.")
+            Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. No account needed, and plates stay local unless you enroll them in monitoring.")
             Spacer(minLength: 18)
             PrimaryButton(title: "Add a Vehicle", symbol: "plus") { showAddForm(panel) }
         }

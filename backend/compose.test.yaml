@@ -1,0 +1,6 @@
+# Only for an isolated Compose project. Django creates and drops test_curbwatch.
+services:
+  api:
+    environment:
+      DB_USER: postgres
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?}

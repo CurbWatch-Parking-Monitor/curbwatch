@@ -54,7 +54,7 @@ struct RiskMapView: View {
                     .annotationTitles(.hidden)
                 }
                 if custom, span < 0.035, street == nil, ticket == nil,
-                   let block = model.focusedBlock, block.id != model.parking.session?.blockID {
+                   let block = model.focusedBlock, block.id != model.parkedBlock?.id {
                     Annotation(block.streetName, coordinate: block.center, anchor: .bottom) {
                         BlockSign(name: block.streetName, number: block.number)
                             .allowsHitTesting(false)
@@ -185,6 +185,7 @@ private final class StreetInk {
     }
 
     private struct Key: Equatable {
+        let revision: Int
         let area: MapArea
         let window: HourWindow
         let block: Int?
@@ -198,7 +199,7 @@ private final class StreetInk {
 
     func lines(for model: RiskModel, area: MapArea?, street: StreetEntry?, ticket: TicketPlace?) -> Lines {
         let next = area.flatMap { area in
-            model.stayWindow.map { Key(area: area, window: $0, block: model.focusedBlock?.id, street: street, ticket: ticket) }
+            model.stayWindow.map { Key(revision: model.mapRevision, area: area, window: $0, block: model.focusedBlock?.id, street: street, ticket: ticket) }
         }
         // Until MapKit reports its region, the fallback follows the GPS location.
         if let next, key == next { return drawing }

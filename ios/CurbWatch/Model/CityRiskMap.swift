@@ -9,6 +9,7 @@ struct RiskSnapshot: Decodable, Sendable {
     }
 
     struct Block: Decodable, Sendable {
+        let key: String?
         let block: Int
         let from: String
         let to: String
@@ -37,6 +38,7 @@ struct RiskSnapshot: Decodable, Sendable {
 /// One block of one street (for example, the 200 block of Marshall St).
 struct StreetBlock: Identifiable, Hashable, Sendable {
     let id: Int
+    let key: String?
     let streetID: Int
     let streetName: String
     let number: Int
@@ -55,9 +57,10 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     init(
         id: Int, streetID: Int, streetName: String, number: Int, from: String, to: String,
         lines: [[CLLocationCoordinate2D]], ticketCount: Int, typicalFine: Int?,
-        topCategories: [String], masks: [UInt64]
+        topCategories: [String], masks: [UInt64], key: String? = nil
     ) {
         self.id = id
+        self.key = key
         self.streetID = streetID
         self.streetName = streetName
         self.number = number
@@ -93,7 +96,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     /// "University to Walnut"
     var span: String { [from, to].filter { !$0.isEmpty }.joined(separator: " to ") }
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.key == rhs.key }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
@@ -178,7 +181,7 @@ struct CityRiskMap: Sendable {
                     id: blocks.count, streetID: streets.count, streetName: street.name,
                     number: raw.block, from: raw.from, to: raw.to, lines: lines,
                     ticketCount: raw.tickets ?? 0, typicalFine: raw.fine,
-                    topCategories: categories, masks: masks
+                    topCategories: categories, masks: masks, key: raw.key
                 )
                 ids.append(block.id)
                 blocks.append(block)

@@ -201,7 +201,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
 				INFOPLIST_KEY_NSCameraUsageDescription = "CurbWatch uses the camera to read a license plate, so you don't have to type it. The picture is read on this iPhone and never saved or sent.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "CurbWatch uses your location to find the block you're on and show its ticket risk. Your location stays on this iPhone.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "CurbWatch uses your location to find the block you're on and show its ticket risk. Nearby mode sends your approximate location to CurbWatch to load local streets.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -211,7 +211,9 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.curbwatch.app;
+				APS_ENVIRONMENT = development;
+				CODE_SIGN_ENTITLEMENTS = CurbWatch.entitlements;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.curbwatch.app";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -229,7 +231,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
 				INFOPLIST_KEY_NSCameraUsageDescription = "CurbWatch uses the camera to read a license plate, so you don't have to type it. The picture is read on this iPhone and never saved or sent.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "CurbWatch uses your location to find the block you're on and show its ticket risk. Your location stays on this iPhone.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "CurbWatch uses your location to find the block you're on and show its ticket risk. Nearby mode sends your approximate location to CurbWatch to load local streets.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -239,7 +241,9 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.curbwatch.app;
+				APS_ENVIRONMENT = production;
+				CODE_SIGN_ENTITLEMENTS = CurbWatch.entitlements;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.curbwatch.app";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};

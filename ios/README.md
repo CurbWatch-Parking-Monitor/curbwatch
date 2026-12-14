@@ -1,14 +1,13 @@
 # CurbWatch for iPhone
 
-Native SwiftUI app (iOS 26+, Liquid Glass). The Vue web app and FastAPI backend elsewhere in this
-repo are reference only; nothing here reuses their UI.
+Native SwiftUI app (iOS 26+, Liquid Glass). The [mobile API](../backend/API.md) lives at https://api.curbwatch.io/api/v1/.
 
 ## Open and run
 
 1. Open `ios/CurbWatch.xcodeproj` in Xcode 27.
 2. Pick an iPhone 18 Pro or iPhone Duo simulator and press Run.
 3. To test outside Syracuse, set a simulated location in Syracuse (Features ▸ Location ▸ Custom:
-   `43.04162, -76.13550` is the 100 block of Marshall St), or tap **Explore Syracuse** in the app.
+   `43.04162, -76.13550` is the 100 block of Marshall St), or choose **Continue offline** and tap **Explore Syracuse**.
 4. To try Vehicles with sample data, add the launch argument `-CWVehiclesDemo list` (or `vehicle`,
    `plate`, `ticket`, `corner`, `add`, `scan`, `empty`), optionally with `-CWVehiclesDemoSize full`.
    Debug builds only: the samples live in a throwaway file, and nothing is sent to Syracuse's site
@@ -38,6 +37,14 @@ xcodebuild test -project CurbWatch.xcodeproj -scheme CurbWatch \
 xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 ```
+
+## Account and map integration
+
+Start with AccountView for sign-in, signup and password reset. The app keeps a session token in Keychain and restores the profile on foreground. Continue offline skips account setup. Settings → Account lets you return, sign out, and opt into ticket push. Local profile edits stay on the phone. Settings offers opt-in account storage for new parking records. Pending uploads are scoped to the original account and retry on foreground. Signing out revokes the session and leaves local records intact.
+
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Settings can switch back to bundled Syracuse data. Saved server blocks use stable keys across map changes.
+
+Settings → Ticket monitoring can enroll saved vehicles with explicit confirmation when checks are enabled. This is separate from on-device lookups. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
 
 ## What's built
 
@@ -86,7 +93,7 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   updates the planned duration. Restarting creates a new stay. Only **I've Left** records a
   reported departure. An old pin is dismissed on launch or return a day after the timer ends.
   Locations distinguish GPS fixes from block midpoints. Existing timers migrate from
-  `UserDefaults` with an unknown location source. There is no server upload or CloudKit sync.
+  `UserDefaults` with an unknown location source. Only newly saved stays enrolled in account storage can upload. CloudKit sync is off.
 - Returning from Settings restarts permitted location updates and restores future reminders for
   a running stay when notifications are re-enabled. Returning alone never asks for permission.
 
@@ -100,14 +107,15 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   character before checking it. The camera never guesses the state.
 - A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
-- Checks run when you open Vehicles (only for vehicles not checked for 30 minutes), or when you
+- Checks run when you open Vehicles (only for vehicles not checked for one hour), or when you
   tap Check Now. One check runs at a time, at most once a minute per vehicle, and tickets are
   merged by number and never deleted.
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the
-  bundled street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
+  currently loaded Syracuse street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
   appears only at a corner, and a place it can't match isn't mapped.
-- **Privacy:** plates and tickets stay on the phone, in one file in Application Support
-  (`Vehicles/vehicles.json`, protected until first unlock, not synced). The only requests go to
+- **Privacy**. The local garage stores plates and tickets in Application Support
+  (`Vehicles/vehicles.json`, protected until first unlock). Monitoring separately stores enrolled plates,
+  states and tickets in your account. The on-device portal client uses
   `https://mvb.syr.gov`, read-only: the tickets page for a session cookie, the ticket search and a
   ticket's detail (`TicketPortal`). Nothing ever goes to a payment page, there's no web view, and
   there are no analytics.
@@ -148,9 +156,10 @@ driver’s odds. A block needs at least one mapped ticket in the snapshot and fo
 dates. A quiet hour on a block with history still shows 0%. Parking advice uses the current
 Syracuse clock hour even in its last few minutes. Planned stays use the overlap rule.
 
-It is the same measure as `backend/activity.py` (share of comparable dates with a ticket), but per
-block instead of per street, and exact for multi-hour stays. Levels use the backend's cutoffs:
-low under 25%, moderate under 60%, high from 60%.
+Every issued ticket counts toward activity, including tickets later dismissed, voided or
+successfully appealed. The [backend](../backend/core/activity.py) uses the same block-level
+calculation. A date counts once across overlapping hours. The levels are low under 25%,
+moderate from 25% to under 60%, and high from 60%.
 
 The data ships inside the app (`CurbWatch/Resources/syracuse-risk.json`, under 1 MB), so the
 Risk screen works offline. Refresh it with:

@@ -36,7 +36,7 @@ class ParkingDisplay(serializers.Serializer):
     block = serializers.CharField(max_length=150, required=False, allow_blank=True)
     street = serializers.CharField(max_length=180, required=False, allow_blank=True)
     detail = serializers.CharField(max_length=300, required=False, allow_blank=True)
-    blockID = serializers.IntegerField(required=False)
+    blockID = serializers.IntegerField(required=False, min_value=-1, max_value=2147483647)
     rise = serializers.IntegerField(required=False, allow_null=True)
 
 
@@ -104,6 +104,8 @@ class Stays(generics.ListCreateAPIView):
             return Response(
                 {"detail": "Your parking spot changed. Reload to check it."}, status=409
             )
+        if current and left:
+            return Response({"detail": "A departed stay cannot be active."}, status=400)
         if current and replaces and not active:
             return Response({"detail": "This stay is no longer active."}, status=409)
         data.setdefault("block_key", "")
@@ -217,7 +219,9 @@ class GarageTicket(serializers.Serializer):
     location_id = serializers.CharField(max_length=128, required=False, allow_blank=True)
     street_key = serializers.CharField(max_length=512, required=False, allow_blank=True)
     status = serializers.CharField(max_length=512)
-    status_id = serializers.IntegerField(required=False, allow_null=True)
+    status_id = serializers.IntegerField(
+        min_value=-2147483648, max_value=2147483647, required=False, allow_null=True
+    )
     fine_cents = serializers.IntegerField(allow_null=True, min_value=-(10**10), max_value=10**10)
     balance_cents = serializers.IntegerField(allow_null=True, min_value=-(10**10), max_value=10**10)
     surcharge_cents = serializers.IntegerField(
@@ -226,17 +230,27 @@ class GarageTicket(serializers.Serializer):
     additional_fees_cents = serializers.IntegerField(
         required=False, min_value=-(10**10), max_value=10**10
     )
-    firstSeen = serializers.IntegerField(required=False)
-    lastSeen = serializers.IntegerField(required=False)
+    firstSeen = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    lastSeen = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
 
 
 class CarSnapshot(serializers.Serializer):
     name = serializers.CharField(max_length=80, allow_blank=True)
     kind = serializers.ChoiceField(choices=["car", "plate"], required=False)
     plate_theme = serializers.ChoiceField(choices=["standard", "virginia"], required=False)
-    added = serializers.IntegerField(required=False)
-    checked = serializers.IntegerField(required=False)
-    success = serializers.IntegerField(required=False)
+    added = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    checked = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
+    success = serializers.IntegerField(
+        required=False, min_value=-62135596800000, max_value=253402300799999
+    )
     error = serializers.CharField(required=False, allow_blank=True, max_length=1024)
     tickets = GarageTicket(many=True, max_length=2500)
 
@@ -369,6 +383,10 @@ class GarageMonitoring(APIView):
             entry.is_valid(raise_exception=True)
             vehicle, _ = Vehicle.objects.get_or_create(user=request.user, **entry.validated_data)
             vehicles.append(vehicle)
+        if snapshot is not None and len(vehicles) != len(enabled):
+            raise serializers.ValidationError(
+                {"city": "Some monitoring cities are not ready. Try again."}
+            )
         if not vehicles:
             raise serializers.ValidationError({"city": "Ticket monitoring is unavailable."})
         # Keep the old response shape for installed apps. Replaying the save must

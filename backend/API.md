@@ -144,3 +144,12 @@ DC monitoring uses `city=us-dc-washington` and sends the plate and registration 
 - **GET tickets/** lists normalized details by vehicle. Monetary fields use integer cents.
 - **GET notifications/** lists new and changed ticket events. **POST notifications/{id}/read/** marks one read. The first check establishes a baseline. Subsequent new tickets and status changes also queue enabled email and device alerts. Other changes stay in the inbox.
 - **DELETE vehicles/{uuid}/** stops monitoring and removes that account's associated tickets and notifications. Parking history is independent.
+
+## Account storage
+
+The native and browser namespaces both expose the following authenticated routes. Responses are private and non-cacheable. The browser supplies its owner header and CSRF token on writes.
+
+- GET account-data/ returns profile preferences, the current stay and garage cars for the authenticated user. PUT account-data/ updates only supplied preference fields. Profile name and email are separate from sign-in credentials.
+- POST vehicles/garage/ accepts an optional car object with a name, plate theme, dates in epoch milliseconds and Syracuse ticket snapshots. It stores one garage car and the city enrollments atomically. Set importing to true for earlier device records. A conflict retains the source for review. Device observations never generate server notifications or replace provider results.
+- PUT garage-cars/{id}/ requires the revision, name and ticket list. A stale revision returns 409. DELETE garage-cars/{id}/?revision=N removes the garage entry. Use the existing per-city stop command separately to cancel checks.
+- POST parking/ accepts current and display metadata. Supply replaces with the previous active client UUID on restart. Only one stay can be current per account. A reported departure clears the pin. Earlier records without current remain historical.

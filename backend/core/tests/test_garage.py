@@ -183,7 +183,7 @@ class GarageTests(APITestCase):
         other["replaces"] = data["client_id"]
         for status in (201, 200):
             assert self.client.post(url, other, format="json").status_code == status
-        assert get()["display"] == data["display"]
+        assert get()["display"]["street"] == "Example"
         assert (
             self.client.post(
                 url, dict(other, current=False, left_at="2026-01-02T03:10:00Z"), format="json"

@@ -1,0 +1,14 @@
+{% extends "admin/change_form.html" %}
+{% block form_top %}
+  {{ block.super }}
+  {% if related_records %}
+    <div class="module">
+      <h2>Related records</h2>
+      <p>
+        {% for label, url in related_records %}
+          <a href="{{ url }}">{{ label|capfirst }}</a>{% if not forloop.last %} · {% endif %}
+        {% endfor %}
+      </p>
+    </div>
+  {% endif %}
+{% endblock %}

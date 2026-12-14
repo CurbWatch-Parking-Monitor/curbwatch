@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import logging
 import time
+from collections import Counter
 from datetime import timedelta
 from functools import lru_cache
 
@@ -174,6 +175,7 @@ def transmit(item):
 
 
 def flush_deliveries(limit=30):
+    counts = Counter()
     for _ in range(limit):
         with transaction.atomic():
             item = (
@@ -184,12 +186,13 @@ def flush_deliveries(limit=30):
                 .first()
             )
             if not item:
-                return
+                break
             item.attempts += 1
             try:
                 item.state = transmit(item)
             except InvalidDevice:
                 PushDevice.objects.filter(pk=item.device_id, token=item.device.token).delete()
+                counts["invalid device"] += 1
                 continue
             except Exception as exc:
                 # Never log a URL, recipient, token, reset secret or provider response.
@@ -199,3 +202,5 @@ def flush_deliveries(limit=30):
                 else:
                     item.due = timezone.now() + timedelta(seconds=15 * 2**item.attempts)
             item.save(update_fields=["attempts", "state", "due"])
+            counts[item.state] += 1
+    return counts

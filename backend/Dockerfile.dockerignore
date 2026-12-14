@@ -4,3 +4,4 @@ backend/**
 !backend/**/*.py
 !backend/requirements.txt
 !ios/CurbWatch/Resources/syracuse-risk.json
+!backend/core/templates/**/*.html

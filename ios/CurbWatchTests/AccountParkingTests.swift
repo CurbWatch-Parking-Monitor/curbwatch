@@ -3,7 +3,7 @@ import Testing
 @testable import CurbWatch
 
 @MainActor
-@Suite struct AccountParkingTests {
+@Suite struct ParkingRetryTests {
     @MainActor private final class Driver {
         var id = 42
         var requests: [UUID] = []

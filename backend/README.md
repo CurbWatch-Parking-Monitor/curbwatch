@@ -18,7 +18,7 @@ The one-shot extensions service installs pg_partman into the database using the 
 
 - Only the API binds to the host at 127.0.0.1 on PORT (default 8086). Add your hostname to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.
 - Put a TLS reverse proxy on the same host. Forward Host and overwrite X-Forwarded-Proto and X-Forwarded-For with the actual scheme and client address. The API expects one trusted proxy. Redirect HTTP to HTTPS, apply request limits at the proxy, and keep authorization headers and request bodies out of logs.
-- Create a staff account with `docker compose exec api python manage.py createsuperuser`. Use /admin/ over HTTPS for account administration and import status. Restrict admin access to trusted operators.
+- Create a staff account with `docker compose exec api python manage.py createsuperuser`. Use /admin/ over HTTPS for account administration and operations. Restrict admin access to trusted operators.
 - See the [mobile API](API.md) and the generated schema at /api/schema/. Signup works immediately. Before public launch plan for email verification, account removal and the disclosures for location retention and third-party lookups.
 - Back up .env and the database to protected storage. Test a restore separately before upgrades. Database dumps include private locations and ticket history.
 
@@ -29,6 +29,15 @@ docker compose exec -T db pg_dump -U postgres -Fc curbwatch > "data/curbwatch-$(
 ~~~
 
 Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks delivery`.
+
+### Inspecting records and workers
+
+Sign in at `/admin/` as a superuser or grant trusted staff the relevant **View** permissions. The operational pages are read-only. They can show private information including plates, email addresses, ticket details and precise parking locations. Limit access accordingly.
+
+- Open **Users** and select an account to find its monitored vehicles, vehicle tickets, synced parking stays, notifications, push devices and deliveries. The server sees only enrolled vehicles and uploaded stays. Device tokens, login sessions and reset challenges stay hidden.
+- Open **Cities** to browse street blocks and public violations. A full public import populates the archive independently of vehicle monitoring. The bundled map alone contains aggregates.
+- Open **Celery runs** to filter worker executions by task, state, queue, time or worker. Search for a task ID to see its timing and outcome. A scheduled retry can be a refresh or delivery that caught a provider error and backed off. Delivery summaries count outcomes across the whole batch. Select **Inspect workers** for a fresh snapshot of responding workers, queues and active, reserved and scheduled tasks. The configured Beat schedule appears below. This screen requires `core.view_taskrun` and supports inspection only. It excludes messages still waiting in RabbitMQ.
+- The usual Compose rebuild applies migration 0005 and updates the workers. Run history starts when the updated workers execute tasks. Dispatch removes runs older than seven days and marks runs missing a completion after an hour as **Completion unknown**. Task arguments, raw results, exception messages and tracebacks are excluded from history.
 
 ### Upgrading an existing archive
 

@@ -13,6 +13,7 @@ from django.utils import timezone
 from .archive import synchronize
 from .delivery import flush_deliveries, queue_event
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
+from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
 from .providers import CHECKERS, IMPORTERS
 from .schedule import next_night, nightly_window
@@ -40,20 +41,24 @@ def enqueue(queryset, queue):
             target.save(update_fields=["next_check", "lease"])
     for target in targets:
         refresh.apply_async(args=[queue, str(target.pk), str(target.lease)], queue=queue)
+    return len(targets)
 
 
-@shared_task
-def dispatch():
+@shared_task(base=MonitoredTask, bind=True)
+def dispatch(self):
     now = timezone.now()
+    expire_runs(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
+    imports = checks = 0
     if settings.SYNC_PUBLIC:
-        enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
+        imports = enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
     if settings.ENABLE_CHECKS:
-        enqueue(
+        checks = enqueue(
             Vehicle.objects.filter(city_id__in=CHECKERS, next_check__lte=now, user__is_active=True),
             "checks",
         )
+    self.outcome(State.SUCCESS, f"Queued {imports} imports and {checks} checks")
 
 
 def reconcile(vehicle, rows):
@@ -78,8 +83,9 @@ def reconcile(vehicle, rows):
             )
 
 
-@shared_task
-def refresh(queue, pk, claim):
+@shared_task(base=MonitoredTask, bind=True)
+def refresh(self, queue, pk, claim):
+    self.outcome(State.SKIPPED, "Disabled, inactive or superseded")
     importing = queue == "imports"
     model = City if importing else Vehicle
     query = model.objects.filter(pk=pk, lease=claim)
@@ -96,9 +102,11 @@ def refresh(queue, pk, claim):
         if importing:
             now = timezone.now()
             if not nightly_window(now, target.timezone):
+                self.outcome(State.SKIPPED, "Outside the nightly import window")
                 query.update(lease=None, next_check=next_night(now, target.timezone))
                 return
-            synchronize(pk, claim=claim)
+            if synchronize(pk, claim=claim) is not None:
+                self.outcome(State.SUCCESS, f"Imported {target.code}")
             return
         # A single checks worker serializes searches across accounts.
         time.sleep(1.1)
@@ -111,22 +119,30 @@ def refresh(queue, pk, claim):
             now = timezone.now()
             interval = timedelta(hours=1)
             query.update(lease=None, last_success=now, next_check=now + interval, failures=0)
+        self.outcome(State.SUCCESS, f"Checked {len(rows)} tickets")
     except Exception as exc:
         delay = min(60, 2 ** min(6, target.failures + 1))
-        query.update(
+        updated = query.update(
             lease=None,
             failures=target.failures + 1,
             next_check=timezone.now() + timedelta(minutes=delay),
         )
+        if updated:
+            self.outcome(State.RETRY, f"Retry in {delay} min", exc)
         # Remote payloads may include identifiers. Log only the exception type.
         log.error("%s job failed (%s), retry in %d min", queue, type(exc).__name__, delay)
 
 
-@shared_task
+@shared_task(base=MonitoredTask)
 def maintain_partitions():
     maintain_archive()
 
 
-@shared_task
-def deliver():
-    flush_deliveries()
+@shared_task(base=MonitoredTask, bind=True)
+def deliver(self):
+    counts = flush_deliveries()
+    summary = ", ".join(f"{count} {state}" for state, count in counts.items())
+    state = (
+        State.FAILED if counts["failed"] else State.RETRY if counts["pending"] else State.SUCCESS
+    )
+    self.outcome(state, summary or "No deliveries due")

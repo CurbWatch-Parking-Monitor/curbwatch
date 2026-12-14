@@ -95,7 +95,37 @@ class Block(models.Model):
         constraints = [models.UniqueConstraint(fields=["city", "key"], name="unique_city_block")]
 
 
+class DriverSettings(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    preferences = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "driver settings"
+
+
+class GarageCar(models.Model):
+    """One garage entry per account and plate, independent of city subscriptions."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    plate = models.CharField(max_length=10)
+    state = models.CharField(max_length=2)
+    license_type = models.CharField(max_length=3, blank=True)
+    name = models.CharField(max_length=80, blank=True)
+    revision = models.PositiveIntegerField(default=1)
+    # Device lookup history is never trusted as provider data or used to send alerts.
+    snapshot = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["updated_at", "id"]
+        constraints = [models.UniqueConstraint(fields=["user", "plate"], name="unique_garage_car")]
+
+
 class Stay(models.Model):
+    current = models.BooleanField(default=False)
+    display = models.JSONField(default=dict)
     user = models.ForeignKey(User, on_delete=models.PROTECT)
     client_id = models.UUIDField()
     city = models.ForeignKey(City, on_delete=models.PROTECT)
@@ -116,7 +146,10 @@ class Stay(models.Model):
     class Meta:
         verbose_name = "parking stay"
         constraints = [
-            models.UniqueConstraint(fields=["user", "client_id"], name="unique_user_stay")
+            models.UniqueConstraint(fields=["user", "client_id"], name="unique_user_stay"),
+            models.UniqueConstraint(
+                fields=["user"], condition=models.Q(current=True), name="unique_active_stay"
+            ),
         ]
         ordering = ["-start", "-id"]
 

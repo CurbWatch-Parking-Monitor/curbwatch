@@ -140,7 +140,9 @@ export class App {
   get stayBlock() {
     const s = this.stay;
     if (!s || s.code !== this.city.code) return;
-    return this.city.blocks.find((b) => b.id === s.block);
+    return this.city.blocks.find((b) =>
+      s.key ? b.key === s.key : b.id === s.block,
+    );
   }
   get filtered() {
     const q = this.search.trim().toLowerCase();
@@ -212,18 +214,12 @@ export class App {
     this.media.addEventListener("change", () => (this.now = Date.now()), {
       signal,
     });
-    const prefs = this.store
-      .readLocal()
-      .catch(() =>
-        this.store.notify(
-          "Browser storage unavailable. Parking changes cannot be saved.",
-        ),
-      );
+    void this.store.findLegacy();
     try {
       const data: Snapshot = await (
         await fetch("/syracuse.json", { signal })
       ).json();
-      await prefs;
+
       if (signal.aborted) return;
       this.offline = new City(data);
       this.showSyracuse();
@@ -275,9 +271,7 @@ export class App {
           ),
         );
     }
-    try {
-      this.useNearby = localStorage.getItem(this.store.nearbyKey) === "yes";
-    } catch {}
+    this.useNearby = !!this.store.profile.nearby;
     if (this.useNearby && !this.stay && this.tab === "risk" && !this.settings)
       this.locate(true);
   }
@@ -496,9 +490,8 @@ export class App {
     this.watch = undefined;
     this.pin = undefined;
     this.useNearby = false;
-    try {
-      localStorage.removeItem(this.store.nearbyKey);
-    } catch {}
+    this.store.profile.nearby = false;
+    void this.store.saveProfile();
     this.showSyracuse();
     this.go("risk");
   }
@@ -658,9 +651,8 @@ export class App {
       return;
     if (remote) {
       this.useNearby = true;
-      try {
-        localStorage.setItem(this.store.nearbyKey, "yes");
-      } catch {}
+      this.store.profile.nearby = true;
+      void this.store.saveProfile();
     }
     this.follow = true;
     this.coverage = "";
@@ -740,7 +732,7 @@ export class App {
     try {
       const old = this.stay,
         b = this.block,
-        owner = this.store.saving ? this.store.user?.id : undefined;
+        owner = this.store.user?.id;
       let s: Stay;
       const now = Date.now();
       this.now = now;
@@ -780,7 +772,6 @@ export class App {
       } else return;
       if (
         (action === "park" || action === "restart") &&
-        this.store.saving &&
         owner === this.store.user?.id
       )
         s.owner = owner;
@@ -798,7 +789,7 @@ export class App {
           .schedule()
           .catch(() =>
             this.store.notify(
-              "Saved locally. Reconnect to update scheduled reminders.",
+              "Spot saved to your account. Reconnect to update scheduled reminders.",
             ),
           );
     } catch (e) {

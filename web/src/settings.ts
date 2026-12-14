@@ -183,7 +183,7 @@ export class Settings {
       confirm(
         "Stop monitoring " +
           v.plate +
-          "? This deletes its account tickets and notifications. Your local vehicle stays saved.",
+          "? This deletes its account tickets and notifications. Your garage entry stays saved.",
       )
     )
       void this.run(async () => {
@@ -212,8 +212,13 @@ export class Settings {
   background() {
     void this.run(() => this.store.schedule(!this.p.remote));
   }
-  opt() {
-    void this.run(() => this.store.consent(!this.store.saving));
+  importData() {
+    if (
+      confirm(
+        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in Syracuse, DC and NYC.",
+      )
+    )
+      void this.run(() => this.store.importLegacy());
   }
   async image(file?: File) {
     if (!file) return;
@@ -255,20 +260,8 @@ export class Settings {
       email: this.profile.email.trim(),
       avatar: this.profile.avatar,
     });
-    void this.store.saveProfile();
-    this.show("home");
-  }
-  clear() {
-    if (
-      confirm(
-        "Clear local stays, vehicles, profile and pending uploads from this browser? Account records will remain.",
-      )
-    )
-      void this.run(async () => {
-        if (this.p.remote) await this.store.schedule(false);
-        await this.store.clearLocal();
-        this.close.emit();
-        location.reload();
-      });
+    void this.run(async () => {
+      if (await this.store.saveProfile()) this.show("home");
+    });
   }
 }

@@ -46,6 +46,10 @@ export interface Ticket {
   firstSeen?: number;
 }
 export interface Car {
+  id?: string;
+  revision?: number;
+  license_type?: string;
+  added?: number;
   plate: string;
   name: string;
   state: string;
@@ -55,6 +59,7 @@ export interface Car {
   tickets: Ticket[];
 }
 export interface Profile {
+  nearby?: boolean;
   name: string;
   email: string;
   avatar: string;
@@ -84,6 +89,18 @@ export type Inbox = {
   created_at: string;
 };
 export type History = {
+  display?: {
+    street?: string;
+    detail?: string;
+    block?: string;
+    rise?: number;
+    blockID?: number;
+  };
+  client_id: string;
+  block_key: string;
+  location_source: string;
+  longitude: number;
+  latitude: number;
   start: string;
   city: string;
   hours: number;
@@ -162,14 +179,10 @@ function openLocal(id: number) {
 @Injectable({ providedIn: "root" })
 export class Store {
   http = inject(HttpClient);
-  private local?: ReturnType<typeof openLocal>;
-  get db() {
-    if (!this.user) throw Error("Sign in to continue.");
-    return (this.local ??= openLocal(this.user.id));
-  }
-  get nearbyKey() {
-    return "cw-nearby-" + this.user?.id;
-  }
+  private seq = 0;
+  private confirmed = defaultProfile();
+  legacy?: { cars: Car[]; stays: Stay[]; profile?: Profile };
+  loadError = "";
   channel =
     typeof BroadcastChannel === "function"
       ? new BroadcastChannel("cw-changes")
@@ -178,9 +191,6 @@ export class Store {
   expiresAt = 0;
   pushKey = "";
   ticketPush = false;
-  syncing = false;
-  syncError = "";
-  saving = false;
   service = false;
   profile = defaultProfile();
   cars: Car[] = [];
@@ -188,7 +198,7 @@ export class Store {
   note = "";
   noteId = 0;
   generation = 0;
-  syncAgain = false;
+
   get current() {
     return this.stays.find((s) => s.current);
   }
@@ -198,9 +208,7 @@ export class Store {
         this.setUser();
         await this.restore();
       } else if (!this.user) return;
-      else if (e.data === "consent") await this.restore();
-      else if (e.data === "clear") location.reload();
-      else await this.readLocal();
+      else await this.loadAccount();
     });
   }
   notify(t: string) {
@@ -208,28 +216,166 @@ export class Store {
     clearTimeout(this.noteId);
     this.noteId = window.setTimeout(() => (this.note = ""), 6000);
   }
-  async readLocal() {
-    const generation = this.generation;
-    const db = await this.db;
-    const [prefs, stays, cars] = await Promise.all([
-      db.get("prefs", "profile"),
-      db.getAll("stays"),
-      db.getAll("cars"),
-    ]);
-    if (generation !== this.generation) return;
-    this.profile = prefs || defaultProfile();
-    this.stays = stays.sort((a, b) => b.start - a.start);
-    this.cars = cars;
-  }
-  async saveProfile() {
+  async loadAccount() {
+    const sequence = ++this.seq;
+    const owner = this.user?.id;
+    if (!owner) return;
     try {
-      await (await this.db).put("prefs", this.profile, "profile");
-      this.channel?.postMessage("data");
-    } catch {
-      this.notify(
-        "Could not save your preferences. Check available browser storage.",
-      );
+      const data = await this.private<{
+        profile: Partial<Profile>;
+        cars: Car[];
+        current: History | null;
+      }>("account-data/");
+      if (sequence !== this.seq || this.user?.id !== owner) return;
+      this.loadError = "";
+      this.cars = data.cars;
+      this.profile = { ...defaultProfile(), ...data.profile };
+      this.confirmed = { ...this.profile };
+      const r = data.current;
+      this.stays = r
+        ? [
+            {
+              id: r.client_id,
+              code: r.city,
+              owner,
+              block: r.display?.block || "",
+              street: r.display?.street || r.city,
+              key: r.block_key,
+              detail: r.display?.detail || "",
+              rise: r.display?.rise,
+              point: [r.longitude, r.latitude],
+              gps: r.location_source === "gps",
+              start: Date.parse(r.start),
+              hours: r.hours,
+              current: true,
+            },
+          ]
+        : [];
+    } catch (e) {
+      if (sequence === this.seq && this.user?.id === owner) {
+        this.loadError = message(e);
+        this.notify(this.loadError);
+      }
     }
+  }
+
+  async findLegacy() {
+    const owner = this.user?.id;
+    if (!owner || !("indexedDB" in window)) return;
+    try {
+      if (
+        indexedDB.databases &&
+        !(await indexedDB.databases()).some(
+          (d) => d.name === "curbwatch-pwa-" + owner,
+        )
+      )
+        return;
+      const db = await openLocal(owner);
+      try {
+        const [prefs, stays, cars] = await Promise.all([
+          db.get("prefs", "profile"),
+          db.getAll("stays"),
+          db.getAll("cars"),
+        ]);
+        const nearby = localStorage.getItem("cw-nearby-" + owner) === "yes";
+        if (
+          this.user?.id === owner &&
+          (prefs || stays.length || cars.length || nearby)
+        )
+          this.legacy = {
+            profile:
+              prefs || nearby
+                ? { ...defaultProfile(), ...prefs, nearby }
+                : undefined,
+            stays,
+            cars: cars.map((c: Car) => ({
+              ...c,
+              license_type: c.license_type || "PAS",
+            })),
+          };
+      } finally {
+        db.close();
+      }
+    } catch {
+      this.notify("Could not check this browser for earlier records.");
+    }
+  }
+  async importLegacy() {
+    const old = this.legacy,
+      owner = this.user?.id;
+    if (!old || !owner) return;
+    const db = await openLocal(owner);
+    const guard = () => {
+      if (owner !== this.user?.id || this.legacy !== old)
+        throw Error("Account changed.");
+    };
+    try {
+      for (const car of [...old.cars]) {
+        guard();
+        await this.enroll(car, true);
+        guard();
+        await db.delete("cars", car.plate);
+        old.cars = old.cars.filter((c) => c !== car);
+      }
+      for (const stay of [...old.stays]) {
+        guard();
+        if (stay.owner && stay.owner !== owner)
+          throw Error("Sign in as the original driver.");
+        await this.writeStay({
+          ...stay,
+          owner,
+          current:
+            stay.current &&
+            !stay.left &&
+            (!this.current || this.current.id === stay.id),
+        });
+        guard();
+        await db.delete("stays", stay.id);
+        old.stays = old.stays.filter((s) => s !== stay);
+      }
+      guard();
+      if (old.profile) {
+        await this.private("account-data/", "PUT", old.profile);
+        guard();
+        await db.delete("prefs", "profile");
+      }
+      await db.delete("prefs", "sync-" + owner);
+      localStorage.removeItem("cw-nearby-" + owner);
+      guard();
+      this.legacy = undefined;
+      await this.loadAccount();
+      this.notify("Import complete.");
+    } finally {
+      db.close();
+    }
+  }
+  private profileWrites = Promise.resolve();
+  async saveProfile() {
+    const g = this.generation,
+      values = { ...this.profile };
+    let ok = false;
+    this.profileWrites = this.profileWrites.then(async () => {
+      if (g !== this.generation) return;
+      try {
+        if (this.loadError) throw Error("Reload your account before saving.");
+        const changes = Object.fromEntries(
+          Object.entries(values).filter(
+            ([key, value]) => this.confirmed[key as keyof Profile] !== value,
+          ),
+        );
+        await this.private("account-data/", "PUT", changes);
+        this.confirmed = values;
+        this.channel?.postMessage("data");
+        ok = true;
+      } catch (e) {
+        if (g === this.generation) {
+          this.profile = { ...this.confirmed };
+          this.notify("Changes not saved. " + message(e));
+        }
+      }
+    });
+    await this.profileWrites;
+    return ok;
   }
   async request<T>(
     path: string,
@@ -280,15 +426,16 @@ export class Store {
   setUser(user?: User, expiresAt = 0) {
     if (user?.id !== this.user?.id) {
       this.generation++;
-      void this.local?.then((db) => db.close()).catch(() => {});
-      this.local = undefined;
+      this.seq++;
+      this.legacy = undefined;
+      this.confirmed = defaultProfile();
+      this.loadError = "";
       this.stays = [];
       this.cars = [];
       this.profile = defaultProfile();
       this.note = "";
-      this.saving = false;
+
       this.ticketPush = false;
-      this.syncError = "";
     }
     this.expiresAt = expiresAt;
     this.user = user;
@@ -321,13 +468,7 @@ export class Store {
       return;
     }
     if (this.user) {
-      const id = this.user.id;
-      const saving = await this.db
-        .then((db) => db.get("prefs", "sync-" + id))
-        .catch(() => false);
-      if (this.user?.id !== id) return;
-      this.saving = !!saving;
-      void this.sync();
+      await this.loadAccount();
     }
   }
   async auth(mode: string, body: object) {
@@ -362,131 +503,71 @@ export class Store {
     }
     if (mode !== "password-reset") this.channel?.postMessage("auth");
   }
-  async consent(enable: boolean) {
-    if (!this.user) return;
-    const id = this.user.id,
-      generation = this.generation;
-    await (await this.db).put("prefs", enable, "sync-" + id);
-    if (generation !== this.generation) return;
-    this.saving = enable;
-    this.channel?.postMessage("consent");
-    if (enable) void this.sync();
-  }
   async writeStay(s: Stay, restarting?: string) {
-    const db = await this.db,
-      tx = db.transaction("stays", "readwrite");
-    const active = (await tx.store.getAll()).find((v: Stay) => v.current) as
-      Stay | undefined;
-    const old = (await tx.store.get(s.id)) as Stay | undefined;
-    // Only an explicit restart may replace a different active timer.
-    if (
-      (restarting && restarting !== active?.id) ||
-      (active && active.id !== s.id && active.id !== restarting)
-    ) {
-      await tx.done;
-      throw Error("Your parking spot changed in another tab.");
-    }
-    if (
-      (old && (!old.current || s.hours < old.hours)) ||
-      (!old && !s.current)
-    ) {
-      await tx.done;
-      throw Error("This stay has already changed.");
-    }
-    if (active && restarting)
-      await tx.store.put({ ...active, current: false }, active.id);
-    if (s.owner && !s.left && !s.current) s.pending = old?.pending;
-    else if (s.owner) s.pending = true;
-    await tx.store.put(s, s.id);
-    await tx.done;
-    await this.readLocal();
-    this.channel?.postMessage("data");
-    if (navigator.storage?.persist)
-      void navigator.storage.persist().catch(() => {});
-    void this.sync();
-  }
-  async sync() {
-    if (!this.user || !this.saving) return;
-    if (this.syncing) {
-      this.syncAgain = true;
-      return;
-    }
-    this.syncing = true;
-    this.syncError = "";
-    const owner = this.user.id;
-    try {
-      const db = await this.db;
-      while (
-        this.saving &&
-        this.user?.id === owner &&
-        (await db.get("prefs", "sync-" + owner))
-      ) {
-        const s = ((await db.getAll("stays")) as Stay[])
-          .filter((t) => t.owner === owner && t.pending)
-          .sort((a, b) => a.start - b.start)[0];
-        if (!s || !this.saving || this.user?.id !== owner) break;
-        await this.private("parking/", "POST", {
-          owner,
-          client_id: s.id,
-          city: s.code,
-          block_key: s.key || undefined,
-          latitude: s.point[1],
-          longitude: s.point[0],
-          location_source: s.gps ? "gps" : "blockCenter",
-          consent: true,
-          start: new Date(s.start).toISOString(),
-          hours: s.hours,
-          extend: true,
-          left_at: s.left ? new Date(s.left).toISOString() : undefined,
-        });
-        const tx = db.transaction("stays", "readwrite"),
-          latest = await tx.store.get(s.id);
-        if (latest && latest.hours === s.hours && latest.left === s.left)
-          await tx.store.put({ ...latest, pending: false }, s.id);
-        await tx.done;
-      }
-    } catch (e) {
-      if (this.user?.id === owner) this.syncError = message(e);
-    } finally {
-      this.syncing = false;
-      if (this.syncAgain) {
-        this.syncAgain = false;
-        void this.sync();
-      }
-    }
-  }
-  async garage(plate: string, car?: Car, expected?: Car) {
-    const generation = this.generation;
-    const db = await this.db,
-      tx = db.transaction("cars", "readwrite");
-    const current = await tx.store.get(plate);
-    if (JSON.stringify(current) !== JSON.stringify(expected)) {
-      await tx.done;
-      throw Error(
-        "Vehicle changed. Reopen Vehicles to see its current details.",
-      );
-    }
-    if (car) await tx.store.put(car, plate);
-    else await tx.store.delete(plate);
-    await tx.done;
-    const cars = await db.getAll("cars");
-    if (generation !== this.generation) return;
-    this.cars = cars;
+    const owner = this.user?.id;
+    if (!owner || s.owner !== owner) throw Error("Account changed.");
+    await this.private("parking/", "POST", {
+      owner,
+      client_id: s.id,
+      city: s.code,
+      block_key: s.key || undefined,
+      latitude: s.point[1],
+      longitude: s.point[0],
+      location_source: s.gps ? "gps" : "blockCenter",
+      consent: true,
+      start: new Date(s.start).toISOString(),
+      hours: s.hours,
+      extend: true,
+      left_at: s.left ? new Date(s.left).toISOString() : undefined,
+      current: s.current,
+      replaces: restarting,
+      display: {
+        street: s.street,
+        detail: s.detail,
+        block: s.block,
+        rise: s.rise,
+      },
+    });
+    this.seq++;
+    if (s.current) this.stays = [s];
+    else if (s.id === this.current?.id) this.stays = [];
     this.channel?.postMessage("data");
   }
-  async clearLocal() {
-    const db = await this.db;
-    const tx = db.transaction(["prefs", "stays", "cars"], "readwrite");
-    for (const name of ["prefs", "stays", "cars"])
-      await tx.objectStore(name).clear();
-    await tx.done;
-    try {
-      localStorage.removeItem(this.nearbyKey);
-    } catch {}
-    this.channel?.postMessage("consent");
-    this.saving = false;
-    await this.readLocal();
-    this.channel?.postMessage("clear");
+  async enroll(car: Car, importing = false) {
+    const result = await this.private<Enrolled[]>("vehicles/garage/", "POST", {
+      importing,
+      plate: car.plate,
+      state: car.state,
+      license_type: car.license_type,
+      confirmed: true,
+      car,
+    });
+    if (
+      !result.length ||
+      result.some((row) => row.plate !== car.plate || row.state !== car.state)
+    )
+      throw Error("Could not verify monitoring. Retry the save.");
+    await this.loadAccount();
+    const saved = this.cars.find(
+      (c) => c.plate === car.plate && c.state === car.state,
+    );
+    if (!saved?.id || this.loadError)
+      throw Error("Could not verify the saved vehicle. Reload your account.");
+    this.channel?.postMessage("data");
+  }
+  async garage(plate: string, car: Car | undefined, expected: Car) {
+    if (!expected.id || !expected.revision || !this.cars.includes(expected))
+      throw Error("Vehicle changed. Reopen Vehicles.");
+    const path = "garage-cars/" + expected.id + "/";
+    if (car) {
+      const saved = await this.private<Car>(path, "PUT", car);
+      this.cars = this.cars.map((c) => (c.plate === plate ? saved : c));
+    } else {
+      await this.private(path + "?revision=" + expected.revision, "DELETE");
+      this.cars = this.cars.filter((c) => c.plate !== plate);
+    }
+    this.seq++;
+    this.channel?.postMessage("data");
   }
   async subscription(interactive = true) {
     if (

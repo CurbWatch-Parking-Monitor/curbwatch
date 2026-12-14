@@ -37,6 +37,8 @@ api = [
     path("cities/<slug:code>/blocks/<slug:key>/activity/", public.Activity.as_view()),
     path("parking/", private.Stays.as_view()),
     path("vehicles/", private.Vehicles.as_view()),
+    path("account-data/", private.AccountData.as_view()),
+    path("garage-cars/<uuid:pk>/", private.GarageDetail.as_view()),
     path("vehicles/garage/", private.GarageMonitoring.as_view()),
     path("vehicles/<uuid:pk>/", private.StopMonitoring.as_view()),
     path("tickets/", private.Tickets.as_view()),

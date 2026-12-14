@@ -12,6 +12,8 @@ from .models import (
     Block,
     City,
     Delivery,
+    DriverSettings,
+    GarageCar,
     Notification,
     PublicViolation,
     PushDevice,
@@ -116,11 +118,35 @@ class PublicViolationAdmin(ReadOnlyAdmin):
         return super().get_queryset(request).defer("feature")
 
 
+@admin.register(DriverSettings)
+class DriverSettingsAdmin(ReadOnlyAdmin):
+    list_display = ("user", "updated_at")
+    search_fields = ("user__email",)
+    exclude = ("preferences",)
+
+
+@admin.register(GarageCar)
+class GarageCarAdmin(ReadOnlyAdmin):
+    list_display = ("plate", "state", "license_type", "name", "user", "updated_at")
+    list_select_related = ("user",)
+    search_fields = ("plate", "user__email", "name")
+    exclude = ("snapshot",)
+
+
 @admin.register(Stay)
 class StayAdmin(ReadOnlyAdmin):
     related_lookups = ("user_id",)
     readonly_fields = ("saved_at",)
-    list_display = ("start", "user", "city_id", "block_key", "hours", "left_at", "location_source")
+    list_display = (
+        "start",
+        "user",
+        "city_id",
+        "block_key",
+        "hours",
+        "left_at",
+        "location_source",
+        "current",
+    )
     list_select_related = ("user",)
     list_filter = ("city", "location_source", "start")
     search_fields = ("user__email", "block_key", "client_id")

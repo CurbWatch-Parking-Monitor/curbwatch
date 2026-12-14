@@ -46,7 +46,7 @@
     }
     <div class="status" aria-live="polite">
       @if (!online) {
-        <span>Offline · local data</span>
+        <span>Offline · saves unavailable</span>
       }
       @if (waiting) {
         <span>Finding nearby streets…</span>
@@ -373,13 +373,7 @@
                 </svg>
               </button>
               <p class="fine">
-                Save this pin and stay
-                {{
-                  store.saving
-                    ? "on this device and in your
-          account"
-                    : "on this device"
-                }}.
+                Save your pin, start time, duration and departure to your account.
               </p>
             </div>
           } @else {

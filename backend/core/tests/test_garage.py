@@ -1,3 +1,4 @@
+import uuid
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -107,3 +108,88 @@ class GarageTests(APITestCase):
         self.assertEqual(post("vehicles/garage/", DATA, other).status_code, 200)
         self.assertEqual(self.client.get(API + "vehicles/").json()["count"], 0)
         self.assertEqual(Vehicle.objects.filter(user_id=other).count(), 3)
+
+    def test_database_garage_restore_edit_remove_and_isolation(self):
+        url = API + "account-data/"
+        car = {
+            "name": "Blue",
+            "tickets": [
+                {
+                    "ticket_number": "1234",
+                    "description": "Demo",
+                    "status": "Open",
+                    "fine_cents": 500,
+                    "balance_cents": 500,
+                }
+            ],
+        }
+        create = dict(DATA, car=car, importing=True)
+        for _ in range(2):
+            assert self.client.post(URL, create, format="json").status_code == 200
+        assert not Ticket.objects.exists()
+        assert Vehicle.objects.count() == 3
+        assert (
+            self.client.put(url, {"avatar": "javascript:alert(1)"}, format="json").status_code
+            == 400
+        )
+        for part in [{"name": "Driver", "avatar": "ticket"}, {"remind": True}]:
+            assert self.client.put(url, part, format="json").status_code == 200
+        result = self.client.get(url).json()
+        assert result["profile"] == {"name": "Driver", "avatar": "ticket", "remind": True}
+        (saved,) = result["cars"]
+        assert saved["tickets"] == car["tickets"]
+        assert saved["name"] == "Blue"
+        detail = API + "garage-cars/" + saved["id"] + "/"
+        edit = dict(saved, name="Changed")
+        assert self.client.put(detail, edit, format="json").status_code == 200
+        assert self.client.put(detail, edit, format="json").status_code == 409
+        assert self.client.post(URL, create, format="json").status_code == 400
+        assert self.client.post(URL, dict(DATA, state="CA"), format="json").status_code == 400
+        assert Vehicle.objects.count() == 3
+        self.client.force_authenticate(
+            User.objects.create_user(**(PROFILE | {"email": "another@example.invalid"}))
+        )
+        assert self.client.get(url).json() == {"profile": {}, "cars": [], "current": None}
+        assert self.client.put(detail, edit, format="json").status_code == 404
+        assert self.client.delete(detail + "?revision=2").status_code == 404
+        self.client.force_authenticate(self.user)
+        assert self.client.delete(detail + "?revision=1").status_code == 409
+        assert self.client.delete(detail + "?revision=2").status_code == 204
+        assert self.client.get(url).json()["cars"] == []
+        assert Vehicle.objects.count() == 3
+
+    def test_current_stay_switch_and_departure(self):
+        url = API + "parking/"
+        data = dict(
+            client_id=str(uuid.uuid4()),
+            city=CODE,
+            start="2026-01-02T03:00:00Z",
+            hours=1,
+            latitude=43,
+            longitude=-76,
+            location_source="gps",
+            consent=True,
+            current=True,
+            display={"street": "Example"},
+        )
+
+        def get():
+            return self.client.get(API + "account-data/").json()["current"]
+
+        self.assertEqual(self.client.post(url, data, format="json").status_code, 201)
+        assert get()["client_id"] == data["client_id"]
+        other = dict(data, client_id=str(uuid.uuid4()))
+        assert self.client.post(url, other, format="json").status_code == 409
+        other["replaces"] = data["client_id"]
+        for status in (201, 200):
+            assert self.client.post(url, other, format="json").status_code == status
+        assert get()["display"] == data["display"]
+        assert (
+            self.client.post(
+                url, dict(other, current=False, left_at="2026-01-02T03:10:00Z"), format="json"
+            ).status_code
+            == 200
+        )
+        assert get() is None
+        assert self.client.post(url, data, format="json").status_code == 409
+        assert self.client.get(url).json()["count"] == 2

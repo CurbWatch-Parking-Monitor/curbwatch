@@ -149,8 +149,11 @@ struct RiskHomeView: View {
         }
         .onChange(of: model.mapRevision) {
             cancelStreetFocus()
-            if panel.openStreet != nil { panel.returnHome() }
+            panel.resetMapSelection()
             if panel.section == .risk { recenter() }
+        }
+        .onChange(of: model.ticketCity) {
+            if model.isWashingtonDC || model.isNewYorkCity { panel.resetVehicleSelection() }
         }
         .onChange(of: model.focusedBlock?.id) { _, id in
             // A direct map tap updates the panel and highlight immediately.
@@ -238,6 +241,7 @@ struct RiskHomeView: View {
     /// Checks saved vehicles that haven't been checked for a while, when Vehicles opens or
     /// the app comes back to it. Not tied to a view, so leaving the page doesn't stop it.
     private func checkVehiclesIfStale() {
+        guard model.shouldRefreshSyracuseVehicles else { return }
         let garage = model.garage
         Task { await garage.refreshIfStale() }
     }

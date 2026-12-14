@@ -32,7 +32,9 @@ docker compose up --build -d --wait
 curl -fsS http://127.0.0.1:8086/health/
 ```
 
-The bootstrap command creates a private .env once. The API starts with the offline Syracuse map and syncs the full public history each night. See the [operator guide](backend/README.md) before enabling private ticket checks or exposing it outside localhost.
+The bootstrap command creates a private .env once. The API starts with maps for Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all three cities. Saving a vehicle while signed in starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
+
+Nearby Streets selects the closest covered city for block activity, planned stays and saved parking. The offline iPhone map covers Syracuse. DC ticket monitoring uses a server-side [CapSolver integration](backend/README.md#private-ticket-checks). Vehicles also links to DC DMV. NYC account monitoring uses NYC Open Data. Expect weekly publication of new tickets.
 
 ## Legacy self-hosted edition
 

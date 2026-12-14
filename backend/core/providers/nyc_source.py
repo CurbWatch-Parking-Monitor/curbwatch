@@ -1,0 +1,207 @@
+"""NYC Open Data reader and public map exports limited to placement and deduplication fields."""
+
+import csv
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+ROOT = "https://data.cityofnewyork.us/"
+STREETS = "inkn-q76z"
+FISCAL = {2026: "9mwx-gamw", 2027: "pvqr-7yc4"}
+ROAD_COLUMNS = "physicalid,boroughcode,b5sc,full_street_name,l_low_hn,l_high_hn,r_low_hn,r_high_hn,rw_type,status,the_geom"
+ISSUE_COLUMNS = "summons_number,issue_date,violation_code,violation_county,street_code1,street_code2,street_code3,street_name,house_number,violation_time"
+
+
+def request(path, params=None):
+    url = ROOT + path
+    if params:
+        url += "?" + urlencode(params)
+    headers = {"Accept-Encoding": "gzip", "User-Agent": "CurbWatch NYC"}
+    if token := os.getenv("NYC_APP_TOKEN"):
+        headers["X-App-Token"] = token
+    return urlopen(
+        Request(url, headers=headers), timeout=45 if params and "plate" in params else 150
+    )
+
+
+def metadata(dataset):
+    with request(f"api/views/{dataset}.json") as response:
+        body = response.read()
+        if response.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+        return json.loads(body)["rowsUpdatedAt"]
+
+
+def rows(path):
+    with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream)
+        next(reader)
+        yield from reader
+
+
+def extract(dataset, columns, where, revision):
+    cache = Path(os.environ.get("NYC_CACHE_DIR", Path.home() / ".cache" / "curbwatch-nyc"))
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = hashlib.sha256(f"{dataset}|{columns}|{where}|{revision}".encode()).hexdigest()
+    path = cache / (key + ".csv.gz")
+    if path.exists():
+        return path
+    params = {"$select": columns, "$limit": 20000000}
+    if where:
+        params["$where"] = where
+    for attempt in range(3):
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=cache, delete=False) as out:
+                temp = Path(out.name)
+                with request(f"resource/{dataset}.csv", params) as response:
+                    if response.headers.get("Content-Encoding") == "gzip":
+                        shutil.copyfileobj(response, out, 1024 * 256)
+                    else:
+                        with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=2) as zipped:
+                            shutil.copyfileobj(response, zipped, 1024 * 256)
+            with gzip.open(temp, "rt", encoding="utf-8-sig") as stream:
+                if next(csv.reader(stream)) != columns.split(","):
+                    raise ValueError("Unexpected NYC source schema")
+                while stream.read(1024 * 256):
+                    pass
+            temp.replace(path)
+            return path
+        except (EOFError, OSError):
+            if attempt == 2:
+                raise
+            time.sleep(3**attempt)
+        finally:
+            if temp:
+                temp.unlink(missing_ok=True)
+
+
+def period(start, end):
+    return f"issue_date >= '{start}' AND issue_date < '{end + timedelta(days=1)}'"
+
+
+def download(start, end, versions):
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        requests = [pool.submit(extract, STREETS, ROAD_COLUMNS, None, versions[STREETS])]
+        for dataset in versions:
+            if dataset != STREETS:
+                requests.append(
+                    pool.submit(
+                        extract, dataset, ISSUE_COLUMNS, period(start, end), versions[dataset]
+                    )
+                )
+        return [r.result() for r in requests]
+
+
+def fiscal_file(year):
+    if year in FISCAL:
+        return FISCAL[year]
+    title = f"Parking Violations Issued - Fiscal Year {year}"
+    query = urlencode({"domains": "data.cityofnewyork.us", "only": "datasets", "q": title})
+    with urlopen("https://api.us.socrata.com/api/catalog/v1?" + query, timeout=30) as response:
+        data = json.load(response)
+    matches = [
+        entry["resource"]["id"]
+        for entry in data["results"]
+        if entry["resource"]["name"] == title
+        and entry["resource"].get("attribution") == "Department of Finance (DOF)"
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Cannot verify NYC fiscal year {year}")
+    return matches[0]
+
+
+def query(dataset, **params):
+    with request(f"resource/{dataset}.json", params) as response:
+        body = response.read()
+        if response.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+        return json.loads(body)
+
+
+def count(dataset, where=None):
+    params = {"$select": "count(*) as n"}
+    if where:
+        params["$where"] = where
+    return int(query(dataset, **params)[0]["n"])
+
+
+def versions(datasets):
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(zip(datasets, pool.map(metadata, datasets), strict=True))
+
+
+def closed_month(today, daily):
+    # Future-dated errors and partial uploads occur even on an active release.
+    end = today.replace(day=1) - timedelta(days=1)
+    for _ in range(4):
+        start = end.replace(day=1)
+        if all(
+            daily.get((start + timedelta(days=i)).isoformat(), 0) >= 5000 for i in range(end.day)
+        ):
+            return end
+        end = start - timedelta(days=1)
+    raise ValueError("No recent complete NYC month")
+
+
+def release(today, previous=None):
+    year = today.year + int(today.month >= 7)
+    fiscal = [fiscal_file(year - 1), fiscal_file(year)]
+    revisions = versions(fiscal)
+    if previous and all(v <= previous.timestamp() for v in revisions.values()):
+        return None
+    daily = Counter()
+    for dataset in fiscal:
+        for row in query(
+            dataset,
+            **{
+                "$where": period(today - timedelta(days=160), today),
+                "$select": "issue_date,count(*) as n",
+                "$group": "issue_date",
+            },
+        ):
+            daily[row["issue_date"][:10]] += int(row["n"])
+    end = closed_month(today, daily)
+    start = end - timedelta(days=363)
+    if start < date(year - 2, 7, 1):
+        previous_file = fiscal_file(year - 2)
+        revisions[previous_file] = metadata(previous_file)
+    return start, end, {STREETS: metadata(STREETS), **revisions}
+
+
+def verified_files(start, end, revisions):
+    # Reuse verified exports on retries, but limit retention of old releases.
+    cache = Path(os.environ.get("NYC_CACHE_DIR", Path.home() / ".cache" / "curbwatch-nyc"))
+    for cached in cache.glob("[0-9a-f]" * 64 + ".csv.gz"):
+        if cached.stat().st_mtime < time.time() - 7 * 86400:
+            cached.unlink(missing_ok=True)
+    paths = download(start, end, revisions)
+    scope = period(start, end)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        counts = list(pool.map(lambda d: count(d, None if d == STREETS else scope), revisions))
+    if versions(list(revisions)) != revisions:
+        raise ValueError("NYC data changed while downloading")
+    return paths, counts
+
+
+def verified_rows(path, expected):
+    seen = 0
+    try:
+        for row in rows(path):
+            seen += 1
+            yield row
+        if seen != expected:
+            raise ValueError("Truncated NYC export")
+    except (OSError, EOFError, ValueError, csv.Error):
+        path.unlink(missing_ok=True)
+        raise

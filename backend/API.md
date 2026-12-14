@@ -68,6 +68,10 @@ On **204 No Content**, clear the token from Keychain and return to sign-in. All 
 
 ## Public activity
 
+The default `us-ny-new-york-city` map uses Eastern time and includes the borough in street names. Use the nearby block key for saved stays. A physical segment can have `block=0` and a Queens address range in `from` and `to`. Full aggregate snapshots include a numeric `segment` ID. After a live NYC refresh, `summary.placement` reports borough totals and match counts. The public map excludes account records and vehicle identifiers.
+
+The default `us-dc-washington` map uses `America/New_York`. Keep the quadrant in street names and use the supplied block key. DC blocks can start between hundreds or span multiple hundreds. Use the actual coverage dates for the reporting period. DC has `ticket_checks=true` only when both `ENABLE_CHECKS` and `ENABLE_DC_CHECKS` are enabled; the checks worker also needs `CAPSOLVER_API_KEY`.
+
 **POST streets/nearby/** is the normal map request. Send rounded coordinates and an optional radius in meters (100–2000, default 1000). This does not save a stay. The response includes code, revision, truncated and snapshot. A null snapshot means no coverage here. A populated snapshot has the v1 map fields needed by iOS and a stable key on each block. It includes up to the nearest 250 matching blocks from the nearest city. A truncated result is a subset. Never reuse array positions across responses.
 
 ~~~json
@@ -85,7 +89,7 @@ On **204 No Content**, clear the token from Keychain and return to sign-in. All 
 
 The city summary's tickets count covers mapped tickets in the activity window. When a full archive sync has completed, summary.history also reports retained records, currently published records, first_issued and last_issued dates, window_total before matching locations, window_unmapped and outcomes. With outcomes set to "all", a later dismissal, appeal or void leaves the original issuance in activity counts. The offline seed alone does not include archive metadata.
 
-Use `us-ny-syracuse` for the first city. Use the API's key for a block. The bundled Swift array index changes between versions. Refresh city data when the revision changes.
+Use the city code returned by Nearby. The default cities are `us-ny-syracuse`, `us-dc-washington` and `us-ny-new-york-city`. Use the API's key for a block. The bundled Swift array index changes between versions. Refresh city data when the revision changes.
 
 Timestamps need a UTC offset or Z. The city clock determines the weekday and hours. A planned stay of 1–24 hours includes each wall-clock hour with at least 15 minutes of overlap. The response includes weekday (Monday = 0), start_hour, hour_count, comparable_days, ticketed_days, chance, level and revision.
 
@@ -112,7 +116,15 @@ The initial write returns 201. Retry the same body for 200. Submit extend=true w
 
 ## Optional vehicle monitoring
 
-Only offer monitoring when the city's ticket_checks is true. A user must authorize recurring lookups. Syracuse sends the plate alone to the municipal portal. State is a local label. Review the portal's results for plate collisions before relying on them.
+**POST vehicles/garage/** and **POST web/vehicles/garage/** handle signed-in garage saves. Submit `{"plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` after the driver confirms the combined save and recurring checks. The server enrolls the plate in every enabled, installed city among Syracuse, Washington, DC and NYC. Only NYC uses the license type. Responses contain a list of the resulting subscriptions. The request is atomic and repeatable. It preserves existing ticket history and check times. Validation failures create no subscriptions. Guests save locally and existing local entries are never uploaded automatically.
+
+All three bundled cities default to `ticket_checks=true`. Only offer monitoring when the city's ticket_checks is true. A user must authorize recurring lookups. Syracuse sends the plate alone to the municipal portal. State is a local label. Review the portal's results for plate collisions before relying on them.
+
+For NYC, send `{"city":"us-ny-new-york-city","plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` to **POST vehicles/**. Supply the registration type explicitly. Supported codes are PAS, COM, OMT, OMS, SRF, APP, MOT, ORG, IRP, TRC, LMB, OMR, CMB, MED, SPO, PSD and OML. Omit this field for other cities. The same plate and state can be enrolled under different NYC registration types. The global and NYC switches both default to enabled.
+
+**GET vehicles/** includes `source_updated_at` for the last reconciled NYC release and `last_success` for the actual lookup. Both can be null. **GET tickets/?vehicle={uuid}** limits paginated history to one account vehicle. NYC uses opaque summons numbers, a local `issue_day`, text `status` and nullable `balance_cents` and `fine_cents`. Missing amounts are unknown. Historical entries can outlast their appearance in the source. NYC also sends alerts for changes to the reported balance after the initial baseline.
+
+DC monitoring uses `city=us-dc-washington` and sends the plate and registration state to DC DMV. The CAPTCHA image alone goes to CapSolver. DC ticket details contain `issued_on`, `issued_at=null`, `time_source=date_only`, `description`, `location_name`, `balance_cents` and the portal's status category. The portal lists tickets currently due. Missing tickets retain their last observed details; they are not automatically marked paid or dismissed. Lookup failures retain existing tickets and do not advance `last_success`.
 
 - **POST vehicles/** accepts `{"city":"us-ny-syracuse","plate":"DEMO-123","state":"NY","confirmed":true}`. This registers recurring checks. It does not preview a plate or verify ownership. Use mocked providers for tests.
 - **GET vehicles/** includes last_success and consecutive failures. A failed check does not clear tickets.

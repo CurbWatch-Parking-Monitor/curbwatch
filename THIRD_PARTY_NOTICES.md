@@ -10,4 +10,8 @@ The scanner uses [Tesseract.js](https://github.com/naptha/tesseract.js), its Web
 
 The website bundles Inter under the [SIL Open Font License 1.1](landing/fonts/Inter.txt). The interactive demo uses aggregate counts from [City of Syracuse Open Data](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) via the [iPhone snapshot](ios/CurbWatch/Resources/syracuse-risk.json). Its street map is illustrative.
 
+The bundled Washington, DC map uses Open Data DC [parking violations](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2026/MapServer), [Master Address Repository blocks and addresses](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location_WebMercator/FeatureServer) and [DDOT street centerlines](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_APPS/DDOT_TOPS/MapServer/5). CurbWatch computes the matches and historical activity estimates.
+
 For the dependencies, map attribution and data sources of the retired self-hosted edition, see the [v0.4.0 notices](https://github.com/DEADSEC-SECURITY/curbwatch/blob/v0.4.0/THIRD_PARTY_NOTICES.md).
+
+The New York City map uses NYC Open Data [FY 2026](https://data.cityofnewyork.us/d/9mwx-gamw) and [FY 2027](https://data.cityofnewyork.us/d/pvqr-7yc4) Department of Finance issuances and [NYC Centerline](https://data.cityofnewyork.us/d/inkn-q76z). CurbWatch filters and aggregates the records by physical street segment. Optional monitoring uses [Open Parking and Camera Violations](https://data.cityofnewyork.us/d/nc67-uf89). See the [NYC Open Data terms](https://opendata.cityofnewyork.us/overview/#termsofuse).

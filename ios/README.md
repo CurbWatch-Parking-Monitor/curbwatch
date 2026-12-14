@@ -50,7 +50,19 @@ Start with AccountView for sign-in, signup and password reset. The app keeps a s
 
 Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Settings can switch back to bundled Syracuse data. Saved server blocks use stable keys across map changes.
 
-Settings → Ticket monitoring can enroll saved vehicles with explicit confirmation when checks are enabled. This is separate from on-device lookups. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
+### New York City
+
+With Nearby streets on, simulate Manhattan (40.754, -73.986), Brooklyn (40.687, -73.978), the Bronx (40.861, -73.891), Queens (40.749, -73.883) and Staten Island (40.641, -74.077). Check street labels, Queens address ranges, reporting dates, planned activity and saved spots. Switch to DC and back to offline Syracuse and verify that the correct Vehicles page opens.
+
+Vehicles displays account history for NYC registrations. Settings → Ticket monitoring also opens that history regardless of location. To [enroll an NYC vehicle](../backend/README.md#new-york-city), select a registration state and license type and confirm authorization. Check multiple vehicles, unknown balances, failed checks and removal with test data. NYC publishes new tickets weekly. The official lookup link includes no identifiers.
+
+### Washington, DC
+
+With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, search limit, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off restores the bundled Syracuse map.
+
+In DC, **Vehicles** includes Add and DC DMV services. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. The two DMV links also appear in the regular garage and in account monitoring. They never include a saved plate. On-device Syracuse checks are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
+
+Signed-in drivers use **Save and Monitor** for both cars and plate-only entries. The registration state defaults to NY and the NYC license type to PAS (passenger). The save enrolls the plate in all enabled cities and leaves the checked draft available for retry on failure. Signed-out saves and demo data stay local. Settings → Ticket monitoring manages individual enrollments. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
 
 ## What's built
 
@@ -120,8 +132,7 @@ Settings → Ticket monitoring can enroll saved vehicles with explicit confirmat
   currently loaded Syracuse street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
   appears only at a corner, and a place it can't match isn't mapped.
 - **Privacy**. The local garage stores plates and tickets in Application Support
-  (`Vehicles/vehicles.json`, protected until first unlock). Monitoring separately stores enrolled plates,
-  states and tickets in your account. The on-device portal client uses
+  (`Vehicles/vehicles.json`, protected until first unlock). Signed-in saves also store plates, states, NYC license types and monitored tickets in your account. The on-device portal client uses
   `https://mvb.syr.gov`, read-only: the tickets page for a session cookie, the ticket search and a
   ticket's detail (`TicketPortal`). Nothing ever goes to a payment page, there's no web view, and
   there are no analytics.

@@ -1,5 +1,16 @@
 import SwiftUI
 
+struct DCTicketLinks: View {
+    var body: some View {
+        Link(destination: DCTicketServices.lookup) {
+            Label("Look up DC parking tickets", systemImage: "arrow.up.right.square")
+        }
+        Link(destination: DCTicketServices.alerts) {
+            Label("Sign up for DC ticket alerts", systemImage: "bell")
+        }
+    }
+}
+
 /// The overview combines balances across the garage. Each row opens one vehicle's history.
 struct VehiclesPage: View {
     let model: RiskModel
@@ -9,12 +20,44 @@ struct VehiclesPage: View {
     /// This page's header with every line showing, measured as the risk page measures its
     /// own (kept here, never reported to the panel).
     @State private var headerHeight: CGFloat?
+    @State private var showingSyracuse = false
 
     var body: some View {
+        if model.isNewYorkCity && !showingSyracuse {
+            PanelPage(obstruction: obstruction) {
+                PanelTitle(symbol: "licenseplate.fill", caption: "New York City", title: "Parking tickets") {
+                    Button("Add") { showAddForm(panel) }
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: 18) {
+                    NYCTicketHistory()
+                        .id(MobileAccount.shared.user?.id)
+                    Button("View Syracuse vehicles") { showingSyracuse = true }
+                }
+            }
+        } else if model.isWashingtonDC && !showingSyracuse {
+            PanelPage(obstruction: obstruction) {
+                PanelTitle(symbol: "licenseplate.fill", caption: "Washington, DC", title: "Parking tickets") {
+                    Button("Add") { showAddForm(panel) }
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: 18) {
+                    DCTicketLinks()
+                        .font(.body.weight(.semibold))
+                    Message("Add a vehicle while signed in to start automatic ticket checks. You can also look up tickets or sign up for alerts on the DC DMV site.")
+                    Button("View Syracuse vehicles") { showingSyracuse = true }
+                }
+            }
+        } else {
+            garagePage
+        }
+    }
+
+    private var garagePage: some View {
         let garage = model.garage
         let isEmpty = garage.vehicles.isEmpty
         let showsDetail = showsHeaderDetail
-        PanelPage(obstruction: obstruction, onHeaderHeight: { height in
+        return PanelPage(obstruction: obstruction, onHeaderHeight: { height in
             if showsDetail { headerHeight = height }
         }) {
             if isEmpty {
@@ -24,12 +67,26 @@ struct VehiclesPage: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
+                if model.isWashingtonDC {
+                    Button("Back to DC tickets") { showingSyracuse = false }
+                } else if model.isNewYorkCity {
+                    Button("Back to NYC tickets") { showingSyracuse = false }
+                }
                 if isEmpty {
                     FillHeight(minHeight: summaryHeight) {
                         EmptyVehiclesSummary(panel: panel)
                     }
                 } else {
                     VehiclesSummary(garage: garage, panel: panel)
+                }
+                if !model.isWashingtonDC {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Washington, DC").font(.headline)
+                        DCTicketLinks()
+                    }
+                }
+                if !model.isNewYorkCity {
+                    Link("Look up NYC parking tickets", destination: NYCTicketServices.lookup)
                 }
                 Group {
                     if isEmpty {
@@ -67,7 +124,10 @@ struct VehiclesPage: View {
     }
 
     private var sourceNote: LocalizedStringKey {
-        "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Plates stay on this iPhone unless enrolled in account monitoring. Times are Eastern Time."
+        if !model.shouldRefreshSyracuseVehicles {
+            return "These are saved Syracuse vehicles. Check Now sends plates to the City of Syracuse ticket site (mvb.syr.gov). Times are Eastern Time."
+        }
+        return "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Plates stay on this iPhone unless enrolled in account monitoring. Times are Eastern Time."
     }
 }
 
@@ -379,7 +439,7 @@ private struct EmptyVehiclesSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. No account needed, and plates stay local unless you enroll them in monitoring.")
+            Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. Signed-in saves also start automatic ticket checks. Signed-out saves stay on this device.")
             Spacer(minLength: 18)
             PrimaryButton(title: "Add a Vehicle", symbol: "plus") { showAddForm(panel) }
         }

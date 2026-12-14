@@ -19,6 +19,13 @@ struct AddVehiclePage: View {
     @State private var saveFailures = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var accountSave: Bool {
+        #if DEBUG
+        if VehiclesDemo.page != nil { return false }
+        #endif
+        return MobileAccount.shared.signedIn
+    }
+
     var body: some View {
         PanelPage(obstruction: obstruction) {
             VehicleSubpageHeader(
@@ -39,11 +46,14 @@ struct AddVehiclePage: View {
                 fields
                 checkResult
                 buttons
-                VehicleFootnote("CurbWatch looks the plate up on the City of Syracuse's public ticket site (mvb.syr.gov). Enrolling a plate in monitoring also saves it to your CurbWatch account.")
+                if !accountSave {
+                    VehicleFootnote("This vehicle stays on this iPhone. Sign in before saving for automatic ticket monitoring.")
+                }
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: draft.check)
             .animation(.smooth(duration: 0.25), value: draft.kind)
         }
+        .disabled(draft.saving)
         .sensoryFeedback(.success, trigger: saves)
         .sensoryFeedback(.error, trigger: saveFailures)
         // Typing needs the room: focusing a field takes the panel to full height, and pulling
@@ -147,10 +157,19 @@ struct AddVehiclePage: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                Text("Saved for reference. Syracuse searches by plate number only.")
+                Text("Syracuse searches by plate number only.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if accountSave {
+                Picker("NYC license type", selection: $draft.licenseType) {
+                    ForEach(NYCTicketServices.types, id: \.self) { code in
+                        Text(code == "PAS" ? "PAS · Passenger" : code == "COM" ? "COM · Commercial" : code).tag(code)
+                    }
+                }.pickerStyle(.menu)
+                Text("Use the license type on your registration.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(16)
@@ -160,7 +179,7 @@ struct AddVehiclePage: View {
     /// "Not set" (a car only) and the 56 states, as "New York (NY)".
     private var statePicker: some View {
         Picker("Plate state", selection: $draft.state) {
-            if draft.kind == .car {
+            if draft.kind == .car && !accountSave {
                 Text("Not set").tag(PlateState?.none)
             }
             ForEach(PlateState.byName) { state in
@@ -232,8 +251,18 @@ struct AddVehiclePage: View {
     private var buttons: some View {
         VStack(alignment: .leading, spacing: 10) {
             if case .checked = draft.check {
-                PrimaryButton(title: "Save Vehicle", symbol: "checkmark", action: save)
-                    .disabled(!draft.canSave)
+                if accountSave {
+                    Text("By saving, you confirm you’re authorized to monitor this plate. CurbWatch saves your registration and checks for tickets in Syracuse, Washington, DC and NYC where available. Stop checks in Settings → Ticket monitoring.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    PrimaryButton(title: draft.saving ? "Saving…" : "Save and Monitor", symbol: "checkmark", action: save)
+                        .disabled(!draft.canSave || draft.state == nil || MobileAccount.shared.user == nil)
+                    if MobileAccount.shared.user == nil {
+                        Text("Reconnect to your account to save and monitor this plate.").font(.footnote)
+                    }
+                } else {
+                    PrimaryButton(title: "Save Vehicle", symbol: "checkmark", action: save)
+                        .disabled(!draft.canSave)
+                }
                 SecondaryButton(title: "Check Again", action: runCheck)
                     .disabled(!draft.canCheck)
             } else if draft.check == .checking {
@@ -295,16 +324,37 @@ struct AddVehiclePage: View {
     }
 
     private func save() {
-        do throws(VehicleStoreError) {
-            let vehicle = try draft.save(in: model.garage)
-            saves += 1
-            announceForVoiceOver(String(localized: "\(vehicle.plate) saved."))
-            panel.showVehicles(.vehicle(vehicle.id))
-        } catch {
-            saveError = error.message
-            saveFailures += 1
-            announceForVoiceOver(error.message)
+        guard !draft.saving else { return }
+        saveError = nil
+        if accountSave {
+            guard let owner = MobileAccount.shared.user?.id else { return }
+            Task { @MainActor in
+                do {
+                    let vehicle = try await draft.saveAndMonitor(in: model.garage) { registration in
+                        try await MobileAccount.shared.monitorGaragePlate(registration, owner: owner)
+                    }
+                    didSave(vehicle)
+                } catch {
+                    showFailure(error)
+                }
+            }
+        } else {
+            do { didSave(try draft.save(in: model.garage)) }
+            catch { showFailure(error) }
         }
+    }
+
+    private func didSave(_ vehicle: Vehicle) {
+        guard panel.section == .vehicles, panel.vehiclePage.holds(draft) else { return }
+        saves += 1
+        announceForVoiceOver(String(localized: "\(vehicle.plate) saved."))
+        panel.showVehicles(.vehicle(vehicle.id))
+    }
+
+    private func showFailure(_ error: any Error) {
+        saveError = error.localizedDescription
+        saveFailures += 1
+        announceForVoiceOver(error.localizedDescription)
     }
 }
 

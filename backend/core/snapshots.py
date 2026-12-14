@@ -89,7 +89,7 @@ def prepare(code, data):
         require(set(street) == {"name", "blocks"} and street["name"].strip(), "Invalid street")
         for b in street["blocks"]:
             require(
-                set(b) <= set("block from to lines tickets fine cats slots".split()),
+                set(b) <= set("block from to lines tickets fine cats slots segment".split()),
                 "Unexpected block data",
             )
             number = b["block"]
@@ -97,7 +97,13 @@ def prepare(code, data):
                 type(number) is int and all(isinstance(b[x], str) for x in ("from", "to")),
                 "Invalid block",
             )
-            key = sha256(f"{code}/{street['name'].casefold()}/{number}".encode()).hexdigest()[:32]
+            identity = f"{code}/{street['name'].casefold()}/{number}"
+            if "segment" in b:
+                # NYC has multiple physical segments per numbered block, and
+                # street labels can change without changing the saved spot.
+                require(type(b["segment"]) is int and b["segment"] > 0, "Invalid source segment")
+                identity = f"{code}/segment-id/{b['segment']}"
+            key = sha256(identity.encode()).hexdigest()[:32]
             require(key not in keys, "Duplicate block")
             keys.add(key)
             tickets = b.get("tickets", 0)

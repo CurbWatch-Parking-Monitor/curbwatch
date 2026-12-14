@@ -1,0 +1,98 @@
+import Foundation
+
+struct MonitoredVehicle: Decodable, Identifiable {
+    let id: UUID
+    let plate: String
+    let state: String
+    let city: String
+    let license_type: String?
+    let source_updated_at: String?
+    let last_success: String?
+    let failures: Int?
+
+    var label: String {
+        let place = switch city {
+        case NYCTicketServices.code: "NYC"
+        case DCTicketServices.code: "DC"
+        case "us-ny-syracuse": "Syracuse"
+        default: city
+        }
+        return [place, state, plate, license_type ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+enum NYCTicketServices {
+    static let code = "us-ny-new-york-city"
+    static let types = ["PAS", "COM", "OMT", "OMS", "SRF", "APP", "MOT", "ORG", "IRP",
+                        "TRC", "LMB", "OMR", "CMB", "MED", "SPO", "PSD", "OML"]
+    static let lookup = URL(string: "https://nycserv.nyc.gov/NYCServWeb/PVO_Search.jsp")!
+
+    static func timestamp(_ value: String) -> String {
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        guard let date = (try? fractional.parse(value)) ?? (try? Date.ISO8601FormatStyle().parse(value))
+        else { return value }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+struct NYCAccountTicket: Decodable, Identifiable {
+    struct Details: Decodable {
+        let description: String
+        let issue_day: String?
+        let status: String
+        let balance_cents: Int?
+        let fine_cents: Int?
+    }
+    let id: Int
+    let vehicle: UUID
+    let number: String
+    let details: Details
+}
+
+private struct AccountPage<Item: Decodable>: Decodable {
+    let results: [Item]
+    let next: String?
+}
+
+struct GarageRegistration: Encodable, Sendable {
+    let plate: String
+    let state: String
+    let license_type: String
+    let confirmed = true
+}
+
+extension MobileAccount {
+    func monitorGaragePlate(_ registration: GarageRegistration, owner: Int) async throws {
+        guard user?.id == owner else { throw CancellationError() }
+        let data = try await privateRequest("vehicles/garage/", method: "POST",
+                                            body: JSONEncoder().encode(registration))
+        let saved = try JSONDecoder().decode([MonitoredVehicle].self, from: data)
+        guard !saved.isEmpty, saved.allSatisfy({ vehicle in
+            vehicle.plate == registration.plate && vehicle.state == registration.state &&
+                (vehicle.city != NYCTicketServices.code || vehicle.license_type == registration.license_type)
+        }) else { throw URLError(.badServerResponse) }
+    }
+
+    func monitoredVehicles() async throws -> [MonitoredVehicle] {
+        var vehicles: [MonitoredVehicle] = []
+        var page = 1
+        // Keep requests on the configured origin even when the server supplies a next URL.
+        while true {
+            let data = try await privateRequest("vehicles/", query: [URLQueryItem(name: "page", value: String(page))])
+            let result = try JSONDecoder().decode(AccountPage<MonitoredVehicle>.self, from: data)
+            vehicles.append(contentsOf: result.results)
+            guard result.next != nil, !result.results.isEmpty else { return vehicles }
+            page += 1
+        }
+    }
+
+    func nycTickets(vehicle: UUID, page: Int) async throws -> (tickets: [NYCAccountTicket], hasMore: Bool) {
+        let data = try await privateRequest("tickets/", query: [
+            URLQueryItem(name: "vehicle", value: vehicle.uuidString.lowercased()),
+            URLQueryItem(name: "page", value: String(page))
+        ])
+        let result = try JSONDecoder().decode(AccountPage<NYCAccountTicket>.self, from: data)
+        guard result.results.allSatisfy({ $0.vehicle == vehicle }) else { throw URLError(.badServerResponse) }
+        return (result.results, result.next != nil)
+    }
+}

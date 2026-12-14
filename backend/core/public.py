@@ -15,14 +15,14 @@ from rest_framework.views import APIView
 
 from .activity import activity
 from .models import Block, City
-from .providers import CHECKERS
+from .providers import enabled_checkers
 
 
 class CityInfo(serializers.ModelSerializer):
     ticket_checks = serializers.SerializerMethodField()
 
     def get_ticket_checks(self, obj) -> bool:
-        return settings.ENABLE_CHECKS and obj.pk in CHECKERS
+        return settings.ENABLE_CHECKS and obj.pk in enabled_checkers()
 
     class Meta:
         model = City

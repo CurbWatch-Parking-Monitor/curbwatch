@@ -4,11 +4,14 @@ set -eu
 project="curbwatch-test-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
 export MAIL_ENABLED=false APNS_ENABLED=false FCM_ENABLED=false
 export BREVO_SMTP_LOGIN='' BREVO_SMTP_KEY='' APNS_PRIVATE_KEY='' FCM_SERVICE_ACCOUNT_JSON=''
-export WEB_PUSH_PRIVATE_KEY='' WEB_PUSH_PUBLIC_KEY=''
 export SENTRY_DSN=
 export SENTRY_WEB_DSN=''
-export PORT=0 MCP_PORT=0 ENABLE_CHECKS=false SYNC_PUBLIC=false
-export SENTRY_LANDING_DSN=''
+export WEB_PUSH_PRIVATE_KEY='' WEB_PUSH_PUBLIC_KEY=''
+export PORT=0 MCP_PORT=0 SYNC_PUBLIC=false SENTRY_LANDING_DSN=''
+# Exercise Compose defaults without inheriting local overrides. The isolated
+# database has no enrolled vehicles and provider tests use synthetic responses.
+export ENABLE_CHECKS='' ENABLE_NYC_CHECKS='' ENABLE_DC_CHECKS=''
+export NYC_APP_TOKEN='' CAPSOLVER_API_KEY=''
 compose() {
     docker compose -p "$project" "$@"
 }
@@ -16,10 +19,38 @@ cleanup() {
     compose down -v --rmi local
 }
 trap cleanup EXIT
-compose up --build -d --wait --wait-timeout 150
+compose up --build -d --wait --wait-timeout 300
 compose exec -T api python manage.py makemigrations --check --dry-run
 compose exec -T api python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yaml
-compose exec -T api python manage.py shell -c 'from core.models import City,Block; assert City.objects.count()==1 and Block.objects.exists()'
+compose exec -T api python manage.py shell <<'PY'
+from django.test import Client
+from core.models import City, PublicViolation
+
+points = {"us-ny-syracuse": (43.042, -76.136), "us-dc-washington": (38.898, -77.026)}
+nyc = "us-ny-new-york-city"
+points[nyc] = (40.754, -73.986)
+assert set(City.objects.values_list("code", flat=True)) == set(points)
+assert not PublicViolation.objects.exists()
+client = Client(HTTP_HOST="127.0.0.1")
+cities = client.get("/api/v1/cities/").json()["results"]
+assert {city["code"] for city in cities if city["ticket_checks"]} == set(points), "Monitoring defaults"
+for code, (lat, lon) in points.items():
+    result = client.post(
+        "/api/v1/streets/nearby/",
+        {"latitude": lat, "longitude": lon},
+        content_type="application/json",
+    ).json()
+    assert result["code"] == code and result["snapshot"]["streets"], code
+    assert any(b["tickets"] for s in result["snapshot"]["streets"] for b in s["blocks"]), code
+for borough, lat, lon in [
+    ("Manhattan", 40.754, -73.986), ("Brooklyn", 40.687, -73.978),
+    ("Bronx", 40.861, -73.891), ("Queens", 40.749, -73.883),
+    ("Staten Island", 40.641, -74.077),
+]:
+    area = client.post("/api/v1/streets/nearby/", {"latitude":lat,"longitude":lon},content_type="application/json").json()
+    assert sum(len(s["blocks"]) for s in area["snapshot"]["streets"]) <= 250
+    assert area["code"] == nyc and any(s["name"].endswith(borough) and any(b["tickets"] for b in s["blocks"]) for s in area["snapshot"]["streets"]), borough
+PY
 compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api python manage.py import_city us-ca-example /input/us-ca-example.json
-compose exec -T api python manage.py shell -c 'from core.models import City; assert City.objects.count()==2'
+compose exec -T api python manage.py shell -c 'from core.models import City; assert City.objects.count()==4'
 compose -f compose.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput

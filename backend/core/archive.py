@@ -9,9 +9,9 @@ from django.db.models import Max, Min
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from .models import City, PublicViolation
+from .models import Block, City, PublicViolation
 from .partitions import prepare_months
-from .providers import IMPORTERS
+from .providers import IMPORTERS, new_york_city, washington_dc
 from .schedule import next_night
 from .snapshots import prepare, publish
 
@@ -99,21 +99,57 @@ def rebuild(city, provider, streets):
 
 def synchronize(code, claim=None):
     provider = IMPORTERS[code]
-    revision = City.objects.values_list("revision", flat=True).get(pk=code)
-    streets = provider.fetch_streets()
+    current = City.objects.defer("snapshot").filter(pk=code).first()
+    revision = current.revision if current else None
     # Finish network I/O, including the last consistency check, before locking.
     with TemporaryFile(mode="w+t", encoding="utf-8") as stream:
-        for feature in provider.fetch_tickets():
-            stream.write(json.dumps(feature, allow_nan=False, separators=(",", ":")) + "\n")
+        if provider is new_york_city:
+            # NYC publishes an aggregate from complete, overlapping fiscal files.
+            # A rolling slice must never retire records through merge_feed.
+            release = provider.stage(current.generated_at)
+            if release is not None:
+                snapshot, report = release
+                prepared = prepare(code, snapshot)
+                prepared[0]["summary"]["placement"] = report
+        elif provider is washington_dc:
+            # Reconcile every previously imported month, even outside the map.
+            first = PublicViolation.objects.filter(city_id=code).aggregate(day=Min("issued_on"))[
+                "day"
+            ]
+            snapshot, report = provider.stage(stream, first)
+            prepared = prepare(code, snapshot)
+        else:
+            streets = provider.fetch_streets()
+            for feature in provider.fetch_tickets():
+                stream.write(json.dumps(feature, allow_nan=False, separators=(",", ":")) + "\n")
         stream.seek(0)
         with transaction.atomic():
-            city = City.objects.select_for_update().defer("snapshot").get(pk=code)
-            if claim and str(city.lease) != claim:
+            city = City.objects.select_for_update().defer("snapshot").filter(pk=code).first()
+            if claim and (not city or str(city.lease) != claim):
                 return None
-            if city.revision != revision:
+            if (city.revision if city else None) != revision:
                 raise ValueError("City changed during download, retry")
-            merge_feed(city, provider, stream)
-            summary = rebuild(city, provider, streets)
+            if provider is new_york_city:
+                summary = city.summary
+                if release is not None:
+                    publish(code, prepared)
+                    summary = prepared[0]["summary"]
+            elif provider is washington_dc:
+                # First install and replacements are atomic with the archive merge.
+                if city is None:
+                    city = City.objects.create(code=code, **prepared[0])
+                    Block.objects.bulk_create(prepared[1], batch_size=300)
+                else:
+                    publish(code, prepared)
+                merge_feed(city, provider, stream)
+                summary = prepared[0]["summary"]
+                summary["history"] = dict(
+                    report["history"], retained=PublicViolation.objects.filter(city=city).count()
+                )
+                City.objects.filter(pk=code).update(summary=summary)
+            else:
+                merge_feed(city, provider, stream)
+                summary = rebuild(city, provider, streets)
             now = timezone.now()
             City.objects.filter(pk=code).update(
                 lease=None,

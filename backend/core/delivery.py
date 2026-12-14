@@ -33,7 +33,7 @@ MESSAGES = {
     "new_ticket": ("New parking ticket", "A new ticket was found. Open CurbWatch for details."),
     "ticket_status": (
         "Parking ticket updated",
-        "The status of a ticket changed. Open CurbWatch for details.",
+        "A ticket status or balance changed. Open CurbWatch for details.",
     ),
 }
 

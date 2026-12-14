@@ -1,4 +1,6 @@
+import gzip
 import json
+import zlib
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
@@ -19,8 +21,9 @@ class Command(BaseCommand):
         if if_empty and City.objects.filter(pk=code).exists():
             return
         try:
-            values, blocks = prepare(code, json.loads(path.read_bytes()))
+            with gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb") as source:
+                values, blocks = prepare(code, json.load(source))
             publish(code, (values, blocks))
-        except (TypeError, KeyError, ValueError, OSError) as exc:
+        except (TypeError, KeyError, ValueError, OSError, EOFError, zlib.error) as exc:
             raise CommandError(f"Invalid snapshot: {exc}") from exc
         self.stdout.write(f"{code} {values['summary']}")

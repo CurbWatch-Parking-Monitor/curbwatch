@@ -321,6 +321,20 @@ final class VehicleStore {
         }
     }
 
+    /// Check the local lookup before enrolling and again after any suspension.
+    func validatedTickets(_ lookup: PlateLookup, confirmedNoTickets: Bool) throws(VehicleStoreError) -> [PortalTicket] {
+        loadIfNeeded()
+        guard vehicle(withPlate: lookup.plate) == nil else { throw .duplicatePlate }
+        guard let issued = issuedLookups[lookup.plate], issued == lookup else { throw .lookupRequired }
+        let time = now()
+        guard lookup.isFresh(at: time) else { throw .lookupExpired }
+        guard lookup.foundTickets || confirmedNoTickets else { throw .noTicketsNotConfirmed }
+        let records = Self.distinct(lookup.tickets)
+        let elsewhere = savedTicketNumbers(except: nil)
+        guard !records.contains(where: { elsewhere.contains($0.number) }) else { throw .ticketOnAnotherVehicle }
+        return records
+    }
+
     /// Saves a vehicle and the lookup's tickets in one write. Needs a lookup no older than
     /// 10 minutes for this exact plate; when it found no tickets, `confirmedNoTickets`. The
     /// plate must still be new, a plate-only record needs a state, and no ticket may belong
@@ -336,15 +350,8 @@ final class VehicleStore {
         // Naming a plate-only record makes it a car.
         let kind: Vehicle.Kind = kind == .plate && name != nil ? .car : kind
         guard kind == .car || state != nil else { throw .stateRequired }
-        guard vehicle(withPlate: lookup.plate) == nil else { throw .duplicatePlate }
-        guard let issued = issuedLookups[lookup.plate], issued == lookup else { throw .lookupRequired }
+        let records = try validatedTickets(lookup, confirmedNoTickets: confirmedNoTickets)
         let time = now()
-        guard lookup.isFresh(at: time) else { throw .lookupExpired }
-        guard lookup.foundTickets || confirmedNoTickets else { throw .noTicketsNotConfirmed }
-        let records = Self.distinct(lookup.tickets)
-        let elsewhere = savedTicketNumbers(except: nil)
-        guard !records.contains(where: { elsewhere.contains($0.number) }) else { throw .ticketOnAnotherVehicle }
-
         let vehicle = Vehicle(
             id: UUID(), plate: lookup.plate, state: state, nickname: name, kind: kind, addedAt: time,
             lastChecked: lookup.checkedAt, lastSuccess: lookup.checkedAt, lastError: nil

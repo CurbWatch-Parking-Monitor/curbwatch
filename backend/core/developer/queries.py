@@ -86,13 +86,12 @@ def estimates(args, compare=False):
 
 def freshness(vehicle):
     # Publication-based monitoring can have no new release for a week.
-    published = getattr(vehicle, "source_updated_at", None)
-    age = timedelta(days=8) if published else timedelta(hours=2)
+    age = timedelta(days=8) if vehicle.source_updated_at else timedelta(hours=2)
     return dict(
         id=vehicle.pk,
         city=vehicle.city_id,
         last_success=vehicle.last_success,
-        source_updated_at=published,
+        source_updated_at=vehicle.source_updated_at,
         stale=bool(
             vehicle.failures
             or not vehicle.last_success

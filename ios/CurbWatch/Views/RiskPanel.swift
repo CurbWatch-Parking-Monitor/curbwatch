@@ -118,6 +118,7 @@ struct RiskPanel: View {
                 switch panel.vehiclePage {
                 case .list:
                     VehiclesPage(model: model, panel: panel, obstruction: obstruction)
+                        .id(model.ticketCity)
                         .sentryReplayMask()
                         .transition(pageTransition)
                 case .vehicle(let id):
@@ -158,7 +159,7 @@ struct RiskPanel: View {
     @ViewBuilder
     private func vehiclesPage(_ page: VehiclePage, obstruction: PanelObstruction) -> some View {
         switch page {
-        case .list: VehiclesPage(model: model, panel: panel, obstruction: obstruction).sentryReplayMask()
+        case .list: VehiclesPage(model: model, panel: panel, obstruction: obstruction).id(model.ticketCity).sentryReplayMask()
         case .vehicle(let id): VehicleDetailPage(model: model, panel: panel, vehicleID: id, obstruction: obstruction).sentryReplayMask()
         case .ticket(let ref): TicketPage(model: model, panel: panel, ref: ref, obstruction: obstruction, onShowPlace: onShowPlace).sentryReplayMask()
         case .add(let draft): AddVehiclePage(model: model, panel: panel, draft: draft, obstruction: obstruction).sentryReplayMask()
@@ -426,7 +427,13 @@ private struct ResultHeader: View {
 
     var body: some View {
         let here = model.isShowingYourBlock
-        let caption: LocalizedStringKey = here ? "You're on" : "Checking"
+        let caption: LocalizedStringKey = if model.isNewYorkCity {
+            here ? "New York City · You're on" : "New York City · Checking"
+        } else if model.isWashingtonDC {
+            here ? "Washington, DC · You're on" : "Washington, DC · Checking"
+        } else {
+            here ? "You're on" : "Checking"
+        }
         let isCollapsed = panel.size == .peek
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -617,7 +624,12 @@ private struct ResultDetails: View {
                     }
                 }
                 if let city = model.city {
-                    Text("How often this block was ticketed, from \(city.attribution) records \(city.coverageStart.formatted(.dateTime.month(.abbreviated).year())) to \(city.coverageEnd.formatted(.dateTime.month(.abbreviated).year())). Past tickets don't guarantee future ones.")
+                    let format = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: city.timeZone)
+                    if model.isNewYorkCity {
+                        Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Text("How often this block was ticketed, from \(city.attribution) records \(city.coverageStart.formatted(format)) to \(city.coverageEnd.formatted(format)). Past tickets don't guarantee future ones.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -9,6 +9,7 @@ backend/**
 landing/**
 !landing/index.html
 !landing/privacy/index.html
+!landing/support/index.html
 !landing/terms/index.html
 !landing/style.css
 !landing/demo.js

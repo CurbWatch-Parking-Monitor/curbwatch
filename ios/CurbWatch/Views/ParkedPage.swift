@@ -22,6 +22,8 @@ struct ParkedPage: View {
                     .transition(.move(edge: .leading))
             }
         }
+        .disabled(model.parking.writing)
+        .overlay { if model.parking.writing { ProgressView("Saving…").padding().background(.regularMaterial, in: .capsule) } }
         .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: outlook != nil)
     }
 
@@ -31,7 +33,7 @@ struct ParkedPage: View {
         } content: {
             VStack(alignment: .leading, spacing: 22) {
                 if model.parking.historyUnavailable {
-                    Text("Couldn’t access parking history. Your change wasn’t saved. Try again or reopen CurbWatch.")
+                    Text("Couldn’t confirm the save. Reload your account in Settings and try again.")
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
@@ -98,7 +100,7 @@ struct ParkedPage: View {
         } else if model.focusedBlock != nil && model.parking.session == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
-                Text("Saving a spot keeps its location and times in your parking history on this iPhone. Account saving also sends new stays to CurbWatch when enabled. Ending a timer clears the pin and keeps the history.")
+                Text("Saving a spot sends its location and times to your CurbWatch account. Ending a timer clears the pin and keeps the history.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

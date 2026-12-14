@@ -1,12 +1,5 @@
 import Foundation
 
-/// The receipt lives only with the session in Keychain. It grants no parking or ticket permissions.
-struct LegalAcceptance: Codable, Sendable {
-    let privacy: String
-    let terms: String
-    let date: Date
-}
-
 struct AccountDocuments: Decodable, Sendable {
     struct Article: Decodable, Sendable {
         struct Section: Decodable, Sendable {

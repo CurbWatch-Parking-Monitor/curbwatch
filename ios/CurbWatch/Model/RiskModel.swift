@@ -66,6 +66,106 @@ final class RiskModel {
 
     let location = LocationService()
     let parking = ParkingStore()
+    let profile = ProfileStore()
+    var mapAppearance = MapAppearance.curbWatch
+    var preferredPlan: PreviewPlan?
+    private(set) var readyOwner: Int?
+    private(set) var loadingAccount = false
+    private(set) var savingPreferences = false
+    var accountError: String?
+    var review: LegacyImport?
+    @ObservationIgnored private var generation = UUID()
+
+    func clearAccount() {
+        generation = UUID()
+        readyOwner = nil
+        loadingAccount = false
+        savingPreferences = false
+        review = nil
+        accountError = nil
+        location.stop()
+        suspendNearby()
+        manualBlockID = nil
+        manualAnchor = nil
+        nearby = []
+        stayHours = 2
+        profile.restore(DriverProfile())
+        mapAppearance = .curbWatch
+        preferredPlan = nil
+        garage.restore([], alerts: false, reset: true)
+        parking.restore(nil, preferences: DriverPreferences())
+    }
+
+    func reloadAccount() async {
+        guard let owner = AccountSession.shared.user?.id, !loadingAccount, review?.importing != true else { return }
+        let initial = readyOwner != owner
+        // An old session can still be finishing a portal request at account switch.
+        // Never leave the new account stuck behind the loading screen.
+        if !initial && (savingPreferences || parking.writing || garage.writing || garage.isBusy) {
+            accountError = "A save or check is in progress. Reload once it finishes."
+            return
+        }
+        let token = generation
+        accountError = nil
+        loadingAccount = true
+        defer { if generation == token { loadingAccount = false } }
+        do {
+            let data = try await AccountStorage.load()
+            guard generation == token, AccountSession.shared.user?.id == owner else { return }
+            let prefs = data.profile
+            garage.restore(data.cars, alerts: prefs.ticketAlerts ?? false, reset: initial)
+            profile.restore(prefs.contact)
+            mapAppearance = prefs.classic == true ? .classic : .curbWatch
+            preferredPlan = prefs.plan.flatMap { PreviewPlan(rawValue: $0.lowercased()) }
+            if initial || !parking.writing {
+                parking.restore(data.current, preferences: prefs)
+                if parking.alerts == .allowed { scheduleParkingReminders() }
+            }
+            useNearby(prefs.nearby ?? false, persist: false)
+            if initial { reviewLegacy(owner: owner, automatic: true) }
+            readyOwner = owner
+            await AccountSession.shared.push.restoreRegistration(data.pushRegistered == true)
+        } catch {
+            if generation == token {
+                accountError = "Couldn’t load your account. Check your connection and retry."
+            }
+        }
+    }
+
+    func reviewLegacy(owner: Int, automatic: Bool = false) {
+        let candidate = LegacyImport(owner: owner)
+        review = candidate.hasData ? candidate : nil
+        if !automatic && review == nil { accountError = "No earlier data found on this iPhone." }
+    }
+
+    private func savePreferences(_ changes: DriverPreferences, then apply: @escaping @MainActor () -> Void) {
+        guard let owner = readyOwner else { return }
+        guard !savingPreferences, !loadingAccount else {
+            accountError = "Your account is updating. Try this change again in a moment."
+            return
+        }
+        accountError = nil
+        let token = generation
+        savingPreferences = true
+        Task {
+            defer { if token == generation { savingPreferences = false } }
+            guard token == generation, owner == AccountSession.shared.user?.id else { return }
+            do {
+                try await changes.save()
+                if token == generation { apply() }
+            } catch {
+                if token == generation { accountError = "Settings weren’t saved. Please try again." }
+            }
+        }
+    }
+
+    func changeAppearance(_ value: MapAppearance) {
+        savePreferences(DriverPreferences(classic: value == .classic)) { self.mapAppearance = value }
+    }
+
+    func changePlan(_ value: PreviewPlan?) {
+        savePreferences(DriverPreferences(plan: value?.rawValue.capitalized ?? "")) { self.preferredPlan = value }
+    }
     #if DEBUG
     /// Saved vehicles and their tickets (sample ones with `-CWVehiclesDemo`; see `VehiclesDemo`).
     let garage = VehiclesDemo.store() ?? VehicleStore()
@@ -91,7 +191,7 @@ final class RiskModel {
         location.onUpdate = { [weak self] location in self?.locationChanged(location) }
     }
 
-    private(set) var online = AccountSession.shared.signedIn && UserDefaults.standard.bool(forKey: "onlineStreets")
+    private(set) var online = false
     private(set) var mapRevision = 0
     private(set) var truncated = false
     private var noCoverage = false
@@ -112,9 +212,12 @@ final class RiskModel {
         replaceMap(nil)
     }
 
-    func useNearby(_ enabled: Bool) {
+    func useNearby(_ enabled: Bool, persist: Bool = true) {
         guard online != enabled else { return }
-        UserDefaults.standard.set(enabled, forKey: "onlineStreets")
+        if persist {
+            savePreferences(DriverPreferences(nearby: enabled)) { self.useNearby(enabled, persist: false) }
+            return
+        }
         online = enabled
         download?.cancel()
         queryCenter = nil
@@ -211,7 +314,6 @@ final class RiskModel {
 
     func resumeParking() async {
         parking.dismissOldPin()
-        parking.syncIfNeeded()
         location.resumeIfAuthorized()
         if location.authorization != .allowed {
             nearby = []
@@ -406,22 +508,30 @@ final class RiskModel {
     }
 
     func extendParking() {
-        parking.extend(byHours: 1)
-        scheduleParkingReminders()
+        guard var stay = parking.active else { return }
+        stay.hours = min(stay.hours + 1, ParkingSession.maxHours)
+        parking.submit(stay) { self.scheduleParkingReminders() }
     }
 
     func leaveParking() {
-        parking.leave()
+        guard var stay = parking.active else { return }
+        stay.current = false
+        stay.left_at = Date.now.ISO8601Format()
+        parking.submit(stay)
     }
 
     func setParkingReminders(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
-        parking.setRemindersOn(on, lead: lead)
-        if on { scheduleParkingReminders() }
+        savePreferences(DriverPreferences(remind: on, lead: lead?.rawValue)) {
+            self.parking.setRemindersOn(on, lead: lead)
+            if on { self.scheduleParkingReminders() }
+        }
     }
 
     private func startParking(_ session: ParkingSession) {
-        parking.park(session, city: cityCode, owner: AccountSession.shared.parkingOwner)
-        scheduleParkingReminders()
+        let city = parking.active?.city ?? cityCode ?? "us-ny-syracuse"
+        var stay = AccountStay(session, city: city, street: parkedBlock?.streetName ?? focusedBlock?.streetName)
+        stay.replaces = parking.active?.client_id
+        parking.submit(stay) { self.scheduleParkingReminders() }
     }
 
     private func scheduleParkingReminders() {

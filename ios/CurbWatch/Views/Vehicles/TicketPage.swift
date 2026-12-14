@@ -34,7 +34,7 @@ struct TicketPage: View {
                 ContentUnavailableView(
                     "Ticket not found",
                     systemImage: "ticket",
-                    description: Text("This ticket is no longer saved on this iPhone.")
+                    description: Text("This ticket is no longer in your garage.")
                 )
                 .padding(.top, 24)
             }
@@ -55,7 +55,7 @@ private struct TicketDetails: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             charges
-            Text("First recorded on this iPhone \(VehicleFormat.day(ticket.firstSeenAt))")
+            Text("First recorded \(VehicleFormat.day(ticket.firstSeenAt))")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)

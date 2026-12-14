@@ -5,7 +5,7 @@ struct SettingsView: View {
     let profile: ProfileStore
     @State private var showingBugReport = false
     @Binding var appearance: MapAppearance
-    @AppStorage("preferredPreviewPlan") private var preferred: PreviewPlan?
+    private var preferred: PreviewPlan? { model.preferredPlan }
     @Binding var visible: Bool
     let onSignOut: () -> Void
     let onClose: () -> Void
@@ -22,7 +22,7 @@ struct SettingsView: View {
                 #if CW_SUBSCRIPTION_PREVIEW
                 Section {
                     NavigationLink {
-                        SubscriptionPlans(preferred: $preferred)
+                        SubscriptionPlans(preferred: Binding(get: { preferred }, set: { model.changePlan($0) }))
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("CurbWatch", systemImage: "parkingsign.square.fill")
@@ -62,15 +62,13 @@ struct SettingsView: View {
 
                 if AccountSession.shared.user != nil {
                     Section {
-                        Toggle("Save parking to my account", isOn: Binding(
-                            get: { AccountSession.shared.saveParking },
-                            set: { AccountSession.shared.enableParking($0) }
-                        ))
-                        if model.parking.syncFailed && AccountSession.shared.saveParking {
-                            Button("Retry parking upload") { model.parking.syncIfNeeded() }
+                        Button("Reload account") { Task { await model.reloadAccount() } }
+                        Button("Review data from earlier versions") {
+                            if let owner = model.readyOwner { model.reviewLegacy(owner: owner) }
                         }
+                        if let error = model.accountError { Text(error).foregroundStyle(.red) }
                     } footer: {
-                        Text("When you save a new spot, CurbWatch stores the GPS pin or block midpoint, start, duration and any recorded departure on your account indefinitely. Turning this off stops uploads and keeps existing records.")
+                        Text("Saving requires a connection. Your account stores your vehicles, profile, settings and parking history, including the saved location and times.")
                     }
                 }
 
@@ -295,13 +293,13 @@ private struct DataDetails: View {
                 Text("Nearby mode sends rounded coordinates to CurbWatch. Offline mode finds your block on this phone. You can also tap a street to explore it.")
             }
             Section("Account") {
-                Text("CurbWatch uses your name and email for your account. Your editable profile, parking timer and saved vehicles stay on this iPhone. Anyone who signs in here can see them.")
+                Text("CurbWatch uses your name and email for your account. Your account stores your editable profile, parking timer and saved vehicles.")
             }
             Section("Parking history") {
-                Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. With account saving enabled, new stays also go to CurbWatch. Saved stays have no automatic deletion date.")
+                Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration in your account. Tapping I’ve Left records when you tapped and clears the pin. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
-                Text("Saving a vehicle while signed in starts account monitoring. Signed-out saves stay on this device. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
+                Text("Saving a vehicle starts account monitoring in Syracuse, NYC and Washington, DC. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
             }
             LegalLinks()
         }

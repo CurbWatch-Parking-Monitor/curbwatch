@@ -23,7 +23,7 @@ struct AddVehiclePage: View {
         #if DEBUG
         if VehiclesDemo.page != nil { return false }
         #endif
-        return AccountSession.shared.signedIn
+        return true
     }
 
     var body: some View {
@@ -40,7 +40,7 @@ struct AddVehiclePage: View {
                 checkResult
                 buttons
                 if !accountSave {
-                    VehicleFootnote("This vehicle stays on this iPhone. Sign in before saving for automatic ticket monitoring.")
+                    VehicleFootnote("Demo vehicles are temporary.")
                 }
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: draft.check)

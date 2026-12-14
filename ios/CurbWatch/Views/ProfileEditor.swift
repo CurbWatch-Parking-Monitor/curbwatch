@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ProfileEditor: View {
     let store: ProfileStore
+    @State private var saving = false
     @State private var draft: DriverProfile
     @State private var item: PhotosPickerItem?
     @State private var photo: ProfilePhoto?
@@ -22,7 +23,7 @@ struct ProfileEditor: View {
                 photoPicker
                 icons
                 contactInfo
-                Text("Your profile is saved on this iPhone.")
+                Text("Your profile is saved to your account.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -43,14 +44,18 @@ struct ProfileEditor: View {
                         error = "Enter a valid email address or leave it blank."
                         return
                     }
-                    do {
-                        try store.save(draft)
-                        dismiss()
-                    } catch {
-                        self.error = "Couldn’t save your profile. Please try again."
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await store.saveAccount(draft)
+                            dismiss()
+                        } catch {
+                            self.error = "Couldn’t save your profile. Please try again."
+                        }
                     }
                 }
-                .disabled(item != nil || draft.trimmed == store.current)
+                .disabled(saving || item != nil || draft.trimmed == store.current)
             }
         }
         .alert("Profile", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -148,7 +153,7 @@ struct ProfileEditor: View {
             }
             .sensoryFeedback(.selection, trigger: draft.avatar)
         }
-        .disabled(item != nil)
+        .disabled(saving || item != nil)
     }
 
     private var contactInfo: some View {

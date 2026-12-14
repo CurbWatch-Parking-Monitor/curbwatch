@@ -39,6 +39,7 @@ struct VehicleDetailPage: View {
             } content: {
                 content(shown, garage: garage)
             }
+            .disabled(garage.writing)
             .alert(vehicle.nickname == nil ? Text("Give It a Name") : Text("Rename Vehicle"), isPresented: $isRenaming) {
                 TextField("Name", text: $newName)
                     .textInputAutocapitalization(.words)
@@ -54,7 +55,7 @@ struct VehicleDetailPage: View {
                     garage.remove(vehicleID)
                 }
             } message: {
-                Text("Its tickets are deleted from this iPhone. You can add the plate again later.")
+                Text("This removes the garage entry and its history from your account. To stop city checks, use Settings → Ticket monitoring.")
             }
         } else {
             // Removed some other way while this page was open.
@@ -64,7 +65,7 @@ struct VehicleDetailPage: View {
                 ContentUnavailableView(
                     "Vehicle removed",
                     systemImage: "licenseplate",
-                    description: Text("This vehicle is no longer saved on this iPhone.")
+                    description: Text("This vehicle is no longer in your garage.")
                 )
                 .padding(.top, 24)
             }
@@ -84,6 +85,10 @@ struct VehicleDetailPage: View {
                 BalanceOwedFact(cents: summary.balanceCents, outstanding: summary.outstandingTicketCount)
                 TotalPaidFact(cents: summary.totalPaidCents)
                 TicketsOnRecordFact(count: summary.ticketCount)
+            }
+            if garage.saveFailed {
+                Text("Couldn’t save your changes. Reload your account in Settings and try again.")
+                    .font(.footnote).foregroundStyle(.red)
             }
             CheckStatusRow(vehicle: vehicle, garage: garage)
             if tickets.isEmpty {
@@ -133,6 +138,7 @@ struct VehicleDetailPage: View {
                     Label("Rename…", systemImage: "pencil")
                 }
             }
+            if !garage.accountBacked {
             Picker(selection: stateBinding(vehicle, garage: garage)) {
                 if vehicle.kind == .car {
                     Text("Not set").tag(PlateState?.none)
@@ -144,6 +150,7 @@ struct VehicleDetailPage: View {
                 Label("Plate State", systemImage: "flag")
             }
             .pickerStyle(.menu)
+            }
             Picker(selection: Binding(
                 get: { garage.vehicle(vehicle.id)?.plateTheme ?? .standard },
                 set: { garage.setPlateTheme($0, for: vehicle.id) }

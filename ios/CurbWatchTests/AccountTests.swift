@@ -98,6 +98,8 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
                 expected["first_name"] = "Alex"
                 expected["last_name"] = "Example"
             }
+            expected["privacy_version"] = AccountDocuments.bundled?.privacy.version
+            expected["terms_version"] = AccountDocuments.bundled?.terms.version
             #expect(values == expected)
             let expiry = registering ? "2099-01-01T10:00:00.123456Z" : "2099-01-01T10:00:00Z"
             return reply(request, registering ? 201 : 200, """
@@ -108,8 +110,6 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         await session.authenticate(form)
         #expect(session.user == sampleUser)
         #expect(vault.value?.token == "test-session")
-        #expect(vault.value?.localAcceptance?.privacy == "2026-12-14")
-        #expect(vault.value?.localAcceptance?.terms == "2026-12-14")
         #expect(session.message == nil)
     }
 
@@ -219,6 +219,9 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         defer { try? vault.store(nil) }
         try vault.store(sampleGrant)
         try vault.store(sampleGrant)
+        let credentials = try #require(vault.load())
+        #expect(credentials.user.id == sampleUser.id)
+        #expect(credentials.user.email.isEmpty && credentials.user.firstName.isEmpty && credentials.user.lastName.isEmpty)
         let session = AccountSession(api: AccountAPI { request in
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-session")
             if request.httpMethod == "GET" {

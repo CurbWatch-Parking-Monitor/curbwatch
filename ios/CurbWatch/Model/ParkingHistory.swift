@@ -101,6 +101,11 @@ final class ParkingHistory {
         try commit()
     }
 
+    func removeImported(_ record: ParkingRecord) throws {
+        context.delete(record)
+        try commit()
+    }
+
     func records() throws -> [ParkingRecord] {
         try context.fetch(FetchDescriptor<ParkingRecord>(sortBy: [SortDescriptor(\.start)]))
     }

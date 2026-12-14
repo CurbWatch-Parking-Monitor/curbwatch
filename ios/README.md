@@ -53,7 +53,9 @@ See [TestFlight setup and release steps](TESTFLIGHT.md).
 
 ## Account and map integration
 
-Start with AccountEntry for sign-in, signup and password reset. The app keeps a session token in Keychain and restores the profile on foreground. Settings lets you sign out and opt into ticket push. Local profile edits stay on the phone. Settings offers opt-in account storage for new parking records. Pending uploads are scoped to the original account and retry on foreground. Signing out revokes the session and leaves local records intact.
+The signed-in app loads vehicles, tickets, settings, profile and current parking from the database. New saves require a connection. The Keychain holds the session credential, expiry and account ID. Sign-out clears in-memory account data.
+
+To move older data, update in place, sign in on the original phone, review the plates and select **Import and monitor**. Review the state and NYC license type for each plate. The profile, preferences and parking history are optional because old versions could share one phone across accounts. Skipped or unconfirmed records remain available under **Settings → Review data from earlier versions**.
 
 Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Settings can switch back to bundled Syracuse data. Saved server blocks use stable keys across map changes.
 
@@ -79,8 +81,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   email and password, or sign in with email and password. There is no guest mode.
 - Sign-in and registration require separate checks for the Privacy Policy and Terms
   and Conditions. The reader uses bundled copies so both work offline. Acceptance
-  dates and document versions are stored only with the current session in Keychain.
-  Signing out removes them. Parking uploads and vehicle monitoring remain separate.
+  dates and document versions are recorded on the account during sign-in.
 - To update the copies from the website source, run `python3 Tools/import_legal.py origin/main`
   in `ios` after fetching the published release. Review the generated JSON and update
   the expected versions in `AccountTests`. Current source revision is `b9c0c93`.
@@ -91,13 +92,11 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   explicit confirmation. Deploy `POST /api/v1/auth/delete-account/` before releasing
   the client. Only HTTP 204 confirms deletion. A rejected password or unavailable
   endpoint leaves the session intact. HTTP 401 returns to sign-in without reporting
-  a successful deletion. Shared on-device records remain independent of the account.
+  a successful deletion. Unclaimed legacy records remain available for import.
 - The app uses `signup/`, `login/`, `me/` and `logout/` under
   `https://api.curbwatch.io/api/v1/auth/`. It stores the returned session and its expiry
-  in this device's Keychain. An unexpired session keeps working offline. A revoked or
+  in this device's Keychain. Opening the account requires a connection. A revoked or
   expired session returns to sign-in. Sign out from the Account section of Settings.
-- The editable profile, vehicle list, tickets and parking timer still belong to the device.
-  Signing out leaves them available to the next account on the same phone.
 - `AccountTests` uses simulated responses and an isolated test Keychain item. It does
   not create accounts on the production service.
 
@@ -145,11 +144,11 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   minutes before your stay ends. The default is 15 minutes. Changes apply to the current
   stay and future stays. When enabled, you also get alerts before ticket activity picks up
   and when time runs out.
-- SwiftData keeps each manually saved stay on this iPhone without automatic deletion. Extending
+- The server keeps each manually saved stay. Extending
   updates the planned duration. Restarting creates a new stay. Only **I've Left** records a
   reported departure. An old pin is dismissed on launch or return a day after the timer ends.
   Locations distinguish GPS fixes from block midpoints. Existing timers migrate from
-  `UserDefaults` with an unknown location source. Only newly saved stays enrolled in account storage can upload. CloudKit sync is off.
+  `UserDefaults` with an unknown location source. Existing records can be imported after review.
 - Returning from Settings restarts permitted location updates and restores future reminders for
   a running stay when notifications are re-enabled. Returning alone never asks for permission.
 
@@ -180,8 +179,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the
   currently loaded Syracuse street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
   appears only at a corner, and a place it can't match isn't mapped.
-- **Privacy**. The local garage stores plates and tickets in Application Support
-  (`Vehicles/vehicles.json`, protected until first unlock). Signed-in saves also store plates, states, NYC license types and monitored tickets in your account. The on-device portal client uses
+- **Privacy**. The account stores plates, states, NYC license types and tickets. The on-device portal client uses
   `https://mvb.syr.gov`, read-only: the tickets page for a session cookie, the ticket search and a
   ticket's detail (`TicketPortal`). Nothing ever goes to a payment page, there's no web view, and
   there are no analytics.

@@ -95,6 +95,16 @@ nav {
   gap: clamp(24px, 3vw, 50px);
 }
 nav button { min-height: 42px; white-space: nowrap; }
+.account-links { display: flex; align-items: center; gap: clamp(12px, 1.8vw, 28px); }
+.account-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  white-space: nowrap;
+  font-weight: 620;
+}
+.account-links .primary { font-size: inherit; padding: .65em 1.25em; }
+.mobile-info { display: none; }
 .tools { gap: 12px; }
 #theme {
   background: var(--control);
@@ -599,7 +609,7 @@ dialog p { margin-top: 7px; font-size: 16px; line-height: 1.52; color: var(--mut
 details { border-top: 1px solid var(--line); padding: 17px 0; }
 
 @media (hover: hover) {
-  nav button:hover, .list button:hover, .rail button:hover, summary:hover { color: var(--blue); }
+  nav button:hover, .account-links a:not(.primary):hover, .list button:hover, .rail button:hover, summary:hover { color: var(--blue); }
   .primary:hover { background: #125be5; box-shadow: 0 6px 16px #2066f52e; }
   .soft:hover, #back:hover, dialog form button:hover { background: light-dark(#d9e6ff, #314367); }
   .segments button[aria-pressed=false]:hover { background: light-dark(#ffffffc9, #ffffff1f); }
@@ -644,6 +654,9 @@ details { border-top: 1px solid var(--line); padding: 17px 0; }
   .screen { height: clamp(146cqw, 100svh - 269px, 197cqw); }
   .map { top: calc(50% - 98cqw); }
   .story + footer { padding-block: 26px; }
+  .story header [data-dialog] { display: none; }
+  .mobile-info { display: flex; }
+  .account-links .primary { min-height: 36px; padding-inline: 1.1em; }
 }
 @media (max-width: 510px) {
   header { width: 92%; }
@@ -655,6 +668,7 @@ details { border-top: 1px solid var(--line); padding: 17px 0; }
 }
 @media (max-width: 365px) {
   nav { gap: 2.5vw; }
+  .account-links { gap: 2.5vw; }
   #theme { width: 32px; height: 32px; min-height: 32px; }
   #tour p { font-size: 15px; }
 }

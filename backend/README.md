@@ -20,6 +20,8 @@ The [public API and MCP guide](DEVELOPERS.md) covers web-only access management,
 
 WhiteNoise serves the public landing page at `/`, the privacy policy at `/privacy/` and the terms at `/terms/` without a sign-in or database query. After starting Compose, open [the local site](http://127.0.0.1:8086/). Only put public assets in `landing/`. When adding a file, include it in `backend/Dockerfile.dockerignore` and rebuild the image.
 
+The **Log in** and **Sign up** links redirect through `/app/login/` and `/app/signup/` to `WEB_ORIGIN/#login` and `WEB_ORIGIN/#signup`. Set `WEB_ORIGIN` to the web app’s HTTPS origin. The default is `https://app.curbwatch.io`. On loopback, the default opens `http://localhost:8088` using `WEB_PORT` if set. With separate static hosting, forward both redirect paths to Django or configure equivalent redirects.
+
 The iPhone app opens both documents on the same HTTPS origin as the mobile API. Make sure the reverse proxy forwards the two document paths and site assets. Keep the admin route restricted. To host the site separately, serve the contents of `landing/` with directory indexes and keep the legal URLs on the API origin reachable.
 
 The included text describes the CurbWatch service. Before publication, review it against the operator’s identity, contact address, enabled providers, retention practices and deletion process. Update it for any independently operated service.

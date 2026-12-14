@@ -1,3 +1,10 @@
+// File previews have no server to redirect the account links.
+if (location.protocol === "file:") {
+  for (const link of document.querySelectorAll(".account-links a")) {
+    link.href = "https://app.curbwatch.io/#" + link.getAttribute("href").split("/")[1];
+  }
+}
+
 // City of Syracuse Open Data, via the iOS snapshot ending 2026-12-09.
 // Each stay counts distinct Tuesdays with tickets from 10 AM onward.
 // The hourly series counts each hour separately, so it cannot be summed.

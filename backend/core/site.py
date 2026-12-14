@@ -3,9 +3,21 @@
 import os
 import re
 
-from django.http import JsonResponse
+from django.conf import settings
+from django.http import HttpResponseRedirect, JsonResponse
+from django.http.request import split_domain_port
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
+
+
+@never_cache
+@require_safe
+def open_app(request, *, mode):
+    origin = settings.WEB_ORIGIN
+    host, _ = split_domain_port(request.get_host())
+    if host in {"localhost", "127.0.0.1", "[::1]"} and origin == "https://app.curbwatch.io":
+        origin = f"http://localhost:{settings.WEB_PORT}"
+    return HttpResponseRedirect(f"{origin}/#{mode}")
 
 
 @never_cache

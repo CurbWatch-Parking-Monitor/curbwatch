@@ -13,11 +13,11 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication, SessionAuthentication
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Throttled
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import accounts, private, recovery, webpush
+from . import accounts, nearby, private, public, recovery, webpush
 from .auth import digest, valid_session
 from .models import ParkingReminder, PushDevice
 from .providers import syracuse_portal
@@ -50,6 +50,7 @@ class Browser:
 
 class Private(Browser):
     authentication_classes = [CookieAuthentication]
+    permission_classes = [IsAuthenticated]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -72,6 +73,7 @@ class Bootstrap(Public, APIView):
             auth = CookieAuthentication().authenticate(request)
             if auth:
                 result["user"] = accounts.Profile(auth[0]).data
+                result["expires_at"] = auth[1].expires_at
                 result["ticket_push"] = PushDevice.objects.filter(
                     session=auth[1], platform="web"
                 ).exists()
@@ -95,7 +97,15 @@ class WebStays(Private, private.Stays):
         return super().post(request)
 
 
-class Lookup(Public, APIView):
+class Cities(Private, public.Cities):
+    pass
+
+
+class Nearby(Private, nearby.Nearby):
+    pass
+
+
+class Lookup(Private, APIView):
     throttle_scope = "web_lookup"
 
     def post(self, request):
@@ -149,7 +159,7 @@ class Subscription(Private, APIView):
         return Response(status=204)
 
 
-class Reminders(Public, APIView):
+class Reminders(Private, APIView):
     throttle_scope = "web_reminders"
 
     @transaction.atomic
@@ -236,6 +246,8 @@ urlpatterns = [
     path("auth/password-change/", ChangePassword.as_view()),
     path("auth/password-reset/", Reset.as_view()),
     path("auth/password-reset/confirm/", Confirm.as_view()),
+    path("cities/", Cities.as_view()),
+    path("streets/nearby/", Nearby.as_view()),
     path("parking/", WebStays.as_view()),
     path("lookup/", Lookup.as_view()),
     path("push/", Subscription.as_view()),

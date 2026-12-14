@@ -102,6 +102,7 @@ services:
     <<: *app
     environment:
       <<: *app-env
+      WEB_PORT: ${WEB_PORT:-8088}
       SENTRY_LANDING_DSN: ${SENTRY_LANDING_DSN:-}
       SENTRY_LANDING_RELEASE: ${SENTRY_LANDING_RELEASE:-}
       SENTRY_WEB_DSN: ${SENTRY_WEB_DSN:-}

@@ -185,6 +185,7 @@ if os.getenv("DELIVERY_WORKER") == "true":
 API_ORIGIN = os.getenv("API_ORIGIN", "https://api.curbwatch.io").rstrip("/")
 MCP_ORIGIN = os.getenv("MCP_ORIGIN", API_ORIGIN).rstrip("/")
 WEB_ORIGIN = os.getenv("WEB_ORIGIN", "https://app.curbwatch.io").rstrip("/")
+WEB_PORT = int(os.getenv("WEB_PORT", "8088"))
 DEVELOPER_API = os.getenv("DEVELOPER_API", "true").lower() == "true"
 DEVELOPER_MCP = os.getenv("DEVELOPER_MCP", "true").lower() == "true"
 DEVELOPER_HOOKS = os.getenv("DEVELOPER_HOOKS", "true").lower() == "true"

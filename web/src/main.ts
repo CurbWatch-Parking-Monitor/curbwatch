@@ -5,10 +5,10 @@ import {
   provideBrowserGlobalErrorListeners,
   provideZoneChangeDetection,
 } from "@angular/core";
-import { App } from "./app";
+import { Session } from "./session";
 import { webErrors } from "./monitoring";
 
-bootstrapApplication(App, {
+bootstrapApplication(Session, {
   providers: [
     provideBrowserGlobalErrorListeners(),
     { provide: ErrorHandler, useValue: webErrors },

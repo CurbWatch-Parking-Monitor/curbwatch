@@ -38,7 +38,7 @@ type Tab = "risk" | "parked" | "vehicles" | "search";
 type Size = "peek" | "summary" | "full";
 const empty: Block[] = [];
 @Component({
-  selector: "cw-app",
+  selector: "cw-parking",
   imports: [FormsModule, NgTemplateOutlet, StreetMap, Icon, Settings, Garage],
   templateUrl: "./app.html",
   changeDetection: ChangeDetectionStrategy.Default,
@@ -98,6 +98,8 @@ export class App {
   install?: Event & { prompt: () => Promise<void> };
   online = navigator.onLine;
   previousTick = Date.now();
+  private lifetime = new AbortController();
+  private timer?: number;
   get dark() {
     return (
       this.store.profile.theme === "dark" ||
@@ -175,7 +177,7 @@ export class App {
     const available = new Set([SYR]);
     if (navigator.onLine) {
       try {
-        const response = await this.store.public<{ results: CityInfo[] }>(
+        const response = await this.store.private<{ results: CityInfo[] }>(
           "cities/",
         );
         for (const { code } of response.results) available.add(code);
@@ -189,10 +191,12 @@ export class App {
   }
   async ngOnInit() {
     void this.refreshCoverage();
-    this.media.addEventListener("change", () => (this.now = Date.now()));
-    this.store.onLogout = () => {
-      if (this.settings) this.closeSettings();
-    };
+    if (["#login", "#signup"].includes(location.hash))
+      history.replaceState(null, "", location.pathname);
+    const { signal } = this.lifetime;
+    this.media.addEventListener("change", () => (this.now = Date.now()), {
+      signal,
+    });
     const prefs = this.store
       .readLocal()
       .catch(() =>
@@ -200,9 +204,12 @@ export class App {
           "Browser storage unavailable. Parking changes cannot be saved.",
         ),
       );
-    const boot = this.store.restore();
     try {
-      const data: Snapshot = await (await fetch("/syracuse.json")).json();
+      const data: Snapshot = await (
+        await fetch("/syracuse.json", { signal })
+      ).json();
+      await prefs;
+      if (signal.aborted) return;
       this.offline = this.city = new City(data);
       this.insights = this.city.totals();
       this.pick(
@@ -215,9 +222,8 @@ export class App {
       this.failed = true;
       return;
     }
-    await prefs;
     await this.expire();
-    if (location.hash.startsWith("#settings/")) await boot;
+    if (signal.aborted) return;
     if (this.stay) {
       if (this.stayBlock) this.block = this.stayBlock;
       this.hours = durations.includes(this.stay.hours) ? this.stay.hours : 2;
@@ -226,41 +232,49 @@ export class App {
       this.tab = "parked";
       this.showCar();
     } else this.route();
-    setInterval(() => this.tick(), 5000);
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.addEventListener("message", (e) => {
-        if (e.data?.page === "vehicles") this.configure("inbox");
-        else if (e.data?.page === "parked") this.go("parked");
-      });
-      if (!isDevMode())
-        navigator.serviceWorker
-          .register("/sw.js")
-          .then((reg) => {
-            if (reg.waiting) this.worker = reg.waiting;
-            reg.onupdatefound = () => {
+    this.timer = window.setInterval(() => this.tick(), 5000);
+    if ("serviceWorker" in navigator && !isDevMode()) {
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then((reg) => {
+          if (reg.waiting) this.worker = reg.waiting;
+          reg.addEventListener(
+            "updatefound",
+            () => {
               const worker = reg.installing;
               if (worker)
-                worker.onstatechange = () => {
-                  if (
-                    worker.state === "installed" &&
-                    navigator.serviceWorker.controller
-                  )
-                    this.worker = worker;
-                };
-            };
-          })
-          .catch(() =>
-            this.store.notify(
-              "Offline installation failed. Reconnect and reload.",
-            ),
+                worker.addEventListener(
+                  "statechange",
+                  () => {
+                    if (
+                      worker.state === "installed" &&
+                      navigator.serviceWorker.controller
+                    )
+                      this.worker = worker;
+                  },
+                  { signal },
+                );
+            },
+            { signal },
           );
+        })
+        .catch(() =>
+          this.store.notify(
+            "Offline installation failed. Reconnect and reload.",
+          ),
+        );
     }
-    await boot;
     try {
-      this.useNearby = localStorage.getItem("cw-nearby") === "yes";
+      this.useNearby = localStorage.getItem(this.store.nearbyKey) === "yes";
     } catch {}
     if (this.useNearby && !this.stay && this.tab === "risk" && !this.settings)
       this.locate(true);
+  }
+  ngOnDestroy() {
+    this.lifetime.abort();
+    window.clearInterval(this.timer);
+    if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
+    this.request++;
   }
   async expire() {
     const s = this.stay;
@@ -269,6 +283,10 @@ export class App {
   }
   tick() {
     this.now = Date.now();
+    if (this.now >= this.store.expiresAt) {
+      this.store.setUser();
+      return;
+    }
     this.minute = Math.floor(this.now / 60000);
     const s = this.stay;
     if (s && this.now >= end(s) + 24 * hr) void this.expire();
@@ -306,8 +324,9 @@ export class App {
     }
     if (!this.city) return;
     this.tick();
-    await this.expire();
     await this.store.restore();
+    if (!this.store.user || this.lifetime.signal.aborted) return;
+    await this.expire();
     if (this.store.profile.remote && this.online)
       void this.store
         .schedule()
@@ -464,7 +483,7 @@ export class App {
     this.truncated = false;
     this.useNearby = false;
     try {
-      localStorage.removeItem("cw-nearby");
+      localStorage.removeItem(this.store.nearbyKey);
     } catch {}
     this.city = this.offline;
     this.pick(
@@ -479,11 +498,11 @@ export class App {
     this.waiting = true;
     this.coverage = "";
     try {
-      const data = await this.store.public<{
+      const data = await this.store.private<{
         snapshot: Snapshot | null;
         code: string;
         truncated: boolean;
-      }>("streets/nearby/", {
+      }>("streets/nearby/", "POST", {
         latitude: +point[1].toFixed(3),
         longitude: +point[0].toFixed(3),
       });
@@ -544,7 +563,7 @@ export class App {
     if (remote) {
       this.useNearby = true;
       try {
-        localStorage.setItem("cw-nearby", "yes");
+        localStorage.setItem(this.store.nearbyKey, "yes");
       } catch {}
     }
     this.follow = true;

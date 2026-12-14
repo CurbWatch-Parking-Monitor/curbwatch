@@ -21,21 +21,17 @@
   <div class="settings list">
     @if (page === "home") {
       <button class="account-head" (click)="show('account')">
-        <cw-icon name="profile" /><span
-          >{{ store.user?.first_name || "Sign in"
-          }}<small>{{
-            store.user?.email ||
-              "Create an account or recover a
-          password"
-          }}</small></span
-        ><cw-icon name="right" />
+        <cw-icon name="profile" />
+        <span
+          >{{ store.user?.first_name
+          }}<small>{{ store.user?.email }}</small></span
+        >
+        <cw-icon name="right" />
       </button>
-      @for (item of accounts.slice(1); track item) {
-        @if (store.user || !["monitor", "inbox"].includes(item)) {
-          <button class="row" (click)="show(item)">
-            {{ pages[item] }}<cw-icon name="right" />
-          </button>
-        }
+      @for (item of accounts; track item) {
+        <button class="row" (click)="show(item)">
+          {{ pages[item] }}<cw-icon name="right" />
+        </button>
       }
       @if (store.user) {
         <label class="row"
@@ -120,15 +116,10 @@
       }
     }
     @if (page === "developer") {
-      @if (store.user) {
-        <cw-developer />
-      } @else {
-        <p>Sign in to manage API keys and connected agents.</p>
-        <button class="primary" (click)="show('account')">Sign in</button>
-      }
+      <cw-developer />
     }
     @if (page === "account") {
-      @if (store.user && current !== "password-change") {
+      @if (store.user && !changingPassword) {
         <h2>{{ store.user.first_name }} {{ store.user.last_name }}</h2>
         <p>{{ store.user.email }}</p>
         <button class="row" (click)="show('monitor')">
@@ -150,98 +141,38 @@
             tickets.
           </p>
         }
-        <button class="soft" (click)="mode('password-change')">
+        <button class="soft" (click)="changingPassword = true">
           Change password
         </button>
         <p class="fine">
           Your local profile, garage and local stays remain in this browser
           after sign-out. Account monitoring continues.
         </p>
-        <button class="soft danger" (click)="mode('logout'); submit()">
+        <button class="soft danger" [disabled]="busy" (click)="signOut()">
           Sign out
         </button>
       } @else {
-        <form class="list" (ngSubmit)="submit()">
-          @if (current === "signup") {
-            <label
-              >First name<input
-                name="first"
-                autocomplete="given-name"
-                [(ngModel)]="first"
-                required /></label
-            ><label
-              >Last name<input
-                name="last"
-                autocomplete="family-name"
-                [(ngModel)]="last"
-                required
-            /></label>
-          }
-          @if (current !== "password-change") {
-            <label
-              >Email<input
-                type="email"
-                name="email"
-                autocomplete="email"
-                [(ngModel)]="email"
-                required
-            /></label>
-          }
-          @if (["login", "signup", "password-change"].includes(current)) {
-            <label
-              >{{
-                current === "password-change" ? "Current password" : "Password"
-              }}<input
-                type="password"
-                name="password"
-                [autocomplete]="
-                  current === 'signup' ? 'new-password' : 'current-password'
-                "
-                [(ngModel)]="password"
-                required
-            /></label>
-          }
-          @if (current === "password-reset/confirm") {
-            <label
-              >8-digit code<input
-                name="code"
-                [(ngModel)]="confirmCode"
-                autocomplete="one-time-code"
-                inputmode="numeric"
-                maxlength="8"
-            /></label>
-          }
-          @if (
-            ["password-change", "password-reset/confirm"].includes(current)
-          ) {
-            <label
-              >New password<input
-                type="password"
-                name="new"
-                autocomplete="new-password"
-                [(ngModel)]="newPassword"
-                required
-            /></label>
-          }
-          <button class="primary" [disabled]="busy">
-            {{ labels[current] }}
-          </button>
+        <form class="list" (ngSubmit)="changePassword()" ngNativeValidate>
+          <label
+            >Current password<input
+              type="password"
+              name="password"
+              autocomplete="current-password"
+              [(ngModel)]="password"
+              required
+          /></label>
+          <label
+            >New password<input
+              type="password"
+              name="new"
+              autocomplete="new-password"
+              [(ngModel)]="newPassword"
+              minlength="8"
+              required
+          /></label>
+          <button class="primary" [disabled]="busy">Change password</button>
         </form>
-        @if (current === "login") {
-          <button class="soft" (click)="mode('signup')">Create account</button
-          ><button class="bare" (click)="mode('password-reset')">
-            Forgot password?</button
-          ><button class="bare" (click)="close.emit()">Continue offline</button>
-        } @else {
-          <button class="bare" (click)="mode('login')">Back</button>
-        }
-        @if (current === "password-reset") {
-          <button class="bare" (click)="mode('password-reset/confirm')">
-            I already have a code
-          </button>
-        }
-        <a href="/privacy/" target="_blank">Privacy Policy</a
-        ><a href="/terms/" target="_blank">Terms and Conditions</a>
+        <button class="bare" (click)="show('account')">Back</button>
       }
     }
     @if (page === "monitor") {
@@ -523,9 +454,6 @@
     }
     @if (store.note) {
       <p role="status">{{ store.note }}</p>
-    }
-    @if (note) {
-      <p>{{ note }}</p>
     }
     @if (busy) {
       <p role="status">Working…</p>

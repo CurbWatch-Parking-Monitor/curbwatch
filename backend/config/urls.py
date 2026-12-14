@@ -58,6 +58,8 @@ urlpatterns = [
             },
         ),
     ),
+    path("app/login/", site.open_app, {"mode": "login"}),
+    path("app/signup/", site.open_app, {"mode": "signup"}),
     path("site-config.json", site.browser_config),
     path("web-config.json", site.browser_config, {"web": True}),
     path("admin/", admin.site.urls),

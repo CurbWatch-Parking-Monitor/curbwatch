@@ -6,6 +6,10 @@ The [native iOS app](ios/), [installable Angular web app](web/) and [self-hosted
 
 After [setting up the backend](#start-the-backend), run `docker compose --profile web up --build -d --wait` and open [CurbWatch on localhost](http://localhost:8088/). The PWA has its own origin. The public website stays on port 8086. See [web setup, testing and deployment](web/README.md) for HTTPS, notifications and offline use.
 
+## Public API and MCP
+
+Create an API key in **Profile → API access** on the web. The [developer guide](backend/DEVELOPERS.md) covers REST, the hosted MCP server, webhook delivery and the shared free allowance. Follow the [local setup](backend/DEVELOPERS.md#local-setup) to open the Scalar reference at `/docs/`.
+
 ## Website
 
 Open [the landing page](landing/index.html), [Privacy Policy](landing/privacy/index.html) or [Terms and Conditions](landing/terms/index.html) directly in a browser. No build or server is needed. The interactive preview uses five blocks from the app’s Syracuse snapshot, an illustrative map and a sample vehicle.

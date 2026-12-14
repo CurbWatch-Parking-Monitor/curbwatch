@@ -178,3 +178,19 @@ if os.getenv("DELIVERY_WORKER") == "true":
         FCM_CREDENTIALS.get(k) for k in ("private_key", "project_id", "client_email", "token_uri")
     ):
         raise ImproperlyConfigured("Incomplete FCM_SERVICE_ACCOUNT_JSON.")
+
+# Origins are fixed by the operator, never derived from forwarded headers.
+API_ORIGIN = os.getenv("API_ORIGIN", "https://api.curbwatch.io").rstrip("/")
+MCP_ORIGIN = os.getenv("MCP_ORIGIN", API_ORIGIN).rstrip("/")
+WEB_ORIGIN = os.getenv("WEB_ORIGIN", "https://app.curbwatch.io").rstrip("/")
+DEVELOPER_API = os.getenv("DEVELOPER_API", "true").lower() == "true"
+DEVELOPER_MCP = os.getenv("DEVELOPER_MCP", "true").lower() == "true"
+DEVELOPER_HOOKS = os.getenv("DEVELOPER_HOOKS", "true").lower() == "true"
+DEVELOPER_CHECKS = os.getenv("DEVELOPER_CHECKS", "true").lower() == "true"
+DEVELOPER_CHECK_CITIES = os.getenv("DEVELOPER_CHECK_CITIES", "*").split(",")
+DEVELOPER_DAILY_CHECKS = int(os.getenv("DEVELOPER_DAILY_CHECKS", "100"))
+CELERY_BEAT_SCHEDULE["developer-delivery"] = {
+    "task": "core.tasks.developer_delivery",
+    "schedule": 5.0,
+    "options": {"queue": "webhooks", "expires": 5},
+}

@@ -119,12 +119,23 @@
         </p>
       }
     }
+    @if (page === "developer") {
+      @if (store.user) {
+        <cw-developer />
+      } @else {
+        <p>Sign in to manage API keys and connected agents.</p>
+        <button class="primary" (click)="show('account')">Sign in</button>
+      }
+    }
     @if (page === "account") {
       @if (store.user && current !== "password-change") {
         <h2>{{ store.user.first_name }} {{ store.user.last_name }}</h2>
         <p>{{ store.user.email }}</p>
         <button class="row" (click)="show('monitor')">
           Ticket monitoring <cw-icon name="right" />
+        </button>
+        <button class="row" (click)="show('developer')">
+          API access <cw-icon name="right" />
         </button>
         <button class="row" (click)="show('inbox')">
           Notifications <cw-icon name="right" />
@@ -413,6 +424,9 @@
       }
     }
     @if (page === "profile") {
+      <button class="row" (click)="show('developer')">
+        API access <cw-icon name="right" />
+      </button>
       <p>These details stay in this browser and are separate from sign-in.</p>
       <label>Name<input [(ngModel)]="profile.name" maxlength="100" /></label
       ><label>Email<input [(ngModel)]="profile.email" type="email" /></label>

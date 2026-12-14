@@ -10,6 +10,10 @@ import UIKit
 /// so the two never read as the same thing. Small text uses deeper "ink" shades in light mode,
 /// where the bright risk colours would be too faint on the off-white panel.
 enum VehicleStyle {
+    // Match the settled sheet. System fills change strength during a detent change,
+    // so use opaque surfaces for the cards and their inset fields.
+    static let field = adaptive(light: (247/255, 247/255, 247/255), dark: (38/255, 38/255, 40/255))
+
     /// A balance owed: the dot on a row, the stroke on its fact card.
     static let owed = RiskLevel.high.color
     /// Behind white text (the owed pill): a deeper red that keeps the text readable.
@@ -34,12 +38,6 @@ enum VehicleText {
     /// "New York", or "State not set".
     static func stateName(_ state: PlateState?) -> String {
         state?.name ?? String(localized: "State not set")
-    }
-
-    /// "New York · Plate only", "Ohio", "State not set".
-    static func identity(_ vehicle: Vehicle) -> String {
-        let state = stateName(vehicle.state)
-        return vehicle.kind == .plate ? String(localized: "\(state) · Plate only") : state
     }
 
     /// The portal's location in title case ("WAVERLY AVE" reads "Waverly Ave"), or
@@ -126,7 +124,7 @@ struct BalanceOwedFact: View {
         }
         .modifier(VehicleFact.Padding())
         .background {
-            shape.fill(.fill.tertiary)
+            shape.fill(Color.panelCard)
             if isOwed {
                 shape.strokeBorder(VehicleStyle.owed.opacity(0.45), lineWidth: 1)
             }
@@ -152,7 +150,7 @@ struct TotalPaidFact: View {
         }
         // A little more at the foot, above the torn edge.
         .modifier(VehicleFact.Padding(bottom: 15))
-        .background(.fill.tertiary, in: ReceiptShape())
+        .background(Color.panelCard, in: ReceiptShape())
         .modifier(VehicleFact.Card(title: "Total paid", value: Text(verbatim: money)))
         .accessibilityHint(Text("Recorded charges for tickets marked Paid in full. Syracuse's site doesn't itemize partial payments."))
     }
@@ -178,7 +176,7 @@ struct TicketsOnRecordFact: View {
         .backgroundPreferenceValue(VehicleFact.TearKey.self) { anchor in
             GeometryReader { proxy in
                 let tear = anchor.map { proxy[$0].maxY + 4.5 } ?? proxy.size.height / 2
-                TicketShape(tear: tear).fill(.fill.tertiary)
+                TicketShape(tear: tear).fill(Color.panelCard)
             }
         }
         .modifier(VehicleFact.Card(title: "On record", value: Text("^[\(count) ticket](inflect: true)")))
@@ -261,12 +259,12 @@ struct VehicleCard: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                     : AnyLayout(HStackLayout(spacing: 14))
                 layout {
-                    PlateCard(plate: vehicle.plate, state: vehicle.state, kind: vehicle.kind, style: .compact)
+                    PlateCard(plate: vehicle.plate, state: vehicle.state, theme: vehicle.plateTheme, style: .compact)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: vehicle.displayName)
                             .font(.headline)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        Text(verbatim: VehicleText.identity(vehicle))
+                        Text(verbatim: VehicleText.stateName(vehicle.state))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         if showsAmounts {
@@ -284,7 +282,7 @@ struct VehicleCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.fill.tertiary, in: .rect(cornerRadius: 22))
+            .background(Color.panelCard, in: .rect(cornerRadius: 22))
             .contentShape(.rect(cornerRadius: 22))
         }
         .buttonStyle(PressableCardStyle())
@@ -545,7 +543,7 @@ struct CheckStatusRow: View {
             }
         }
         .padding(14)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 20))
+        .background(Color.panelCard, in: .rect(cornerRadius: 20))
         .accessibilityElement(children: .combine)
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: isChecking)
         .animation(.smooth(duration: 0.3), value: isUpToDate)

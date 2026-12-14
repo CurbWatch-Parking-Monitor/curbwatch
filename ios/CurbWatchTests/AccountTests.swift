@@ -1,0 +1,272 @@
+import Foundation
+import Testing
+@testable import CurbWatch
+
+private final class MemoryVault: AccountVault {
+    var value: AccountGrant?
+    var locked = false
+    func load() throws -> AccountGrant? {
+        if locked { throw AccountError.storage }
+        return value
+    }
+    func store(_ grant: AccountGrant?) throws {
+        if locked { throw AccountError.storage }
+        value = grant
+    }
+}
+
+private let sampleUser = AccountUser(id: 8, firstName: "Alex", lastName: "Example", email: "alex@example.org")
+private let sampleGrant = AccountGrant(token: "test-session", expiresAt: .now.addingTimeInterval(3600), user: sampleUser)
+private let sampleForm = AccountForm(first: " Alex ", last: "Example", email: " alex@example.org ", password: " spaces preserved ",
+                                     acceptedPrivacy: true, acceptedTerms: true)
+
+private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") -> (Data, URLResponse) {
+    (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+}
+
+@MainActor
+@Suite struct AccountTests {
+    @Test func confirmedDeletionRevokesOnlyTheSignedInAccount() async throws {
+        let vault = MemoryVault()
+        let session = AccountSession(api: AccountAPI { request in
+            if request.httpMethod == "GET" {
+                return reply(request, 200, String(decoding: try JSONEncoder().encode(sampleUser), as: UTF8.self))
+            }
+            #expect(request.url?.absoluteString == "https://api.curbwatch.io/api/v1/auth/delete-account/")
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-session")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["current_password": " valid password "])
+            return reply(request, 204)
+        }, vault: vault)
+        vault.value = sampleGrant
+        // Restore using a local profile response before issuing the deletion.
+        await session.resume()
+        try await session.deleteAccount(password: " valid password ")
+        #expect(vault.value == nil && session.user == nil)
+        #expect(session.deletionConfirmed && !session.busy)
+    }
+
+    @Test(arguments: [200, 202, 400, 401, 404, 429, 500])
+    func deletionRequiresAnExplicitServerConfirmation(status: Int) async {
+        let vault = MemoryVault()
+        vault.value = sampleGrant
+        let session = AccountSession(api: AccountAPI { request in
+            if request.httpMethod == "GET" {
+                return reply(request, 200, String(decoding: try JSONEncoder().encode(sampleUser), as: UTF8.self))
+            }
+            return reply(request, status, #"{"current_password":["Incorrect current password."]}"#)
+        }, vault: vault)
+        await session.resume()
+        await #expect(throws: AccountError.self) { try await session.deleteAccount(password: "incorrect") }
+        #expect(!session.deletionConfirmed && !session.busy)
+        #expect((session.user == nil) == (status == 401))
+        #expect((vault.value == nil) == (status == 401))
+    }
+
+    @Test func deletionRequiresAPasswordBeforeSending() async {
+        let api = AccountAPI { _ in
+            Issue.record("An empty password must never reach the server")
+            throw URLError(.badURL)
+        }
+        await #expect(throws: AccountError.self) { try await api.deleteAccount(token: "test", password: "") }
+    }
+
+    @Test func firstLaunchRequiresAuthentication() async {
+        let session = AccountSession(api: AccountAPI { _ in
+            Issue.record("No requests expected without a stored account")
+            throw URLError(.badURL)
+        }, vault: MemoryVault())
+        await session.resume()
+        #expect(!session.needsRestore)
+        #expect(session.user == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func registrationAndLoginMatchTheAPI(registering: Bool) async throws {
+        let vault = MemoryVault()
+        var form = sampleForm
+        form.registering = registering
+        let session = AccountSession(api: AccountAPI { request in
+            let action = registering ? "signup" : "login"
+            #expect(request.url?.absoluteString == "https://api.curbwatch.io/api/v1/auth/\(action)/")
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let values = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            var expected = ["email": "alex@example.org", "password": " spaces preserved "]
+            if registering {
+                expected["first_name"] = "Alex"
+                expected["last_name"] = "Example"
+            }
+            #expect(values == expected)
+            let expiry = registering ? "2099-01-01T10:00:00.123456Z" : "2099-01-01T10:00:00Z"
+            return reply(request, registering ? 201 : 200, """
+            {"token":"test-session","expires_at":"\(expiry)","user":{"id":8,"first_name":"Alex","last_name":"Example","email":"alex@example.org"}}
+            """)
+        }, vault: vault)
+        await session.resume()
+        await session.authenticate(form)
+        #expect(session.user == sampleUser)
+        #expect(vault.value?.token == "test-session")
+        #expect(vault.value?.localAcceptance?.privacy == "2026-12-13")
+        #expect(vault.value?.localAcceptance?.terms == "2026-12-13")
+        #expect(session.message == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func bothDocumentsRequiredBeforeNetwork(registering: Bool) async {
+        let vault = MemoryVault()
+        let session = AccountSession(api: AccountAPI { _ in
+            Issue.record("Incomplete agreement must not issue an authentication request")
+            throw URLError(.badURL)
+        }, vault: vault)
+        #expect(!AccountForm().acceptedPrivacy && !AccountForm().acceptedTerms)
+        await session.resume()
+        for (privacy, terms) in [(false, false), (true, false), (false, true)] {
+            var form = sampleForm
+            form.registering = registering
+            form.acceptedPrivacy = privacy
+            form.acceptedTerms = terms
+            await session.authenticate(form)
+            #expect(session.message?.contains("Privacy Policy") == true)
+            #expect(session.user == nil && vault.value == nil)
+        }
+    }
+
+    @Test func rejectsIncompleteForms() throws {
+        var form = sampleForm
+        form.registering = true
+        form.first = " "
+        #expect(throws: AccountError.self) { try form.fields() }
+        form.first = "Alex"
+        form.password = "short"
+        #expect(throws: AccountError.self) { try form.fields() }
+        form.registering = false
+        form.email = "bad"
+        #expect(throws: AccountError.self) { try form.fields() }
+    }
+
+    @Test func duplicateEmailStaysOnTheForm() async {
+        let session = AccountSession(api: AccountAPI { request in
+            reply(request, 400, #"{"email":["This email is taken."]}"#)
+        }, vault: MemoryVault())
+        var form = sampleForm
+        form.registering = true
+        await session.resume()
+        await session.authenticate(form)
+        #expect(session.user == nil)
+        #expect(session.message == "This email is taken.")
+        #expect(!session.busy)
+    }
+
+    @Test func resetMatchesMobileAPIAndKeepsLeadingZeros() async throws {
+        let api = AccountAPI { request in
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let fields = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            if request.url?.lastPathComponent == "password-reset" {
+                #expect(request.url?.absoluteString == "https://api.curbwatch.io/api/v1/auth/password-reset/")
+                #expect(fields == ["email": "alex@example.org"])
+                return reply(request, 202)
+            }
+            #expect(request.url?.absoluteString == "https://api.curbwatch.io/api/v1/auth/password-reset/confirm/")
+            #expect(fields == ["email": "alex@example.org", "code": "00123456", "new_password": " spaces preserved "])
+            return reply(request, 204)
+        }
+        try await api.requestReset(email: sampleForm.email)
+        try await api.confirmReset(email: sampleForm.email, code: " 00123456\n", newPassword: sampleForm.password)
+    }
+
+    @Test func invalidRecoveryInputDoesNotSpendAnAttempt() async {
+        let api = AccountAPI { _ in
+            Issue.record("Invalid input should not go to the server")
+            throw URLError(.badURL)
+        }
+        await #expect(throws: AccountError.self) { try await api.requestReset(email: "bad") }
+        for code in ["1", "123456789", "1234567A", "１２３４５６７８"] {
+            await #expect(throws: AccountError.self) {
+                try await api.confirmReset(email: sampleForm.email, code: code, newPassword: sampleForm.password)
+            }
+        }
+        await #expect(throws: AccountError.self) {
+            try await api.confirmReset(email: sampleForm.email, code: "00123456", newPassword: "short")
+        }
+    }
+
+    @Test func resetRejectsUnexpectedResponsesAndExplainsRecoveryErrors() async {
+        for status in [200, 204, 429, 503] {
+            let api = AccountAPI { reply($0, status) }
+            await #expect(throws: AccountError.self) { try await api.requestReset(email: sampleForm.email) }
+        }
+        for (status, body, message) in [
+            (400, #"{"detail":"Invalid or expired code."}"#, "invalid or expired"),
+            (400, #"{"new_password":["This password is too common."]}"#, "too common"),
+            (429, "", "Too many attempts"),
+            (202, "", "Couldn’t reach")
+        ] {
+            let api = AccountAPI { reply($0, status, body) }
+            do {
+                try await api.confirmReset(email: sampleForm.email, code: "12345678", newPassword: sampleForm.password)
+                Issue.record("Only 204 confirms a password reset")
+            } catch {
+                #expect(error.localizedDescription.contains(message))
+            }
+        }
+    }
+
+    @Test func keychainRoundTripAndLogout() async throws {
+        let vault = AccountKeychain(service: "CurbWatchTests.\(UUID())")
+        defer { try? vault.store(nil) }
+        try vault.store(sampleGrant)
+        try vault.store(sampleGrant)
+        let session = AccountSession(api: AccountAPI { request in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-session")
+            if request.httpMethod == "GET" {
+                #expect(request.url?.lastPathComponent == "me")
+                return reply(request, 200, #"{"id":8,"first_name":"Alex","last_name":"Example","email":"alex@example.org"}"#)
+            }
+            #expect(request.url?.lastPathComponent == "logout")
+            #expect(request.httpMethod == "POST")
+            return reply(request, 204)
+        }, vault: vault)
+        await session.resume()
+        #expect(session.user == sampleUser)
+        await session.signOut()
+        #expect(session.user == nil)
+        #expect(try vault.load() == nil)
+    }
+
+    @Test func revokedSessionIsCleared() async {
+        let vault = MemoryVault()
+        vault.value = sampleGrant
+        let session = AccountSession(api: AccountAPI { reply($0, 401) }, vault: vault)
+        await session.resume()
+        #expect(session.user == nil)
+        #expect(vault.value == nil)
+        #expect(session.message != nil)
+    }
+
+    @Test func expiredSessionCannotRestoreOffline() async {
+        let vault = MemoryVault()
+        vault.value = AccountGrant(token: "expired", expiresAt: .distantPast, user: sampleUser)
+        let session = AccountSession(api: AccountAPI { _ in
+            Issue.record("Expired credentials should never be sent")
+            throw URLError(.badURL)
+        }, vault: vault)
+        await session.resume()
+        #expect(session.user == nil)
+        #expect(vault.value == nil)
+    }
+
+    @Test func offlinePreservesAnUnexpiredSessionUntilSignOut() async {
+        let vault = MemoryVault()
+        vault.value = sampleGrant
+        let session = AccountSession(api: AccountAPI { _ in throw URLError(.notConnectedToInternet) }, vault: vault)
+        await session.resume()
+        #expect(session.user == sampleUser)
+        await session.signOut()
+        #expect(session.user == nil)
+        #expect(vault.value == nil)
+        #expect(session.message != nil)
+    }
+}

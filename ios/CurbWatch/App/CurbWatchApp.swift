@@ -4,38 +4,23 @@ import SwiftUI
 @main
 struct CurbWatchApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var delegate
-    @Environment(\.scenePhase) private var phase
-    @AppStorage("offlineGuest") private var guest = false
-    private let account = MobileAccount.shared
+    // Background and foreground checks must join the same queue and write the same archive.
+    @State private var model = RiskModel()
+    @State private var account = AccountSession.shared
 
     init() {
         Monitoring.start()
+        LaunchSplash.prepare()
     }
 
     var body: some Scene {
+        let garage = model.garage
         WindowGroup {
-            Group {
-                if account.signedIn || guest || demo {
-                    RiskHomeView()
-                } else {
-                    NavigationStack { AccountView(continueAsGuest: { guest = true }) }
-                        .sentryReplayMask()
-                }
-            }
-            .onChange(of: account.signedIn) { _, signedIn in
-                if signedIn { guest = false }
-            }
-            .task(id: phase) {
-                if phase == .active { await account.resume() }
-            }
+            AccountRoot(model: model)
+                .environment(account)
         }
-    }
-
-    private var demo: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("-CWVehiclesDemo")
-        #else
-        false
-        #endif
+        .backgroundTask(.appRefresh(TicketRefresh.identifier)) {
+            await TicketRefresh.run(in: garage)
+        }
     }
 }

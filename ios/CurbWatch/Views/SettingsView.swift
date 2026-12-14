@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Binding var appearance: MapAppearance
     @AppStorage("preferredPreviewPlan") private var preferred: PreviewPlan?
     @Binding var visible: Bool
+    let onSignOut: () -> Void
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -17,6 +18,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                #if CW_SUBSCRIPTION_PREVIEW
                 Section {
                     NavigationLink {
                         SubscriptionPlans(preferred: $preferred)
@@ -41,14 +43,10 @@ struct SettingsView: View {
                     .listRowBackground(ParkingPassArt(plan: preferred ?? .plus, banner: true))
                     .environment(\.colorScheme, .dark)
                 }
+                #endif
 
                 Section {
-                    NavigationLink {
-                        AccountView()
-                    } label: {
-                        Label("Account", systemImage: "person.crop.circle")
-                    }
-                    if MobileAccount.shared.signedIn {
+                    if AccountSession.shared.signedIn {
                         NavigationLink {
                             MonitoringView(vehicles: model.garage.vehicles)
                         } label: {
@@ -59,17 +57,15 @@ struct SettingsView: View {
                 } footer: {
                     Text("Turn on Nearby streets for New York City and Washington, DC. This sends your approximate location to CurbWatch to load streets within 1 km. Turn it off to use the offline Syracuse map.")
                 }
-                .onChange(of: MobileAccount.shared.signedIn) { _, signedIn in
-                    if signedIn { model.useNearby(UserDefaults.standard.bool(forKey: "onlineStreets")) }
-                }
+                AccountPushSettings()
 
-                if MobileAccount.shared.user != nil {
+                if AccountSession.shared.user != nil {
                     Section {
                         Toggle("Save parking to my account", isOn: Binding(
-                            get: { MobileAccount.shared.saveParking },
-                            set: { MobileAccount.shared.enableParking($0) }
+                            get: { AccountSession.shared.saveParking },
+                            set: { AccountSession.shared.enableParking($0) }
                         ))
-                        if model.parking.syncFailed && MobileAccount.shared.saveParking {
+                        if model.parking.syncFailed && AccountSession.shared.saveParking {
                             Button("Retry parking upload") { model.parking.syncIfNeeded() }
                         }
                     } footer: {
@@ -108,19 +104,13 @@ struct SettingsView: View {
                     } label: {
                         Label("Map style", systemImage: "map.fill")
                     }
-                    Toggle(isOn: Binding(get: { model.parking.remindersOn }, set: { model.setParkingReminders($0) })) {
-                        Label("Parking reminders", systemImage: "bell.fill")
-                    }
-                    if model.parking.remindersOn, model.parking.alerts == .denied {
-                        Button("Allow notifications in Settings") {
-                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                        }
-                    }
                 } header: {
-                    Text("Map & parking")
-                } footer: {
-                    Text("Get a reminder 15 minutes before your time runs out and before ticket activity usually picks up.")
+                    Text("Map")
                 }
+
+                NotificationSettingsSection(model: model)
+
+                AccountSettingsSection(onSignOut: onSignOut)
 
                 Section {
                     NavigationLink {
@@ -175,6 +165,115 @@ struct SettingsView: View {
     }
 }
 
+private struct NotificationSettingsSection: View {
+    let model: RiskModel
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @State private var requestID: UUID?
+    @State private var testFailed = false
+    @State private var permissionFailed = false
+    @State private var backgroundAvailable = true
+
+    var body: some View {
+        let garage = model.garage
+        let parking = model.parking
+        Section {
+            Toggle(isOn: Binding(get: { parking.remindersOn }, set: { model.setParkingReminders($0) })) {
+                Label("Parking reminders", systemImage: "bell.fill")
+            }
+            Toggle(isOn: Binding(get: { garage.ticketAlertsEnabled }, set: setTicketAlerts)) {
+                Label("Ticket alerts", systemImage: "ticket.fill")
+            }
+            .disabled(requestID != nil && !permissionFailed)
+            .task(id: requestID) {
+                guard let id = requestID else { return }
+                // If the system service stalls, leave the user a working Settings link.
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, requestID == id else { return }
+                permissionFailed = true
+            }
+
+            if parking.alerts == .denied || permissionFailed {
+                Button("Allow notifications in Settings", action: openNotificationSettings)
+            } else if garage.ticketAlertsEnabled, parking.alerts == .allowed {
+                if !parking.bannersEnabled {
+                    Button("Enable banners in Settings", action: openNotificationSettings)
+                }
+                Button(action: sendTest) {
+                    Label("Send test alert", systemImage: "paperplane")
+                }
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Parking reminders let you know when time is running out or ticket activity picks up.")
+                Text("Ticket alerts cover new tickets and status changes for all saved plates.")
+                if garage.ticketAlertsEnabled {
+                    if garage.vehicles.isEmpty {
+                        Text("Save a plate in Vehicles to start tracking tickets.")
+                    } else if !backgroundAvailable {
+                        Text("Background App Refresh is unavailable. Checks run while CurbWatch is open.")
+                    } else {
+                        Text("Alerts arrive when a check finds a change. iOS schedules background checks.")
+                    }
+                }
+                if testFailed {
+                    Text("Couldn’t send the test alert. Check your notification settings and try again.")
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            backgroundAvailable = UIApplication.shared.backgroundRefreshStatus == .available
+            await model.refreshParkingAlerts()
+            if parking.alerts == .allowed {
+                permissionFailed = false
+                if requestID != nil {
+                    requestID = nil
+                    garage.setTicketAlerts(true)
+                }
+            }
+        }
+    }
+
+    private func setTicketAlerts(_ enabled: Bool) {
+        testFailed = false
+        guard enabled else {
+            requestID = nil
+            permissionFailed = false
+            model.garage.setTicketAlerts(false)
+            return
+        }
+        if model.parking.alerts == .denied || permissionFailed {
+            openNotificationSettings()
+            return
+        }
+        let id = UUID()
+        requestID = id
+        Task {
+            await model.parking.requestAlertAccess()
+            guard requestID == id else { return }
+            requestID = nil
+            permissionFailed = model.parking.alerts == .unknown
+            model.garage.setTicketAlerts(model.parking.alerts == .allowed)
+        }
+    }
+
+    private func sendTest() {
+        testFailed = false
+        Task {
+            do { try await TicketAlert.sendTest() }
+            catch { testFailed = true }
+        }
+    }
+
+    private func openNotificationSettings() {
+        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+    }
+}
+
 private struct DataDetails: View {
     let city: CityRiskMap?
 
@@ -189,6 +288,9 @@ private struct DataDetails: View {
             }
             Section("Location") {
                 Text("Nearby mode sends rounded coordinates to CurbWatch. Offline mode finds your block on this phone. You can also tap a street to explore it.")
+            }
+            Section("Account") {
+                Text("CurbWatch uses your name and email for your account. Your editable profile, parking timer and saved vehicles stay on this iPhone. Anyone who signs in here can see them.")
             }
             Section("Parking history") {
                 Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. With account saving enabled, new stays also go to CurbWatch. Saved stays have no automatic deletion date.")

@@ -159,7 +159,7 @@ struct MonitoringView: View {
         busy = true
         error = nil
         defer { busy = false }
-        let account = MobileAccount.shared
+        let account = AccountSession.shared
         do {
             if let enroll {
                 _ = try await account.privateRequest("vehicles/", method: "POST", body: JSONEncoder().encode(enroll))

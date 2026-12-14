@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		6384F7A47FCA39E8D8A83F2C /* SentrySPM in Frameworks */ = {isa = PBXBuildFile; productRef = FF4FA481FF94737B2F11EDE2 /* SentrySPM */; };
+		7964F19CE8F47D59A5EA1A96 /* SentrySPM in Frameworks */ = {isa = PBXBuildFile; productRef = 30CB1C8C7716E1FEA7CF2F08 /* SentrySPM */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,11 +47,11 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		D3D72753103773E7C4704991 /* Frameworks */ = {
+		DC23F06AEFAB88BBC1F0C0D6 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				6384F7A47FCA39E8D8A83F2C /* SentrySPM in Frameworks */,
+				7964F19CE8F47D59A5EA1A96 /* SentrySPM in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -84,8 +84,8 @@
 			buildConfigurationList = CF38EDB3012323CA62403870 /* Build configuration list for PBXNativeTarget "CurbWatch" */;
 			buildPhases = (
 				88E54B8E9651483181A33BDA /* Sources */,
-				D3D72753103773E7C4704991 /* Frameworks */,
 				327839FB470472D9139AC598 /* Resources */,
+				DC23F06AEFAB88BBC1F0C0D6 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -96,7 +96,7 @@
 			);
 			name = CurbWatch;
 			packageProductDependencies = (
-				FF4FA481FF94737B2F11EDE2 /* SentrySPM */,
+				30CB1C8C7716E1FEA7CF2F08 /* SentrySPM */,
 			);
 			productName = CurbWatch;
 			productReference = 8BB1DB4DE31909FDDB95FE09 /* CurbWatch.app */;
@@ -153,7 +153,7 @@
 			mainGroup = 403892C9AA2440069F64F6A4;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				BAB25D97694FC35DBE049808 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
+				9DA24E481E6A5EA77008EB41 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 422898D8C36BF52417770FDE /* Products */;
@@ -212,12 +212,14 @@
 		8CBC52D48D0174DD59D29AF2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = CurbWatch.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Monitoring.plist;
+				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CurbWatch;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
@@ -232,9 +234,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				APS_ENVIRONMENT = development;
-				CODE_SIGN_ENTITLEMENTS = CurbWatch.entitlements;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.curbwatch.app";
+				PRODUCT_BUNDLE_IDENTIFIER = com.curbwatch.app;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -243,12 +243,14 @@
 		8E68B1EEC5D06ACA35B1D742 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = production;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = CurbWatch.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Monitoring.plist;
+				INFOPLIST_FILE = Support/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CurbWatch;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
@@ -263,9 +265,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				APS_ENVIRONMENT = production;
-				CODE_SIGN_ENTITLEMENTS = CurbWatch.entitlements;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.curbwatch.app";
+				PRODUCT_BUNDLE_IDENTIFIER = com.curbwatch.app;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -461,7 +461,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		BAB25D97694FC35DBE049808 /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
+		9DA24E481E6A5EA77008EB41 /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/getsentry/sentry-cocoa.git";
 			requirement = {
@@ -472,9 +472,9 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		FF4FA481FF94737B2F11EDE2 /* SentrySPM */ = {
+		30CB1C8C7716E1FEA7CF2F08 /* SentrySPM */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = BAB25D97694FC35DBE049808 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			package = 9DA24E481E6A5EA77008EB41 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
 			productName = SentrySPM;
 		};
 /* End XCSwiftPackageProductDependency section */

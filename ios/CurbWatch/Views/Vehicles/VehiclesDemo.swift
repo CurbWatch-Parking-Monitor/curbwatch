@@ -61,18 +61,11 @@ enum VehiclesDemo {
         let next: VehiclePage = switch page {
         case "vehicle": .vehicle(carID)
         case "plate": .vehicle(plateID)
-        case "add": .add(newYorkDraft())
-        case "scan": .scan(newYorkDraft())
+        case "add": .add(VehicleDraft())
+        case "scan": .scan(VehicleDraft())
         default: .list
         }
         panel.showVehicles(next)
-    }
-
-    /// A blank Add form starting on New York, as the Add button opens it.
-    private static func newYorkDraft() -> VehicleDraft {
-        let draft = VehicleDraft()
-        draft.state = .newYork
-        return draft
     }
 
     // MARK: Sample data

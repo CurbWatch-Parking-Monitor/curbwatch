@@ -78,6 +78,39 @@ import Testing
         #expect(reminders.map(\.date) == [thursday(15, 45), thursday(16, 55), thursday(17, 10)])
     }
 
+    @Test(arguments: ParkingReminders.Lead.allCases)
+    func onlyAdvanceWarningChangesWithLead(_ lead: ParkingReminders.Lead) throws {
+        let (map, block) = city()
+        let stay = session(from: thursday(14, 10), hours: 3)
+        let reminders = ParkingReminders.make(
+            for: stay, block: block, city: map, clock: clock, now: stay.start, lead: lead
+        )
+        let expected = stay.end.addingTimeInterval(-TimeInterval(lead.rawValue * 60))
+        #expect(reminders.map(\.date) == [thursday(15, 45), expected, stay.end])
+        let warning = try #require(reminders.first { $0.id == "parking.ending" })
+        #expect(warning.title.contains(String(lead.rawValue)))
+
+        let remaining = ParkingReminders.make(
+            for: stay, block: block, city: map, clock: clock, now: expected, lead: lead
+        )
+        #expect(remaining.map(\.id) == ["parking.ended"])
+    }
+
+    @MainActor @Test func reminderChoiceSurvivesRelaunchAndSettingsSwitch() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let parking = ParkingStore(defaults: defaults, notifications: TestNotifications()) { try ParkingHistory(inMemory: true) }
+        #expect(parking.remindersOn)
+        #expect(parking.reminderLead == .fifteen)
+        parking.setRemindersOn(true, lead: .thirty)
+        parking.setRemindersOn(false)
+        let reopened = ParkingStore(defaults: defaults, notifications: TestNotifications()) { try ParkingHistory(inMemory: true) }
+        #expect(!reopened.remindersOn)
+        reopened.setRemindersOn(true)
+        #expect(reopened.reminderLead == .thirty)
+    }
+
     @Test func dropsRemindersThatHavePassed() {
         let (map, block) = city()
         let reminders = ParkingReminders.make(
@@ -94,7 +127,11 @@ private final class TestNotifications: ParkingNotifications {
     var prompts = 0
     var replacements = 0
 
-    func status() async -> ParkingStore.Alerts { permission }
+    var bannersEnabled = false
+
+    func status() async -> (authorization: ParkingStore.Alerts, bannersEnabled: Bool) {
+        (permission, bannersEnabled)
+    }
 
     func requestAccess() async -> Bool {
         prompts += 1
@@ -130,7 +167,10 @@ struct ParkingStoreTests {
         #expect(store.alerts == .allowed)
         #expect(center.pending == [reminder])
         let count = center.replacements
+        #expect(!store.bannersEnabled)
+        center.bannersEnabled = true
         await store.refreshAlerts { [reminder] }
+        #expect(store.bannersEnabled)
         #expect(center.replacements == count)
         center.permission = .denied
         await store.refreshAlerts { [reminder] }

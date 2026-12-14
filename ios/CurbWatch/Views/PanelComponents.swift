@@ -26,6 +26,8 @@ extension EnvironmentValues {
     @Entry var panelRailWidth: CGFloat = 0
     /// True while the panel is collapsed to its header.
     @Entry var isPanelCollapsed = false
+    /// The shared capsule height for pages with shorter headers than the street page.
+    @Entry var collapsedHeaderHeight: CGFloat?
     /// True while the panel is pulled all the way up.
     @Entry var isPanelFull = false
     /// How far a header's trailing controls rise while the panel is collapsed. The
@@ -80,6 +82,9 @@ struct PanelPage<Header: View, Content: View>: View {
     @Environment(\.panelRailWidth) private var railWidth
     @Environment(\.isPanelCollapsed) private var isCollapsed
     @Environment(\.isPanelFull) private var isFull
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.collapsedHeaderHeight) private var collapsedHeaderHeight
     @State private var headerHeight: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
     @State private var fadeHeight: CGFloat = 0
@@ -99,6 +104,7 @@ struct PanelPage<Header: View, Content: View>: View {
 
     var body: some View {
         let collapsedInset = isCollapsed ? PanelMetrics.collapsedInset : 0
+        let trailingInset = collapsedHeaderHeight == nil ? collapsedInset / 2 : collapsedInset
         VStack(spacing: 0) {
             header
                 // Always its natural height: the panel's peek height is measured
@@ -106,16 +112,19 @@ struct PanelPage<Header: View, Content: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, PanelMetrics.inset + collapsedInset)
-                .padding(.trailing, max(PanelMetrics.inset + collapsedInset / 2, obstruction.width + 10,
+                .padding(.trailing, max(PanelMetrics.inset + trailingInset, obstruction.width + 10,
                                         isFull && railWidth > 0 ? contentTrailing : 0))
                 .padding(.top, 18)
                 .padding(.bottom, 18)
                 .animation(.smooth(duration: 0.25), value: obstruction.width)
-                .animation(.spring(duration: 0.4, bounce: 0.2), value: isCollapsed)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     headerHeight = height
                     onHeaderHeight(height)
                 }
+                // Measure the natural header first. Then center its entire row in the capsule
+                // so short titles, badges and buttons share the same vertical midpoint.
+                .frame(height: collapsedHeaderHeight)
+                .animation(.spring(duration: 0.4, bounce: 0.2), value: isCollapsed)
             ScrollView {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,7 +167,32 @@ struct PanelPage<Header: View, Content: View>: View {
                 content.opacity(PanelMetrics.revealOpacity(proxy.size.height))
             }
         }
+        // Keep secondary and tertiary text at its resting color even while the
+        // system changes the sheet material during a quick drag.
+        .foregroundStyle(Color.primary, labelColor(secondary: true), labelColor(secondary: false))
     }
+
+    private func labelColor(secondary: Bool) -> Color {
+        if contrast == .increased {
+            return Color(uiColor: secondary ? .secondaryLabel : .tertiaryLabel)
+        }
+        if scheme == .dark {
+            return secondary ? Color(red: 154/255, green: 154/255, blue: 161/255)
+                             : Color(red: 93/255, green: 93/255, blue: 97/255)
+        }
+        return secondary ? Color(red: 136/255, green: 136/255, blue: 140/255)
+                         : Color(red: 193/255, green: 193/255, blue: 195/255)
+    }
+}
+
+extension Color {
+    /// Opaque equivalent of the tertiary fill on the resting panel. It keeps
+    /// the same shade when the sheet changes its material during a drag.
+    static let panelCard = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 52/255, green: 52/255, blue: 57/255, alpha: 1)
+            : UIColor(red: 234/255, green: 234/255, blue: 235/255, alpha: 1)
+    })
 }
 
 /// The panel's backdrop: one solid colour at every height, a very dark gray in dark
@@ -255,7 +289,7 @@ struct CircleIconButton: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(.secondary)
                 .frame(width: 38, height: 38)
-                .background(.fill.tertiary, in: .circle)
+                .background(Color(uiColor: .tertiarySystemFill), in: .circle)
                 .frame(width: 44, height: 44)
                 .contentShape(.circle)
         }
@@ -321,7 +355,7 @@ struct RowGroup<Data: RandomAccessCollection, Row: View>: View where Data.Elemen
                     }
                 }
             }
-            .background(.fill.tertiary, in: .rect(cornerRadius: 22))
+            .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 22))
             .clipShape(.rect(cornerRadius: 22))
         }
     }
@@ -522,16 +556,25 @@ struct Message: View {
     }
 }
 
-/// Keep the native segmented control, including sliding and VoiceOver.
-/// On first use, also handle a completed tap if the native selection event
-/// was missed. Once the duration changes, leave all input to the control.
-struct StayDurationPicker: UIViewRepresentable {
+struct StayDurationPicker: View {
     @Binding var hours: Int
 
-    func makeCoordinator() -> Coordinator { Coordinator(hours: $hours) }
+    var body: some View {
+        PanelTimePicker(values: RiskModel.stayOptions, selection: $hours) { $0.hoursText }
+    }
+}
+
+/// Keep native sliding and VoiceOver. Handle the first completed tap if the
+/// sheet swallows its selection event, then leave input to the control.
+struct PanelTimePicker: UIViewRepresentable {
+    let values: [Int]
+    @Binding var selection: Int
+    let title: (Int) -> String
+
+    func makeCoordinator() -> Coordinator { Coordinator(picker: self) }
 
     func makeUIView(context: Context) -> UISegmentedControl {
-        let control = UISegmentedControl(items: RiskModel.stayOptions.map(\.hoursText))
+        let control = UISegmentedControl(items: values.map(title))
         control.addTarget(context.coordinator, action: #selector(Coordinator.changed), for: .valueChanged)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
         tap.cancelsTouchesInView = false
@@ -542,8 +585,8 @@ struct StayDurationPicker: UIViewRepresentable {
     }
 
     func updateUIView(_ control: UISegmentedControl, context: Context) {
-        context.coordinator.hours = $hours
-        if let index = RiskModel.stayOptions.firstIndex(of: hours), index != control.selectedSegmentIndex {
+        context.coordinator.picker = self
+        if let index = values.firstIndex(of: selection), index != control.selectedSegmentIndex {
             control.selectedSegmentIndex = index
         }
     }
@@ -551,16 +594,16 @@ struct StayDurationPicker: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var firstTap: UITapGestureRecognizer?
-        var hours: Binding<Int>
-        init(hours: Binding<Int>) { self.hours = hours }
+        var picker: PanelTimePicker
+        init(picker: PanelTimePicker) { self.picker = picker }
 
         @objc func changed(_ control: UISegmentedControl) {
-            let options = RiskModel.stayOptions
+            let options = picker.values
             guard options.indices.contains(control.selectedSegmentIndex) else { return }
             let value = options[control.selectedSegmentIndex]
-            guard hours.wrappedValue != value else { return }
+            guard picker.selection != value else { return }
             firstTap?.isEnabled = false
-            hours.wrappedValue = value
+            picker.selection = value
         }
 
         @objc func tapped(_ tap: UITapGestureRecognizer) {

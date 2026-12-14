@@ -18,8 +18,7 @@ struct PlateCard: View {
 
     let plate: String
     let state: PlateState?
-    /// Not printed: a car and a plate-only record look the same on the metal.
-    let kind: Vehicle.Kind
+    var theme: PlateTheme = .standard
     var style: Style = .hero
 
     /// The compact plate on shelves and in cards.
@@ -29,11 +28,11 @@ struct PlateCard: View {
         Group {
             switch style {
             case .hero:
-                PlateArt(plate: plate, state: state, isDetailed: true)
+                PlateArt(plate: plate, state: state, theme: theme, isDetailed: true)
                     .aspectRatio(2, contentMode: .fit)
                     .frame(maxWidth: 320)
             case .compact:
-                PlateArt(plate: plate, state: state, isDetailed: false)
+                PlateArt(plate: plate, state: state, theme: theme, isDetailed: false)
                     .frame(width: Self.compactSize.width, height: Self.compactSize.height)
             }
         }
@@ -59,7 +58,7 @@ struct PlateCard: View {
 private struct PlateArt: View {
     let plate: String
     let state: PlateState?
-    /// The hero plate adds the foot line; a compact one is too small for it.
+    let theme: PlateTheme
     let isDetailed: Bool
 
     @Environment(\.colorScheme) private var scheme
@@ -69,7 +68,8 @@ private struct PlateArt: View {
         GeometryReader { proxy in
             let size = proxy.size
             let h = size.height, w = size.width
-            let ink = PlateInk(scheme, contrast)
+            let ink = PlateInk(scheme, contrast, theme: theme)
+            let hasFooter = isDetailed || theme == .virginia
             let shape = RoundedRectangle(cornerRadius: h * 0.09, style: .continuous)
             ZStack {
                 // The blank, lit from the top left.
@@ -91,9 +91,12 @@ private struct PlateArt: View {
 
                 Embossed(text: plate, ink: ink, height: h)
                     .frame(width: w * 0.84, height: h * 0.5)
-                    .position(x: w / 2, y: h * (isDetailed ? 0.55 : 0.6))
+                    .position(x: w / 2, y: h * (hasFooter ? 0.55 : 0.6))
 
-                if isDetailed {
+                if theme == .virginia {
+                    VirginiaSlogan(height: h)
+                        .position(x: w / 2, y: h * 0.835)
+                } else if isDetailed {
                     footer(ink: ink, h: h)
                         .frame(width: w * 0.7)
                         .position(x: w / 2, y: h * 0.84)
@@ -112,10 +115,15 @@ private struct PlateArt: View {
         }
     }
 
-    /// The state's name in blue script, kept clear of the screws.
+    /// Keep the state name clear of the screws at both sizes.
     @ViewBuilder
     private func header(ink: PlateInk, w: CGFloat, h: CGFloat) -> some View {
-        if let state {
+        if theme == .virginia {
+            Text(verbatim: "VIRGINIA")
+                .font(.custom("TimesNewRomanPS-BoldMT", fixedSize: h * 0.17))
+                .tracking(h * 0.012)
+                .foregroundStyle(ink.script)
+        } else if let state {
             Text(verbatim: state.name)
                 .font(.system(size: h * 0.15, weight: .semibold, design: .serif).italic())
                 .foregroundStyle(ink.script)
@@ -143,6 +151,26 @@ private struct PlateArt: View {
         .foregroundStyle(ink.characters.opacity(0.85))
         .lineLimit(1)
         .minimumScaleFactor(0.5)
+    }
+}
+
+/// Draw the heart separately so it stays red even on the small garage card.
+private struct VirginiaSlogan: View {
+    let height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(verbatim: "VIRGINIA IS FOR L")
+            Image(systemName: "heart.fill")
+                .resizable()
+                .frame(width: height * 0.095, height: height * 0.086)
+                .foregroundStyle(Color(red: 0.86, green: 0.07, blue: 0.15))
+            Text(verbatim: "VERS")
+        }
+        .font(.system(size: height * 0.104, weight: .black).width(.condensed))
+        .foregroundStyle(Color(white: 0.09))
+        .environment(\.layoutDirection, .leftToRight)
+        .fixedSize()
     }
 }
 
@@ -212,23 +240,30 @@ private struct PlateInk {
     var rim: Color
     var dark: Bool
 
-    init(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) {
+    init(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast, theme: PlateTheme) {
         dark = scheme == .dark
         let strong = contrast == .increased
         face = dark ? Color(red: 0.76, green: 0.755, blue: 0.74) : Color(red: 0.985, green: 0.982, blue: 0.97)
         characters = strong ? Color(red: 0.02, green: 0.06, blue: 0.20) : Color(red: 0.06, green: 0.13, blue: 0.33)
         script = strong ? characters : Color(red: 0.11, green: 0.29, blue: 0.62)
         rim = characters.opacity(strong ? 1 : 0.8)
+        if theme == .virginia {
+            face = Color(white: dark ? 0.78 : 0.995)
+            if !strong { characters = Color(red: 0.055, green: 0.17, blue: 0.42) }
+            script = characters
+            rim = characters.opacity(strong ? 0.85 : 0.36)
+        }
     }
 }
 
 #Preview("Plates", traits: .sizeThatFitsLayout) {
     VStack(spacing: 20) {
-        PlateCard(plate: "ABC1234", state: .newYork, kind: .car)
-        PlateCard(plate: "KXR4821", state: PlateState(code: "PA"), kind: .plate)
+        PlateCard(plate: "ABC1234", state: .newYork)
+        PlateCard(plate: "KXR4821", state: PlateState(code: "PA"))
+        PlateCard(plate: "VAB1234", state: PlateState(code: "VA"), theme: .virginia)
         HStack {
-            PlateCard(plate: "ABC1234", state: .newYork, kind: .car, style: .compact)
-            PlateCard(plate: "LONGPLATE1", state: nil, kind: .car, style: .compact)
+            PlateCard(plate: "ABC1234", state: .newYork, style: .compact)
+            PlateCard(plate: "LONGPLATE1", state: nil, style: .compact)
         }
     }
     .padding()

@@ -61,10 +61,14 @@ extension CityRiskMap {
 enum ParkingReminders {
     static let ids = ["parking.rise", "parking.ending", "parking.ended"]
 
-    /// Reminders still ahead of `now`: before ticketing picks up, 15 minutes before
-    /// the stay ends, and when it ends.
+    enum Lead: Int, CaseIterable, Sendable {
+        case five = 5, ten = 10, fifteen = 15, twenty = 20, thirty = 30
+    }
+
+    /// Only the advance warning for the end of a stay uses the driver's lead time.
     static func make(
-        for session: ParkingSession, block: StreetBlock, city: CityRiskMap, clock: CityClock, now: Date
+        for session: ParkingSession, block: StreetBlock, city: CityRiskMap, clock: CityClock,
+        now: Date, lead: Lead = .fifteen
     ) -> [ParkingReminder] {
         var time = Date.FormatStyle(date: .omitted, time: .shortened)
         time.timeZone = clock.calendar.timeZone
@@ -82,8 +86,8 @@ enum ParkingReminders {
         }
         reminders.append(ParkingReminder(
             id: "parking.ending",
-            date: session.end.addingTimeInterval(-15 * 60),
-            title: String(localized: "15 minutes left on \(street)"),
+            date: session.end.addingTimeInterval(-TimeInterval(lead.rawValue * 60)),
+            title: String(localized: "\(lead.rawValue) minutes left on \(street)"),
             body: String(localized: "Your \(stay) stay ends at \(session.end.formatted(time)).")
         ))
         reminders.append(ParkingReminder(
@@ -104,7 +108,9 @@ final class ParkingStore {
 
     private(set) var session: ParkingSession?
     private(set) var remindersOn: Bool
+    private(set) var reminderLead: ParkingReminders.Lead
     private(set) var alerts: Alerts = .unknown
+    private(set) var bannersEnabled = false
 
     private(set) var historyUnavailable = false
     @ObservationIgnored private var history: ParkingHistory?
@@ -113,6 +119,7 @@ final class ParkingStore {
     @ObservationIgnored private var scheduleRevision = 0
     private static let sessionKey = "parking.session"
     private static let remindersKey = "parking.reminders"
+    private static let leadKey = "parking.reminderLeadMinutes"
 
     init(
         defaults: UserDefaults = .standard, notifications: (any ParkingNotifications)? = nil,
@@ -121,6 +128,7 @@ final class ParkingStore {
         self.notifications = notifications ?? LocalParkingNotifications()
         self.defaults = defaults
         remindersOn = defaults.object(forKey: Self.remindersKey) as? Bool ?? true
+        reminderLead = ParkingReminders.Lead(rawValue: defaults.integer(forKey: Self.leadKey)) ?? .fifteen
         do {
             let database = try openHistory()
             history = database
@@ -159,15 +167,15 @@ final class ParkingStore {
     @ObservationIgnored private var syncing = false
 
     func syncIfNeeded() {
-        guard !syncing, let history, let owner = MobileAccount.shared.parkingOwner else { return }
+        guard !syncing, let history, let owner = AccountSession.shared.parkingOwner else { return }
         syncing = true
         Task {
             defer { syncing = false }
             do {
                 syncFailed = false
-                while MobileAccount.shared.parkingOwner == owner, let record = try history.pending(for: owner) {
+                while AccountSession.shared.parkingOwner == owner, let record = try history.pending(for: owner) {
                     let body = try ParkingUpload.encode(record)
-                    _ = try await MobileAccount.shared.privateRequest("parking/", method: "POST", body: body)
+                    _ = try await AccountSession.shared.privateRequest("parking/", method: "POST", body: body)
                     // A departure or extension during the request needs another write.
                     if try ParkingUpload.encode(record) == body { try history.markUploaded(record) }
                 }
@@ -203,7 +211,11 @@ final class ParkingStore {
         cancelReminders()
     }
 
-    func setRemindersOn(_ on: Bool) {
+    func setRemindersOn(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
+        if let lead {
+            reminderLead = lead
+            defaults.set(lead.rawValue, forKey: Self.leadKey)
+        }
         remindersOn = on
         defaults.set(on, forKey: Self.remindersKey)
         if !on { cancelReminders() }
@@ -212,7 +224,8 @@ final class ParkingStore {
     /// Called on launch and return from Settings. Rebuild only future reminders
     /// for the current stay. Never prompt just because the app became active.
     func refreshAlerts(reminders: () -> [ParkingReminder]) async {
-        let status = await notifications.status()
+        let (status, banners) = await notifications.status()
+        bannersEnabled = banners
         // Read the session and preferences after the await in case either changed.
         let previous = alerts
         alerts = status
@@ -221,6 +234,20 @@ final class ParkingStore {
             schedule(reminders())
         } else if status == .denied {
             cancelReminders()
+        }
+    }
+
+    /// Ticket alerts and parking reminders share iOS permission, but have independent switches.
+    func requestAlertAccess() async {
+        guard alerts == .unknown else { return }
+        do {
+            let granted = try await notifications.requestAccess()
+            alerts = granted ? .allowed : .denied
+            if granted {
+                Task { bannersEnabled = await notifications.status().bannersEnabled }
+            }
+        } catch {
+            alerts = .unknown
         }
     }
 
@@ -236,10 +263,9 @@ final class ParkingStore {
             notifications.replace(with: [])
             let revision = scheduleRevision
             Task {
-                let granted = await notifications.requestAccess()
-                guard revision == scheduleRevision else { return }
-                alerts = granted ? .allowed : .denied
-                if granted { notifications.replace(with: reminders) }
+                await requestAlertAccess()
+                guard revision == scheduleRevision, alerts == .allowed else { return }
+                notifications.replace(with: reminders)
             }
         }
     }
@@ -252,35 +278,51 @@ final class ParkingStore {
 
 @MainActor
 protocol ParkingNotifications {
-    func status() async -> ParkingStore.Alerts
-    func requestAccess() async -> Bool
+    func status() async -> (authorization: ParkingStore.Alerts, bannersEnabled: Bool)
+    func requestAccess() async throws -> Bool
     func replace(with reminders: [ParkingReminder])
 }
 
 @MainActor
-private struct LocalParkingNotifications: ParkingNotifications {
+private final class LocalParkingNotifications: ParkingNotifications {
+    private var scheduling: Task<Void, Never>?
     private let center = UNUserNotificationCenter.current()
 
     init() {
         center.delegate = NotificationPresenter.shared
     }
 
-    func status() async -> ParkingStore.Alerts {
+    func status() async -> (authorization: ParkingStore.Alerts, bannersEnabled: Bool) {
         let settings = await center.notificationSettings()
-        return switch settings.authorizationStatus {
+        let authorization: ParkingStore.Alerts = switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral: .allowed
         case .denied: .denied
         default: .unknown
         }
+        return (authorization, settings.alertSetting == .enabled && settings.alertStyle != .none)
     }
 
-    func requestAccess() async -> Bool {
-        (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+    func requestAccess() async throws -> Bool {
+        try await center.requestAuthorization(options: [.alert, .sound])
     }
 
     func replace(with reminders: [ParkingReminder]) {
+        // Serialize replacements so an earlier clear cannot erase the next stay's reminders.
+        let previous = scheduling
+        previous?.cancel()
+        scheduling = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await Self.replacePending(with: reminders)
+        }
+    }
+
+    @concurrent
+    private static func replacePending(with reminders: [ParkingReminder]) async {
+        let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ParkingReminders.ids)
         for reminder in reminders {
+            guard !Task.isCancelled else { return }
             let delay = reminder.date.timeIntervalSinceNow
             guard delay > 1 else { continue }
             let content = UNMutableNotificationContent()
@@ -289,16 +331,28 @@ private struct LocalParkingNotifications: ParkingNotifications {
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
             let request = UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
-            center.add(request, withCompletionHandler: nil)
+            try? await center.add(request)
         }
     }
 }
 
-/// Shows parking reminders as banners even while CurbWatch is open.
-final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+/// Show banners while CurbWatch is open and hold a tapped ticket until the map is ready.
+@MainActor
+@Observable
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationPresenter()
 
-    func userNotificationCenter(
+    var selectedTicket: TicketRef?
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let ref = TicketAlert.destination(for: response.notification.request) else { return }
+        await MainActor.run { selectedTicket = ref }
+    }
+
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]

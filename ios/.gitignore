@@ -2,3 +2,6 @@
 xcuserdata/
 *.xcuserstate
 DerivedData/
+
+# Local simulator recordings used to preview the launch animation
+/SplashPreview/*.mp4

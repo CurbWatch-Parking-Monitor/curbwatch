@@ -26,19 +26,19 @@ struct VehiclesPage: View {
         if model.isNewYorkCity && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "New York City", title: "Parking tickets") {
-                    Button("Add") { showAddForm(panel) }
+                    Button("Add") { panel.openAddForm() }
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
                     NYCTicketHistory()
-                        .id(MobileAccount.shared.user?.id)
+                        .id(AccountSession.shared.user?.id)
                     Button("View Syracuse vehicles") { showingSyracuse = true }
                 }
             }
         } else if model.isWashingtonDC && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "Washington, DC", title: "Parking tickets") {
-                    Button("Add") { showAddForm(panel) }
+                    Button("Add") { panel.openAddForm() }
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
@@ -56,7 +56,7 @@ struct VehiclesPage: View {
     private var garagePage: some View {
         let garage = model.garage
         let isEmpty = garage.vehicles.isEmpty
-        let showsDetail = showsHeaderDetail
+        let showsDetail = panel.size != .peek
         return PanelPage(obstruction: obstruction, onHeaderHeight: { height in
             if showsDetail { headerHeight = height }
         }) {
@@ -117,12 +117,6 @@ struct VehiclesPage: View {
         return max(0, panel.summaryContentHeight - extra)
     }
 
-    /// Collapsed, the panel is only as tall as the risk page's header, so the header's last
-    /// line goes (with nothing saved, it shrinks to "Vehicles") when this one is taller.
-    private var showsHeaderDetail: Bool {
-        panel.size != .peek || (headerHeight ?? 0) <= panel.headerHeight + 1
-    }
-
     private var sourceNote: LocalizedStringKey {
         if !model.shouldRefreshSyracuseVehicles {
             return "These are saved Syracuse vehicles. Check Now sends plates to the City of Syracuse ticket site (mvb.syr.gov). Times are Eastern Time."
@@ -131,24 +125,12 @@ struct VehiclesPage: View {
     }
 }
 
-/// Opens the Add form, raising a collapsed panel so the form has room.
-@MainActor
-private func showAddForm(_ panel: PanelModel) {
-    if panel.size == .peek { panel.size = .summary }
-    let draft = VehicleDraft()
-    // The state picker starts on New York, where nearly every plate Syracuse tickets is from.
-    // "Not set" stays one tap away for a car.
-    draft.state = .newYork
-    panel.showVehicles(.add(draft))
-}
-
 // MARK: - With vehicles
 
 private struct VehiclesHeader: View {
     let garage: VehicleStore
     let panel: PanelModel
     var showsDetail = true
-    @Environment(\.collapsedLift) private var collapsedLift
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -182,22 +164,29 @@ private struct VehiclesHeader: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 // Collapsed, keep what's owed in view. At the largest text sizes there's
                 // only room for the button.
-                if isCollapsed, owed > 0, !typeSize.isAccessibilitySize {
+                if owed > 0, !typeSize.isAccessibilitySize {
                     ValuePill(text: VehicleFormat.money(cents: owed), color: VehicleStyle.owedFill)
                         .accessibilityLabel(Text("Balance owed"))
                         .accessibilityValue(Text(verbatim: VehicleFormat.money(cents: owed)))
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                        .accessibilityHidden(!isCollapsed)
+                        // Collapse toward Add without ever crossing its leading edge.
+                        .fixedSize()
+                        .scaleEffect(isCollapsed || reduceMotion ? 1 : 0.6, anchor: .trailing)
+                        .opacity(isCollapsed ? 1 : 0)
+                        .padding(.trailing, 12)
+                        .frame(width: isCollapsed ? nil : 0, alignment: .trailing)
+                        .allowsHitTesting(false)
                 }
-                Button("Add") { showAddForm(panel) }
+                Button("Add") { panel.openAddForm() }
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.soft(.small))
                     .accessibilityLabel(Text("Add a vehicle"))
             }
             .fixedSize()
-            .offset(y: -collapsedLift)
+            .geometryGroup()
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.25), value: isCollapsed)
         .animation(.smooth(duration: 0.3), value: garage.isBusy)
@@ -386,15 +375,11 @@ private struct VehiclesDetails: View {
 
 // MARK: - Nothing saved yet
 
-/// Drawn like `PanelTitle`: "Vehicles" over "No vehicles yet". Collapsed, the panel is only
-/// as tall as the risk page's header, which is a single line before it knows your block:
-/// when this header would be taller than that, it shows just "Vehicles" on one line, which
-/// is never taller than the risk page's header.
+/// The collapsed empty state keeps just the title and Add action.
 private struct EmptyVehiclesHeader: View {
     let panel: PanelModel
     /// False while collapsed and taller than the risk page's header: just "Vehicles".
     var showsDetail = true
-    @Environment(\.collapsedLift) private var collapsedLift
 
     var body: some View {
         HStack(spacing: 14) {
@@ -423,12 +408,11 @@ private struct EmptyVehiclesHeader: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            Button("Add") { showAddForm(panel) }
+            Button("Add") { panel.openAddForm() }
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.soft(.small))
                 .accessibilityLabel(Text("Add a vehicle"))
                 .fixedSize()
-                .offset(y: -collapsedLift)
         }
         .accessibilityElement(children: .contain)
     }
@@ -441,7 +425,7 @@ private struct EmptyVehiclesSummary: View {
         VStack(alignment: .leading, spacing: 0) {
             Message("Save a license plate to see its Syracuse parking tickets, what's owed and what's been paid. Signed-in saves also start automatic ticket checks. Signed-out saves stay on this device.")
             Spacer(minLength: 18)
-            PrimaryButton(title: "Add a Vehicle", symbol: "plus") { showAddForm(panel) }
+            PrimaryButton(title: "Add a Vehicle", symbol: "plus") { panel.openAddForm() }
         }
     }
 }

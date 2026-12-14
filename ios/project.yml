@@ -28,11 +28,11 @@ targets:
         type: syncedFolder
     settings:
       base:
-        INFOPLIST_FILE: Monitoring.plist
         CODE_SIGN_ENTITLEMENTS: CurbWatch.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.curbwatch.app
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: Support/Info.plist
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -78,6 +78,8 @@ schemes:
         CurbWatchTests: [test]
     run:
       config: Debug
+      commandLineArguments:
+        "-CWSkipSplash": false
     test:
       config: Debug
       targets:

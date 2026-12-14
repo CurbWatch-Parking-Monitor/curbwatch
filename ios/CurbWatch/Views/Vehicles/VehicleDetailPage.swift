@@ -29,7 +29,9 @@ struct VehicleDetailPage: View {
             PanelPage(obstruction: obstruction) {
                 VehicleSubpageHeader(
                     title: Text(verbatim: vehicle.displayName),
-                    subtitle: Text(verbatim: "\(vehicle.plate) · \(VehicleText.stateName(vehicle.state))"),
+                    subtitle: vehicle.nickname == nil
+                        ? Text(verbatim: VehicleText.stateName(vehicle.state))
+                        : Text(verbatim: "\(vehicle.plate) · \(VehicleText.stateName(vehicle.state))"),
                     onBack: { panel.showVehicles(.list) }
                 ) {
                     optionsMenu(vehicle, garage: garage)
@@ -37,7 +39,7 @@ struct VehicleDetailPage: View {
             } content: {
                 content(shown, garage: garage)
             }
-            .alert(vehicle.kind == .plate ? Text("Give It a Name") : Text("Rename Vehicle"), isPresented: $isRenaming) {
+            .alert(vehicle.nickname == nil ? Text("Give It a Name") : Text("Rename Vehicle"), isPresented: $isRenaming) {
                 TextField("Name", text: $newName)
                     .textInputAutocapitalization(.words)
                 Button("Save") { garage.rename(vehicleID, to: newName) }
@@ -74,7 +76,7 @@ struct VehicleDetailPage: View {
         let summary = VehicleSummary(tickets: shown.tickets)
         let tickets = shown.tickets.sorted(by: SavedTicket.listOrder)
         return VStack(alignment: .leading, spacing: 16) {
-            PlateCard(plate: vehicle.plate, state: vehicle.state, kind: vehicle.kind)
+            PlateCard(plate: vehicle.plate, state: vehicle.state, theme: vehicle.plateTheme)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
@@ -106,8 +108,7 @@ struct VehicleDetailPage: View {
         .animation(.smooth(duration: 0.35), value: tickets.map(\.id))
     }
 
-    /// Check Now, Rename, Plate State and Remove, behind a button drawn like the panel's
-    /// other round buttons.
+    /// Actions and appearance for this vehicle.
     private func optionsMenu(_ vehicle: Vehicle, garage: VehicleStore) -> some View {
         Menu {
             Button {
@@ -126,7 +127,7 @@ struct VehicleDetailPage: View {
                 newName = vehicle.nickname ?? ""
                 isRenaming = true
             } label: {
-                if vehicle.kind == .plate {
+                if vehicle.nickname == nil {
                     Label("Give It a Name…", systemImage: "pencil")
                 } else {
                     Label("Rename…", systemImage: "pencil")
@@ -141,6 +142,16 @@ struct VehicleDetailPage: View {
                 }
             } label: {
                 Label("Plate State", systemImage: "flag")
+            }
+            .pickerStyle(.menu)
+            Picker(selection: Binding(
+                get: { garage.vehicle(vehicle.id)?.plateTheme ?? .standard },
+                set: { garage.setPlateTheme($0, for: vehicle.id) }
+            )) {
+                Text("Default").tag(PlateTheme.standard)
+                Text("Virginia is for Lovers").tag(PlateTheme.virginia)
+            } label: {
+                Label("Plate Theme", systemImage: "paintpalette")
             }
             .pickerStyle(.menu)
             Divider()

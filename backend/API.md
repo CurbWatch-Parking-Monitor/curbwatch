@@ -85,7 +85,7 @@ A chance of 0.25 means at least one ticket occurred on that block during the win
 }
 ~~~
 
-The initial write returns 201. Retry the same body for 200. Resubmit with left_at when the user explicitly leaves. The planned end does not set departure. A conflicting edit returns 409. Restarting uses a new UUID. **GET parking/** lists retained history newest first. There is no automatic deletion.
+The initial write returns 201. Retry the same body for 200. Submit extend=true with a greater hours value to extend an active stay. Resubmit with left_at when the user explicitly leaves. The planned end does not set departure. A conflicting edit returns 409. Restarting uses a new UUID. **GET parking/** lists retained history newest first. There is no automatic deletion.
 
 ## Optional vehicle monitoring
 

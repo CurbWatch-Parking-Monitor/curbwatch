@@ -27,6 +27,7 @@ class StayData(Coordinates, serializers.ModelSerializer):
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
     consent = ExplicitConsent(write_only=True)
     left_at = Timestamp(required=False, allow_null=True)
+    extend = serializers.BooleanField(write_only=True, default=False)
 
     class Meta:
         model = Stay
@@ -40,6 +41,7 @@ class StayData(Coordinates, serializers.ModelSerializer):
             "longitude",
             "location_source",
             "left_at",
+            "extend",
             "saved_at",
             "consent",
         ]
@@ -66,6 +68,7 @@ class Stays(generics.ListCreateAPIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         left = data.pop("left_at", None)
+        extend = data.pop("extend")
         client_id = data.pop("client_id")
         data.setdefault("block_key", "")
         if (
@@ -79,13 +82,16 @@ class Stays(generics.ListCreateAPIView):
             .select_for_update()
             .get_or_create(user=request.user, client_id=client_id, defaults=data)
         )
+        if not created and extend and not record.left_at and data["hours"] > record.hours:
+            record.hours = data["hours"]
         if not created and any(getattr(record, k) != v for k, v in data.items()):
             return Response({"detail": "Existing stay differs."}, status=409)
         if left:
             if record.left_at and record.left_at != left:
                 return Response({"detail": "Departure already recorded."}, status=409)
             record.left_at = left
-            record.save(update_fields=["left_at"])
+        if extend or left:
+            record.save(update_fields=["hours", "left_at"])
         return Response(StayData(record).data, status=201 if created else 200)
 
 

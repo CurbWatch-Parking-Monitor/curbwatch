@@ -32,6 +32,7 @@ private enum SessionKeychain {
 }
 
 struct AccountProfile: Decodable, Sendable {
+    let id: Int
     let first_name: String
     let last_name: String
     let email: String
@@ -53,6 +54,19 @@ final class MobileAccount {
     private(set) var permissionDenied = false
     private(set) var restoring = false
     var signedIn: Bool { token != nil }
+    private(set) var saveParking = false
+    var parkingOwner: Int? { saveParking ? user?.id : nil }
+
+    func enableParking(_ value: Bool) {
+        guard let user else { return }
+        saveParking = value
+        UserDefaults.standard.set(value, forKey: "syncParking.\(user.id)")
+    }
+
+    private func apply(_ profile: AccountProfile) {
+        user = profile
+        saveParking = UserDefaults.standard.bool(forKey: "syncParking.\(profile.id)")
+    }
 
     func authenticate(_ fields: [String: String], signup: Bool) async throws {
         let body = try JSONEncoder().encode(fields)
@@ -65,7 +79,7 @@ final class MobileAccount {
             throw error
         }
         token = result.token
-        user = result.user
+        apply(result.user)
         setPreference(false)
     }
 
@@ -88,7 +102,7 @@ final class MobileAccount {
         do {
             let data = try await api.send("auth/me/", method: "GET", token: token)
             guard self.token == token else { return }
-            user = try JSONDecoder().decode(AccountProfile.self, from: data)
+            apply(try JSONDecoder().decode(AccountProfile.self, from: data))
             if wantsPush { await updatePush(true, prompt: false) }
         } catch let error as MobileAPI.Failure where error.status == 401 {
             if self.token == token { try? forget() }
@@ -106,6 +120,7 @@ final class MobileAccount {
 
     private func forget() throws {
         try SessionKeychain.replace(nil)
+        saveParking = false
         user = nil
         token = nil
         setPreference(false)

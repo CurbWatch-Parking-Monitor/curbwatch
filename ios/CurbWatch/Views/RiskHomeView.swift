@@ -141,6 +141,9 @@ struct RiskHomeView: View {
         .task(id: streetFocus?.id) {
             if let streetFocus { await focusStreet(streetFocus) }
         }
+        .onChange(of: MobileAccount.shared.parkingOwner) {
+            model.parking.syncIfNeeded()
+        }
         .onChange(of: model.mapRevision) {
             cancelStreetFocus()
             if panel.openStreet != nil { panel.returnHome() }

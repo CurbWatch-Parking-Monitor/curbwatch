@@ -265,6 +265,9 @@ class CityTests(APITestCase):
             self.assertEqual(self.client.post(url, data | bad, format="json").status_code, 400)
         self.assertEqual(self.client.post(url, data, format="json").status_code, 201)
         self.assertIsNone(Stay.objects.get().left_at)
+        data.update(extend=True, hours=3)
+        self.assertEqual(self.client.post(url, data, format="json").status_code, 200)
+        self.assertEqual(Stay.objects.get().hours, 3)
         self.assertEqual(
             self.client.post(
                 url, dict(data, left_at="2026-01-02T07:00:00Z"), format="json"

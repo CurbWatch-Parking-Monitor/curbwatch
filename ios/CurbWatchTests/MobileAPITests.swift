@@ -37,3 +37,24 @@ import Testing
         #expect(map?.blocks.first?.masks.first == 1)
     }
 }
+
+@Suite struct AccountParkingTests {
+    @MainActor @Test func optInAndAccountIsolation() throws {
+        let history = try ParkingHistory(inMemory: true)
+        let stay = ParkingSession(blockID: 1, start: .now, hours: 1, latitude: 43, longitude: -76)
+        try history.start(stay)
+        #expect(try history.pending(for: 1) == nil)
+        try history.start(stay, city: "us-ny-syracuse", owner: 1)
+        #expect(try history.pending(for: 2) == nil)
+        let record = try #require(history.pending(for: 1))
+        let before = try ParkingUpload.encode(record)
+        try history.markUploaded(record)
+        #expect(try history.pending(for: 1) == nil)
+        try history.update(hours: 2)
+        let extended = try #require(history.pending(for: 1))
+        let after = try ParkingUpload.encode(extended)
+        #expect(before != after)
+        #expect(extended.id == record.id)
+        #expect(try history.records().count == 2)
+    }
+}

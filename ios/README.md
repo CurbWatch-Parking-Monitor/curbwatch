@@ -40,7 +40,7 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
 
 ## Account and map integration
 
-Start with AccountView for sign-in, signup and password reset. The app keeps a session token in Keychain and restores the profile on foreground. Continue offline skips account setup. Settings → Account lets you return, sign out, and opt into ticket push. Local profile edits and parking history are device-only. Signing out revokes the session and leaves local records intact.
+Start with AccountView for sign-in, signup and password reset. The app keeps a session token in Keychain and restores the profile on foreground. Continue offline skips account setup. Settings → Account lets you return, sign out, and opt into ticket push. Local profile edits stay on the phone. Settings offers opt-in account storage for new parking records. Pending uploads are scoped to the original account and retry on foreground. Signing out revokes the session and leaves local records intact.
 
 Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Settings can switch back to bundled Syracuse data. Saved server blocks use stable keys across map changes.
 
@@ -93,7 +93,7 @@ Settings → Ticket monitoring can enroll saved vehicles with explicit confirmat
   updates the planned duration. Restarting creates a new stay. Only **I've Left** records a
   reported departure. An old pin is dismissed on launch or return a day after the timer ends.
   Locations distinguish GPS fixes from block midpoints. Existing timers migrate from
-  `UserDefaults` with an unknown location source. There is no server upload or CloudKit sync.
+  `UserDefaults` with an unknown location source. Only newly saved stays enrolled in account storage can upload. CloudKit sync is off.
 - Returning from Settings restarts permitted location updates and restores future reminders for
   a running stay when notifications are re-enabled. Returning alone never asks for permission.
 
@@ -111,10 +111,11 @@ Settings → Ticket monitoring can enroll saved vehicles with explicit confirmat
   tap Check Now. One check runs at a time, at most once a minute per vehicle, and tickets are
   merged by number and never deleted.
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the
-  bundled street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
+  currently loaded Syracuse street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
   appears only at a corner, and a place it can't match isn't mapped.
-- **Privacy:** plates and tickets stay on the phone, in one file in Application Support
-  (`Vehicles/vehicles.json`, protected until first unlock, not synced). The only requests go to
+- **Privacy**. The local garage stores plates and tickets in Application Support
+  (`Vehicles/vehicles.json`, protected until first unlock). Monitoring separately stores enrolled plates,
+  states and tickets in your account. The on-device portal client uses
   `https://mvb.syr.gov`, read-only: the tickets page for a session cookie, the ticket search and a
   ticket's detail (`TicketPortal`). Nothing ever goes to a payment page, there's no web view, and
   there are no analytics.

@@ -95,6 +95,7 @@ final class RiskModel {
     private(set) var mapRevision = 0
     private(set) var truncated = false
     private var noCoverage = false
+    private var cityCode: String?
     @ObservationIgnored private var queryCenter: CLLocation?
     @ObservationIgnored private var queriedAt = Date.distantPast
     @ObservationIgnored private var download: Task<Void, Never>?
@@ -112,6 +113,7 @@ final class RiskModel {
     private func replaceMap(_ map: CityRiskMap?) {
         mapRevision += 1
         city = map
+        cityCode = nil
         ticketLocator = nil
         insights = nil
         nearby = []
@@ -141,6 +143,7 @@ final class RiskModel {
                 let (map, code, clipped) = try await MobileAPI.shared.nearby(point)
                 guard !Task.isCancelled, online, location.authorization == .allowed else { return }
                 replaceMap(map)
+                cityCode = code
                 noCoverage = map == nil
                 truncated = clipped
                 if let map, code == "us-ny-syracuse" { ticketLocator = TicketLocator(city: map) }
@@ -170,6 +173,7 @@ final class RiskModel {
             }.value
             guard !online, mapRevision == generation else { return }
             self.city = city
+            cityCode = "us-ny-syracuse"
             self.insights = insights
             ticketLocator = locator
         } catch {
@@ -182,6 +186,7 @@ final class RiskModel {
 
     func resumeParking() async {
         parking.dismissOldPin()
+        parking.syncIfNeeded()
         location.resumeIfAuthorized()
         if location.authorization != .allowed {
             nearby = []
@@ -308,7 +313,7 @@ final class RiskModel {
             let activity = city.activity(for: block, in: stayWindow)
             return block.lines.enumerated().map { index, line in
                 MapSegment(
-                    id: "\(block.id)-\(index)", coordinates: line, level: activity?.level ?? .low,
+                    id: "\(mapRevision)-\(block.id)-\(index)", coordinates: line, level: activity?.level ?? .low,
                     hasHistory: activity != nil, isFocused: block.id == focusedID,
                     isOnStreet: streetIDs.contains(block.id), isTicketPlace: ticketSet.contains(block.id)
                 )
@@ -388,7 +393,7 @@ final class RiskModel {
     }
 
     private func startParking(_ session: ParkingSession) {
-        parking.park(session)
+        parking.park(session, city: cityCode, owner: MobileAccount.shared.parkingOwner)
         scheduleParkingReminders()
     }
 

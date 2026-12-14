@@ -9,6 +9,9 @@ final class ParkingRecord {
     var hours: Int
     var blockID: Int
     var blockKey: String?
+    var uploadOwner: Int?
+    var uploadCity: String?
+    var pendingUpload: Bool = false
     var latitude: Double
     var longitude: Double
     var locationSource: String
@@ -52,15 +55,22 @@ final class ParkingHistory {
 
     /// Changing the active pin never deletes the previous record. Only an
     /// explicit departure sets leftAt. Restarting a timer creates a new record.
-    func start(_ session: ParkingSession) throws {
+    func start(_ session: ParkingSession, city: String? = nil, owner: Int? = nil) throws {
         let previous = try current()
         previous?.isCurrent = false
-        context.insert(ParkingRecord(session))
+        let record = ParkingRecord(session)
+        if let city, let owner {
+            record.uploadCity = city
+            record.uploadOwner = owner
+            record.pendingUpload = true
+        }
+        context.insert(record)
         try commit()
     }
 
     func update(hours: Int? = nil, leftAt: Date? = nil, dismiss: Bool = false) throws {
         guard let record = try current() else { throw CocoaError(.fileReadNoSuchFile) }
+        if record.uploadOwner != nil && (hours != nil || leftAt != nil) { record.pendingUpload = true }
         if let hours { record.hours = hours }
         if let leftAt { record.leftAt = leftAt }
         if dismiss || leftAt != nil { record.isCurrent = false }
@@ -76,7 +86,51 @@ final class ParkingHistory {
         }
     }
 
+    func pending(for owner: Int) throws -> ParkingRecord? {
+        let wanted: Int? = owner
+        var query = FetchDescriptor<ParkingRecord>(
+            predicate: #Predicate { $0.pendingUpload && $0.uploadOwner == wanted },
+            sortBy: [SortDescriptor(\.start)]
+        )
+        query.fetchLimit = 1
+        return try context.fetch(query).first
+    }
+
+    func markUploaded(_ record: ParkingRecord) throws {
+        record.pendingUpload = false
+        try commit()
+    }
+
     func records() throws -> [ParkingRecord] {
         try context.fetch(FetchDescriptor<ParkingRecord>(sortBy: [SortDescriptor(\.start)]))
+    }
+}
+
+private struct ParkingPayload: Encodable {
+    let client_id: UUID
+    let city: String
+    let block_key: String?
+    let start: Date
+    let hours: Int
+    let latitude: Double
+    let longitude: Double
+    let location_source: String
+    let left_at: Date?
+    let consent = true
+    let extend = true
+}
+
+enum ParkingUpload {
+    @MainActor static func encode(_ record: ParkingRecord) throws -> Data {
+        guard let city = record.uploadCity else { throw CocoaError(.fileReadCorruptFile) }
+        let payload = ParkingPayload(
+            client_id: record.id, city: city, block_key: record.blockKey,
+            start: record.start, hours: record.hours, latitude: record.latitude,
+            longitude: record.longitude, location_source: record.locationSource, left_at: record.leftAt
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(payload)
     }
 }

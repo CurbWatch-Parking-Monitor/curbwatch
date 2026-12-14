@@ -81,7 +81,7 @@ struct ParkedPage: View {
         } else if model.focusedBlock != nil && model.parking.session == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
-                Text("Saving a spot keeps its location and times in your parking history on this iPhone. Ending a timer removes the pin and keeps the history.")
+                Text("Saving a spot keeps its location and times in your parking history on this iPhone. Account saving also sends new stays to CurbWatch when enabled. Ending a timer clears the pin and keeps the history.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

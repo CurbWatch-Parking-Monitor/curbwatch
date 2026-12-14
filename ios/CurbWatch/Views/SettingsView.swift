@@ -63,6 +63,20 @@ struct SettingsView: View {
                     if signedIn { model.useNearby(UserDefaults.standard.bool(forKey: "onlineStreets")) }
                 }
 
+                if MobileAccount.shared.user != nil {
+                    Section {
+                        Toggle("Save parking to my account", isOn: Binding(
+                            get: { MobileAccount.shared.saveParking },
+                            set: { MobileAccount.shared.enableParking($0) }
+                        ))
+                        if model.parking.syncFailed && MobileAccount.shared.saveParking {
+                            Button("Retry parking upload") { model.parking.syncIfNeeded() }
+                        }
+                    } footer: {
+                        Text("When you save a new spot, CurbWatch stores the GPS pin or block midpoint, start, duration and any recorded departure on your account indefinitely. Turning this off stops uploads and keeps existing records.")
+                    }
+                }
+
                 Section {
                     NavigationLink {
                         ProfileEditor(store: profile)
@@ -177,7 +191,7 @@ private struct DataDetails: View {
                 Text("Nearby mode sends rounded coordinates to CurbWatch. Offline mode finds your block on this phone. You can also tap a street to explore it.")
             }
             Section("Parking history") {
-                Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. Saved stays have no automatic deletion date.")
+                Text("When you save a spot, CurbWatch keeps the GPS pin or block midpoint, start time and planned duration on this iPhone. Tapping I’ve Left records when you tapped and clears the pin. With account saving enabled, new stays also go to CurbWatch. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
                 Text("Vehicles stay on this device unless enrolled in account monitoring. When you check a plate or refresh tickets, the app sends the plate number to the City of Syracuse ticket portal.")

@@ -155,9 +155,30 @@ final class ParkingStore {
         }
     }
 
-    func park(_ new: ParkingSession) {
-        guard persist({ try $0.start(new) }) else { return }
+    private(set) var syncFailed = false
+    @ObservationIgnored private var syncing = false
+
+    func syncIfNeeded() {
+        guard !syncing, let history, let owner = MobileAccount.shared.parkingOwner else { return }
+        syncing = true
+        Task {
+            defer { syncing = false }
+            do {
+                syncFailed = false
+                while MobileAccount.shared.parkingOwner == owner, let record = try history.pending(for: owner) {
+                    let body = try ParkingUpload.encode(record)
+                    _ = try await MobileAccount.shared.privateRequest("parking/", method: "POST", body: body)
+                    // A departure or extension during the request needs another write.
+                    if try ParkingUpload.encode(record) == body { try history.markUploaded(record) }
+                }
+            } catch { syncFailed = true }
+        }
+    }
+
+    func park(_ new: ParkingSession, city: String? = nil, owner: Int? = nil) {
+        guard persist({ try $0.start(new, city: city, owner: owner) }) else { return }
         session = new
+        syncIfNeeded()
     }
 
     func extend(byHours hours: Int) {
@@ -165,11 +186,13 @@ final class ParkingStore {
         current.hours = min(current.hours + hours, ParkingSession.maxHours)
         guard persist({ try $0.update(hours: current.hours) }) else { return }
         session = current
+        syncIfNeeded()
     }
 
     func leave() {
         guard session != nil, persist({ try $0.update(leftAt: .now) }) else { return }
         session = nil
+        syncIfNeeded()
         cancelReminders()
     }
 

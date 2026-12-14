@@ -27,7 +27,7 @@ MESSAGES = {
     ),
     "password_changed": (
         "Your CurbWatch password changed",
-        "Your password was reset and your other sessions were signed out.",
+        "Your password changed and all devices were signed out. If this wasn't you, reset your password immediately.",
     ),
     "new_ticket": ("New parking ticket", "A new ticket was found. Open CurbWatch for details."),
     "ticket_status": (

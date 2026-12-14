@@ -17,6 +17,7 @@ from core.tasks import dispatch, reconcile
 from .test_api import API, AUTH, CACHE, CODE, PROFILE, fixture
 
 DEVICE = API + "devices/current/"
+CHANGE = AUTH + "password-change/"
 RESET = AUTH + "password-reset/"
 
 
@@ -40,6 +41,73 @@ class DeliveryTests(APITestCase):
     def register(self, platform="ios"):
         result = self.client.put(DEVICE, dict(platform=platform, token="AB" * 32), format="json")
         self.assertEqual(result.status_code, 204, result.content)
+
+    def test_change_password_revokes_sessions_devices_and_recovery(self):
+        self.register()
+        self.signin("login/", PROFILE)
+        self.register("android")
+        self.client.post(RESET, {"email": self.user.email}, format="json")
+        self.assertTrue(PasswordChallenge.objects.exists())
+        self.assertEqual(Session.objects.count(), 2)
+        self.assertEqual(PushDevice.objects.count(), 2)
+        new = "  Correct horse-Jupiter93!  "
+        result = self.client.post(
+            CHANGE, {"current_password": PROFILE["password"], "new_password": new}, format="json"
+        )
+        self.assertEqual(result.status_code, 204)
+        self.assertIn("no-store", result["Cache-Control"])
+        self.assertFalse(Session.objects.exists() or PushDevice.objects.exists())
+        self.assertFalse(
+            PasswordChallenge.objects.exists() or Delivery.objects.filter(event="reset").exists()
+        )
+        self.assertEqual(self.client.get(AUTH + "me/").status_code, 401)
+        self.client.credentials()
+        self.assertEqual(self.client.post(AUTH + "login/", PROFILE, format="json").status_code, 401)
+        self.signin("login/", dict(PROFILE, password=new))
+        flush_deliveries()
+        notices = [m for m in mail.outbox if "password changed" in m.subject]
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0].to, [self.user.email])
+        self.assertNotIn(new, notices[0].body)
+        self.assertNotIn(PROFILE["password"], notices[0].body)
+
+    def test_change_password_rejects_invalid_input_without_side_effects(self):
+        current = PROFILE["password"]
+        form = dict(current_password=current, new_password="NewSecret_4545!!")
+        for data, field in [
+            ({"new_password": form["new_password"]}, "current_password"),
+            ({"current_password": current}, "new_password"),
+            (dict(form, current_password="wrong"), "current_password"),
+            (dict(form, new_password=current), "new_password"),
+            (dict(form, new_password="weak"), "new_password"),
+        ]:
+            response = self.client.post(CHANGE, data, format="json")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn(field, response.json())
+        self.assertEqual(self.client.get(AUTH + "me/").status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(current))
+        self.assertFalse(Delivery.objects.filter(event="password_changed").exists())
+        Session.objects.update(expires_at=timezone.now())
+        self.assertEqual(self.client.post(CHANGE, form, format="json").status_code, 401)
+        self.client.credentials()
+        self.assertEqual(self.client.post(CHANGE, form, format="json").status_code, 401)
+
+    @override_settings(MAIL_ENABLED=False)
+    def test_change_password_only_affects_caller_without_mail(self):
+        self.register()
+        self.signin("signup/", dict(PROFILE, email="another@example.invalid"))
+        form = dict(
+            email=self.user.email,
+            current_password=PROFILE["password"],
+            new_password="FreshSecret_4545!!",
+        )
+        self.assertEqual(self.client.post(CHANGE, form, format="json").status_code, 204)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PROFILE["password"]))
+        self.assertEqual(Session.objects.get().user, self.user)
+        self.assertEqual(PushDevice.objects.get().session.user, self.user)
+        self.assertFalse(Delivery.objects.filter(event="password_changed").exists())
 
     def test_reset(self):
         self.signin("login/", PROFILE)

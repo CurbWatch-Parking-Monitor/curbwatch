@@ -14,6 +14,7 @@ def health(request):
 
 
 api = [
+    path("auth/password-change/", recovery.ChangePassword.as_view()),
     path("auth/password-reset/", recovery.RequestReset.as_view()),
     path("auth/password-reset/confirm/", recovery.ConfirmReset.as_view()),
     path("devices/current/", devices.Device.as_view()),

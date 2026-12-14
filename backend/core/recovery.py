@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -9,6 +10,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -84,13 +86,55 @@ class ConfirmReset(ResetView):
             challenge.failures += 1
             challenge.save(update_fields=["failures"])
             return invalid
-        try:
-            validate_password(data["new_password"], user=user)
-        except ValidationError as exc:
-            raise serializers.ValidationError({"new_password": exc.messages}) from exc
-        user.set_password(data["new_password"])
-        user.save(update_fields=["password"])
-        challenge.delete()
-        Session.objects.filter(user=user).delete()
-        queue_event(user, "password_changed")
+        replace_password(user, data["new_password"])
+        return Response(status=204)
+
+
+def replace_password(user, new_password):
+    """Both callers hold the user row lock until revocation and notification commit."""
+    try:
+        validate_password(new_password, user=user)
+    except ValidationError as exc:
+        raise serializers.ValidationError({"new_password": exc.messages}) from exc
+    user.set_password(new_password)
+    user.save(update_fields=["password"])
+    PasswordChallenge.objects.filter(user=user).delete()
+    Session.objects.filter(user=user).delete()
+    queue_event(user, "password_changed")
+
+
+class ChangePasswordForm(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=512)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=512)
+
+
+class ChangePassword(APIView):
+    throttle_scope = "auth"
+
+    @extend_schema(request=ChangePasswordForm, responses={204: None, 400: None, 401: None})
+    @transaction.atomic
+    def post(self, request):
+        form = ChangePasswordForm(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+
+        # Recheck after taking the lock in case a reset or logout raced authentication.
+        user = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
+        if (
+            not user
+            or not Session.objects.select_for_update()
+            .filter(
+                pk=request.auth.pk,
+                user=user,
+                password_tag=user.get_session_auth_hash(),
+                expires_at__gt=timezone.now(),
+            )
+            .exists()
+        ):
+            raise AuthenticationFailed("Invalid or expired session.")
+        if not check_password(data["current_password"], user.password):
+            raise serializers.ValidationError({"current_password": ["Incorrect current password."]})
+        if data["current_password"] == data["new_password"]:
+            raise serializers.ValidationError({"new_password": ["Choose a different password."]})
+        replace_password(user, data["new_password"])
         return Response(status=204)

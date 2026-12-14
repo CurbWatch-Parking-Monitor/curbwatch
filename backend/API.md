@@ -37,6 +37,18 @@ Store the token in Keychain. Send `Authorization: Bearer <token>` with private r
 - **POST auth/logout/** takes no body, revokes only the current token and returns 204. Clear Keychain and account-specific cached data on sign-out.
 - Display field-specific lists on 400, e.g. `{"email":["An account with this email already exists."]}`. Invalid login returns 401 with detail. Signup and login share a limit of 10 requests per minute per client IP. Respect Retry-After on 429.
 
+### Change a password while signed in
+
+**POST auth/password-change/** requires the current bearer token. Send both passwords as JSON strings. Only the signed-in account can change its password. This works with email delivery disabled.
+
+~~~json
+{"current_password":"<current password>","new_password":"<different password>"}
+~~~
+
+The new password must pass the signup policy. A 400 response gives field errors without ending the session. A missing, expired or revoked session returns 401. The limit is 10 attempts per minute per account.
+
+On **204 No Content**, clear the token from Keychain and return to sign-in. All sessions, push registrations and outstanding reset codes for this account are revoked. Re-register the device after signing in again. When email is enabled, CurbWatch sends a password change notice.
+
 ### Recovery and alerts
 
 - **POST auth/password-reset/** takes an email. HTTP 202 is the same for known and unknown addresses. Mail must be enabled or the response is 503. Requests for one email are coalesced for a minute.

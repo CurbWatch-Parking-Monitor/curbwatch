@@ -37,6 +37,17 @@ Store the token in Keychain. Send `Authorization: Bearer <token>` with private r
 - **POST auth/logout/** takes no body, revokes only the current token and returns 204. Clear Keychain and account-specific cached data on sign-out.
 - Display field-specific lists on 400, e.g. `{"email":["An account with this email already exists."]}`. Invalid login returns 401 with detail. Signup and login share a limit of 10 requests per minute per client IP. Respect Retry-After on 429.
 
+### Permanently delete the signed-in account
+
+**POST auth/delete-account/** requires a bearer token and a JSON body containing
+`{"current_password":"<current password>"}`. The server selects the account from the
+session alone. The authentication rate limit applies. On success (204), discard the
+local session. An invalid password returns 400 and an expired or revoked token returns 401.
+
+The operation removes all sessions, device registrations, recovery codes, saved stays,
+monitored vehicles, private ticket copies, notifications and pending deliveries in one
+transaction. It does not affect the city's public records or data stored only on a device.
+
 ### Change a password while signed in
 
 **POST auth/password-change/** requires the current bearer token. Send both passwords as JSON strings. Only the signed-in account can change its password. This works with email delivery disabled.

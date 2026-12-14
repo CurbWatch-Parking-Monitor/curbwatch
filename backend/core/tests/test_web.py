@@ -96,6 +96,7 @@ class BrowserTests(APITestCase):
             self.assertIsNone(self.client.get(WEB + "bootstrap/").json()["user"])
             self.assertEqual(self.client.get(WEB + "cities/").status_code, 401)
             self.assertEqual(self.write("streets/nearby/").status_code, 401)
+            self.assertEqual(self.write("streets/viewport/").status_code, 401)
             self.assertEqual(self.write("lookup/").status_code, 401)
             self.assertEqual(self.write("reminders/", method="put").status_code, 401)
 
@@ -110,6 +111,30 @@ class BrowserTests(APITestCase):
         Session.objects.update(expires_at=timezone.now())
         locked()
         self.assertEqual(self.client.get(API + "cities/").status_code, 200)
+
+    def test_viewport_includes_crossing_streets_beyond_the_nearby_limit(self):
+        self.write("auth/signup/", PROFILE)
+        data = fixture()
+        blocks = data["streets"][0]["blocks"]
+        blocks.extend(dict(blocks[0], block=i) for i in range(300, 550))
+        publish(CODE, prepare(CODE, data))
+        bounds = dict(code=CODE, west=-76.105, east=-76.095, south=43.002, north=43.008)
+        response = self.write("streets/viewport/", bounds)
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        result = response.json()
+        self.assertFalse(result["truncated"])
+        visible = result["snapshot"]["streets"][0]["blocks"]
+        self.assertEqual(len({b["key"] for b in visible}), 251)
+        self.assertNotIn(200, [b["block"] for b in visible])
+        nearby = self.write("streets/nearby/", dict(latitude=43.005, longitude=-76.1)).json()
+        self.assertTrue(nearby["truncated"])
+        self.assertEqual(len(nearby["snapshot"]["streets"][0]["blocks"]), 250)
+        self.assertIn(nearby["snapshot"]["streets"][0]["blocks"][0], visible)
+        other = self.write("streets/viewport/", bounds | {"code": "us-dc-washington"})
+        self.assertIsNone(other.json()["snapshot"])
+        for invalid in [{"east": -76.11}, {"north": 44}, {"west": -180.1}, {"south": "nan"}]:
+            self.assertEqual(self.write("streets/viewport/", bounds | invalid).status_code, 400)
 
     @override_settings(ENABLE_CHECKS=True)
     @patch("core.web.syracuse_portal.check", return_value=[])

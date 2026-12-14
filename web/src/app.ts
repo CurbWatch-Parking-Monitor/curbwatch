@@ -10,7 +10,7 @@ import { FormsModule } from "@angular/forms";
 import { NgTemplateOutlet } from "@angular/common";
 import { StreetMap } from "./map";
 import { HourlyChart } from "./hourly-chart";
-import { cityAt, streetZoom } from "./region.ts";
+import { Bounds, cityAt, contains, splitView, streetZoom } from "./region.ts";
 import { Icon } from "./icons";
 import { Settings } from "./settings";
 import { Garage } from "./garage";
@@ -18,6 +18,7 @@ import {
   City,
   Block,
   Snapshot,
+  AreaResult,
   Point,
   SYR,
   places,
@@ -81,6 +82,13 @@ export class App {
   useNearby = false;
   coverage = "";
   truncated = false;
+  neighborhood?: {
+    base: City;
+    revision: string;
+    loaded: Bounds;
+    pending?: Bounds;
+  };
+  private viewTimer?: number;
   failed = false;
   options: ReturnType<typeof nearest> = [];
   now = Date.now();
@@ -275,6 +283,8 @@ export class App {
   }
   ngOnDestroy() {
     this.lifetime.abort();
+    window.clearTimeout(this.viewTimer);
+    this.neighborhood = undefined;
     window.clearInterval(this.timer);
     if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
     this.request++;
@@ -470,6 +480,7 @@ export class App {
     this.map?.fly(b.center);
   }
   showSyracuse() {
+    this.neighborhood = undefined;
     this.lastFix = undefined;
     this.nearby = false;
     this.coverage = "";
@@ -496,22 +507,41 @@ export class App {
     this.waiting = true;
     this.coverage = "";
     try {
-      const data = await this.store.private<{
-        snapshot: Snapshot | null;
-        code: string;
-        truncated: boolean;
-      }>("streets/nearby/", "POST", {
-        latitude: +point[1].toFixed(3),
-        longitude: +point[0].toFixed(3),
-      });
+      const latitude = +point[1].toFixed(3),
+        longitude = +point[0].toFixed(3);
+      const data = await this.store.private<AreaResult>(
+        "streets/nearby/",
+        "POST",
+        {
+          latitude,
+          longitude,
+        },
+      );
       if (id !== this.request || (stay && this.stay?.id !== stay.id)) return;
-      if (!data.snapshot) {
+      if (!data.snapshot || !data.code || !data.revision) {
         this.coverage =
           "No coverage here. Choose a city or use offline Syracuse.";
         return;
       }
       this.nearby = true;
       this.city = new City(data.snapshot, data.code);
+      // The initial 1 km search already covers smaller screens. A capped
+      // result only guarantees streets up to its last (most distant) hit.
+      const radius = data.truncated
+        ? (nearest([longitude, latitude], this.city.blocks, 1100).at(-1)?.d ??
+          0)
+        : 1000;
+      const span = radius / (112000 * Math.SQRT2);
+      this.neighborhood = {
+        base: this.city,
+        revision: data.revision,
+        loaded: {
+          west: longitude - span,
+          east: longitude + span,
+          south: latitude - span,
+          north: latitude + span,
+        },
+      };
       this.truncated = data.truncated;
       this.lastFix = point;
       this.lastQuery = Date.now();
@@ -535,17 +565,73 @@ export class App {
       if (id === this.request) this.waiting = false;
     }
   }
+  // Updating the visible streets is independent of choosing a nearby block.
+  // A response must never move the camera or replace a newer selection.
+  viewport(view?: { visible: Bounds; padded: Bounds }) {
+    const area = this.neighborhood;
+    if (!area) return;
+    if (!view) {
+      window.clearTimeout(this.viewTimer);
+      this.viewTimer = undefined;
+      area.pending = undefined;
+      return;
+    }
+    // Wait for the camera to settle. Only reuse an already running request.
+    if (!this.viewTimer && area.pending && contains(area.pending, view.visible))
+      return;
+    window.clearTimeout(this.viewTimer);
+    const bounds = view.padded;
+    area.pending = bounds;
+    this.viewTimer = window.setTimeout(async () => {
+      this.viewTimer = undefined;
+      const current = () =>
+        this.neighborhood === area && area.pending === bounds;
+      if (!current()) return;
+      const code = area.base.code;
+      try {
+        const results = await Promise.all(
+          splitView(bounds).map((part) =>
+            this.store.private<AreaResult>("streets/viewport/", "POST", {
+              code,
+              ...part,
+            }),
+          ),
+        );
+        if (!current()) return;
+        const snapshots: Snapshot[] = [];
+        for (const result of results) {
+          if (!result.snapshot) continue;
+          if (result.code !== code || result.revision !== area.revision) {
+            this.store.notify(
+              "Street data changed. Reopen the city to refresh the map.",
+            );
+            return;
+          }
+          snapshots.push(result.snapshot);
+        }
+        this.city = area.base.withViewport(snapshots, [
+          this.block,
+          this.stayBlock,
+        ]);
+        area.loaded = bounds;
+        this.truncated = false;
+      } catch {
+        if (current())
+          this.store.notify(
+            "Couldn’t load more streets. Move the map to retry.",
+          );
+      } finally {
+        if (current()) area.pending = undefined;
+      }
+    }, 180);
+  }
   moved(p: Point) {
     if (this.tab !== "risk" || this.waiting) return;
     const code = cityAt(p);
     if (!code || !this.places.some(([id]) => id === code)) return;
-    if (code !== this.city.code) {
-      // Zooming into a different city uses its public center, just like Search.
-      this.startCity(code);
-      return;
-    }
-    if (this.nearby && this.lastFix && distance(p, this.lastFix) > 400)
-      void this.area(p);
+    // Within this city the viewport refreshes without recentering. Only a
+    // different city needs a new nearby search at its public center.
+    if (code !== this.city.code) this.startCity(code);
   }
   setOverview(wide: boolean) {
     this.overview = wide;
@@ -740,6 +826,7 @@ export class App {
     this.ticketPin = place?.pin;
     if (place) {
       if (this.city.code !== SYR) {
+        this.neighborhood = undefined;
         this.city = this.offline;
         this.nearby = false;
       }

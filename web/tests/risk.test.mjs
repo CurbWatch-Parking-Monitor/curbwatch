@@ -18,6 +18,32 @@ const data = JSON.parse(
 const city = new City(data);
 const block = city.streets.get("Marshall St").find((b) => b.block === 100);
 const zone = "America/New_York";
+test("overlapping viewports keep one copy of each block and preserve the selection", () => {
+  const snapshot = (...keys) => ({
+    ...data,
+    streets: [
+      {
+        name: "Test St",
+        blocks: keys.map((key) => ({ ...block, key, block: 100 })),
+      },
+    ],
+  });
+  const near = new City(snapshot("A"));
+  const first = near.withViewport([snapshot("A", "B"), snapshot("B", "C")], []);
+  assert.equal(first.blocks[0], near.blocks[0]);
+  assert.deepEqual(
+    first.blocks.map((b) => b.id),
+    ["A", "B", "C"],
+  );
+  const selected = first.blocks[1];
+  const next = near.withViewport([snapshot("D")], [selected]);
+  assert.equal(next.streets.get("Test St")[1], selected);
+  assert.deepEqual(
+    next.blocks.map((b) => b.id),
+    ["A", "B", "D"],
+  );
+  assert.equal(near.blocks.length, 1);
+});
 test(
   "December 9 Syracuse snapshot agrees with native and server for all five durations",
   { skip: data.coverageEnd !== "2026-12-09" },

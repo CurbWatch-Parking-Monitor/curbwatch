@@ -5,6 +5,7 @@ import re
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.gis.geos import Polygon
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.middleware.csrf import get_token
@@ -103,6 +104,34 @@ class Cities(Private, public.Cities):
 
 class Nearby(Private, nearby.Nearby):
     pass
+
+
+class ViewportRequest(serializers.Serializer):
+    code = serializers.SlugField(max_length=50)
+    west = serializers.FloatField(min_value=-180, max_value=180)
+    south = serializers.FloatField(min_value=-90, max_value=90)
+    east = serializers.FloatField(min_value=-180, max_value=180)
+    north = serializers.FloatField(min_value=-90, max_value=90)
+
+    def validate(self, attrs):
+        # Bound work by area instead of dropping the streets farthest from the center.
+        for low, high in (("west", "east"), ("south", "north")):
+            if not 0 < attrs[high] - attrs[low] <= 0.08:
+                raise serializers.ValidationError("Invalid map bounds.")
+        return attrs
+
+
+class Viewport(Private, APIView):
+    throttle_scope = "private"
+
+    def post(self, request):
+        form = ViewportRequest(data=request.data)
+        form.is_valid(raise_exception=True)
+        bounds = form.validated_data
+        box = Polygon.from_bbox(tuple(bounds[k] for k in ("west", "south", "east", "north")))
+        box.srid = 4326
+        blocks = nearby.map_blocks().filter(city_id=bounds["code"], geometry__intersects=box)
+        return Response(nearby.encode_blocks(list(blocks)))
 
 
 class Lookup(Private, APIView):
@@ -248,6 +277,7 @@ urlpatterns = [
     path("auth/password-reset/confirm/", Confirm.as_view()),
     path("cities/", Cities.as_view()),
     path("streets/nearby/", Nearby.as_view()),
+    path("streets/viewport/", Viewport.as_view()),
     path("parking/", WebStays.as_view()),
     path("lookup/", Lookup.as_view()),
     path("push/", Subscription.as_view()),

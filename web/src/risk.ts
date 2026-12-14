@@ -20,6 +20,12 @@ export interface Snapshot {
   categories: string[];
   streets: { name: string; blocks: RawBlock[] }[];
 }
+export interface AreaResult {
+  code: string | null;
+  revision: string | null;
+  snapshot: Snapshot | null;
+  truncated: boolean;
+}
 export interface Block extends RawBlock {
   name: string;
   id: string;
@@ -200,6 +206,27 @@ export class City {
       this.streets.set(name, street);
       this.blocks.push(...street);
     }
+  }
+  // Start from the original nearby result each time, so panning doesn't
+  // accumulate the whole city. Blocks crossing adjacent areas share a key.
+  withViewport(snapshots: Snapshot[], keep: (Block | undefined)[]) {
+    const blocks = new Map(this.blocks.map((b) => [b.id, b]));
+    for (const b of keep) if (b) blocks.set(b.id, b);
+    for (const data of snapshots)
+      for (const b of new City(data, this.code).blocks)
+        if (!blocks.has(b.id)) blocks.set(b.id, b);
+    const city = new City({ ...this.data, streets: [] }, this.code);
+    city.blocks = [...blocks.values()];
+    for (const b of city.blocks) {
+      const street = city.streets.get(b.name);
+      if (street) street.push(b);
+      else city.streets.set(b.name, [b]);
+    }
+    for (const [name, blocks] of city.streets) {
+      blocks.sort((a, b) => a.block - b.block);
+      city.data.streets.push({ name, blocks });
+    }
+    return city;
   }
   rate(b: Block, day: number, start: number, count = 1) {
     if (!b.tickets || this.data.weeks < 4) return null;

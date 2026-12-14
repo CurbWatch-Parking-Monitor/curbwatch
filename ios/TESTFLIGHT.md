@@ -46,6 +46,7 @@ Never paste credentials in chat, issues or a commit.
 
 | Environment secret | Value |
 | --- | --- |
+| `SENTRY_IOS_DSN` | HTTPS client DSN for the curbwatch-ios project |
 | `ASC_KEY_ID` | App Store Connect team API key ID |
 | `ASC_ISSUER_ID` | Team API issuer UUID |
 | `ASC_PRIVATE_KEY` | Entire original `AuthKey_….p8` text including header and footer |
@@ -61,8 +62,11 @@ base64 -i Distribution.p12 | pbcopy
 base64 -i CurbWatch.mobileprovision | pbcopy
 ```
 
-The upload needs no Apple Account password, two-factor code, APNs server key or
-Sentry token. These builds leave Sentry disabled.
+The workflow checks the Sentry client DSN before signing and verifies it in the
+archive before upload. TestFlight installs report to **testflight** and App Store
+installs report to **production**. See [Sentry monitoring](README.md#sentry-monitoring)
+for local Xcode configuration. Uploads require no Apple Account password,
+two-factor code, APNs server key or Sentry auth token.
 
 ## Manual public release
 

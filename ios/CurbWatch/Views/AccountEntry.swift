@@ -344,6 +344,7 @@ struct AccountEntry: View {
         }
         .sheet(isPresented: $recovering) {
             PasswordRecovery(email: $form.email)
+                .sentryReplayMask()
         }
         .sheet(item: $reading, onDismiss: { readerOriginHeight = nil }) { document in
             LegalReader(document: document)
@@ -618,6 +619,7 @@ struct AccountSettingsSection: View {
                     }
                 NavigationLink {
                     DeleteAccountView(email: user.email)
+                        .sentryReplayMask()
                 } label: {
                     Text("Delete account").foregroundStyle(.red)
                 }

@@ -23,6 +23,7 @@
 /* Begin PBXFileReference section */
 		3F28E0C3EFA9A0FB843AB80E /* CurbWatchTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CurbWatchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BB1DB4DE31909FDDB95FE09 /* CurbWatch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CurbWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EBD6C06D8781DAB85FF64B1B /* Monitoring.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Monitoring.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -58,11 +59,20 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		2C833C5B541433E4B7C565D1 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				EBD6C06D8781DAB85FF64B1B /* Monitoring.xcconfig */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
 		403892C9AA2440069F64F6A4 = {
 			isa = PBXGroup;
 			children = (
 				E3C8E0E0015555709BE8FFB2 /* CurbWatch */,
 				2EA355F70AB955B59076DCB8 /* CurbWatchTests */,
+				2C833C5B541433E4B7C565D1 /* Support */,
 				422898D8C36BF52417770FDE /* Products */,
 			);
 			sourceTree = "<group>";
@@ -211,6 +221,7 @@
 /* Begin XCBuildConfiguration section */
 		8CBC52D48D0174DD59D29AF2 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = EBD6C06D8781DAB85FF64B1B /* Monitoring.xcconfig */;
 			buildSettings = {
 				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -242,6 +253,7 @@
 		};
 		8E68B1EEC5D06ACA35B1D742 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = EBD6C06D8781DAB85FF64B1B /* Monitoring.xcconfig */;
 			buildSettings = {
 				APS_ENVIRONMENT = production;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;

@@ -295,24 +295,23 @@ and a Compose `Canvas` with `Path.addPath`, `PathMeasure` for the trimmed reveal
 
 ## Sentry monitoring
 
-Use the **curbwatch-ios** client DSN only. Store it in an ignored `ios/.env.local`
-as a single `SENTRY_IOS_DSN=...` line or inject the variable from a secret store.
-Do not put a value in the shared Xcode scheme. An empty DSN disables reporting.
+Use only the **curbwatch-ios** client DSN. For Run and Archive from Xcode, create
+the ignored file `ios/Support/Monitoring.local.xcconfig` with a single line like this
+and substitute the key, host and project ID from Sentry.
 
-For a local simulator build run these commands from `ios/` on a Mac.
-
-```sh
-. ./.env.local
-xcodebuild build -quiet -project CurbWatch.xcodeproj -scheme CurbWatch \
-  -destination 'platform=iOS Simulator,name=iPhone Duo,OS=latest' \
-  SENTRY_IOS_DSN="$SENTRY_IOS_DSN"
+```xcconfig
+SENTRY_IOS_DSN = https:/$()/example@ingest.invalid/1
 ```
 
-Xcode does not load dotenv files automatically. For a simulator app installed by Xcode,
-launch it from the terminal with the variable above to override the bundled value.
+The empty `$()` keeps Xcode from treating the double slash as a comment. Keep the
+value out of source control and shared schemes. Without a DSN, reporting is off.
+Alternatively, `Tools/archive.sh` accepts the regular HTTPS URL in `SENTRY_IOS_DSN`
+or an ignored `ios/.env.local` line of the form `SENTRY_IOS_DSN=...`.
+A process environment variable overrides the bundled value. For example, to turn
+monitoring off when launching an installed simulator build, run
 
 ```sh
-SIMCTL_CHILD_SENTRY_IOS_DSN="$SENTRY_IOS_DSN" xcrun simctl launch --terminate-running-process booted com.curbwatch.app
+SIMCTL_CHILD_SENTRY_IOS_DSN="" xcrun simctl launch --terminate-running-process booted com.curbwatch.app
 ```
 
 Debug builds, simulators and normal Release builds report as **development**.
@@ -321,7 +320,11 @@ Only a physical-device Release build with the build setting
 `Support/Info.plist` into the app's generated Info.plist. A bundled client DSN can
 be read from the app. Never bundle an auth token.
 
-For a deployment, inject `SENTRY_IOS_DSN`, `SENTRY_AUTH_TOKEN` and
+The TestFlight workflow reads the optional `SENTRY_IOS_DSN` secret from the
+`ios-testflight` environment. Without it the workflow uploads with reporting off.
+The signed upload checks the bundled configuration before export.
+
+For a deployment with symbol upload, inject `SENTRY_IOS_DSN`, `SENTRY_AUTH_TOKEN` and
 `SENTRY_ENVIRONMENT=production` into the release job, then run
 `Tools/archive.sh "$PWD/build/CurbWatch.xcarchive"` from `ios/`. This archives the
 app, uploads the dSYMs to **curbwatch-ios** and does not publish the app.

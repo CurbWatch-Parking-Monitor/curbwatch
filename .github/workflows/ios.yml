@@ -124,6 +124,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          SENTRY_IOS_DSN: ${{ secrets.SENTRY_IOS_DSN }}
         run: |
           python3 Tools/upload_testflight.py
           echo "Uploaded CurbWatch $VERSION ($BUILD). Check processing and internal distribution in TestFlight." >> "$GITHUB_STEP_SUMMARY"

@@ -99,7 +99,7 @@ struct AccountAPI: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
     private let send: Transport
 
-    init(send: @escaping Transport = { try await client.data(for: $0, delegate: NoRedirects()) }) {
+    init(send: @escaping Transport = { try await Monitoring.send($0, using: client, delegate: NoRedirects()) }) {
         self.send = send
     }
 

@@ -19,6 +19,9 @@ settings:
 targets:
   CurbWatch:
     type: application
+    configFiles:
+      Debug: Support/Monitoring.xcconfig
+      Release: Support/Monitoring.xcconfig
     dependencies:
       - package: Sentry
         product: SentrySPM

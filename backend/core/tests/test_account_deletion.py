@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -7,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from core.archive import merge_feed
 from core.models import (
     City,
     Delivery,
@@ -20,6 +22,7 @@ from core.models import (
     User,
     Vehicle,
 )
+from core.providers import syracuse
 
 from .test_api import AUTH, CACHE, PROFILE
 
@@ -76,13 +79,17 @@ class AccountDeletion(APITestCase):
         ticket = Ticket.objects.create(vehicle=car, number="101", details={})
         notice = Notification.objects.create(ticket=ticket, event="new")
         Delivery.objects.create(user=self.user, notification=notice, device=device, event="ticket")
-        PublicViolation.objects.create(city=self.city, ticket_number="101", feature={})
+        # The archive assigns a global violation key before routing a record to its partition.
+        feature = {"attributes": {"ticket_number": "101", "issued_date": None, "status": "Issued"}}
+        merge_feed(self.city, syracuse, [json.dumps(feature)])
+        public = PublicViolation.objects.get(city=self.city, ticket_number=ticket.number)
         result = self.client.post(DELETE, dict(PASSWORD, user_id=self.other.pk), format="json")
         self.assertEqual(result.status_code, 204)
         self.assertIn("no-store", result["Cache-Control"])
         self.assertEqual(User.objects.get(), self.other)
         self.assertEqual(Stay.objects.get().user, self.other)
-        self.assertTrue(PublicViolation.objects.exists())
+        public.refresh_from_db()
+        self.assertEqual(public.feature, feature)
         for model in (
             Session,
             PasswordChallenge,

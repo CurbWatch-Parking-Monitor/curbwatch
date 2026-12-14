@@ -3,7 +3,7 @@ import SwiftUI
 struct NYCTicketHistory: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let user = MobileAccount.shared.user {
+            if let user = AccountSession.shared.user {
                 NYCSubscriptions().id(user.id)
             } else {
                 Text("Sign in before adding a vehicle for automatic ticket monitoring.")
@@ -63,7 +63,7 @@ private struct NYCSubscriptions: View {
         error = nil
         defer { loading = false }
         do {
-            let all = try await MobileAccount.shared.monitoredVehicles()
+            let all = try await AccountSession.shared.monitoredVehicles()
             vehicles = all.filter { $0.city == NYCTicketServices.code }
             if !vehicles.contains(where: { $0.id == selected }) { selected = vehicles.first?.id }
         } catch { self.error = error.localizedDescription }
@@ -115,7 +115,7 @@ private struct NYCVehicleTickets: View {
         error = nil
         defer { busy = false }
         do {
-            let result = try await MobileAccount.shared.nycTickets(vehicle: vehicle, page: page)
+            let result = try await AccountSession.shared.nycTickets(vehicle: vehicle, page: page)
             let seen = Set(tickets.map(\.id))
             tickets.append(contentsOf: result.tickets.filter { !seen.contains($0.id) })
             next = result.hasMore ? page + 1 : nil

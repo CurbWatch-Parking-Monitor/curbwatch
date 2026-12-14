@@ -61,7 +61,7 @@ struct GarageRegistration: Encodable, Sendable {
     let confirmed = true
 }
 
-extension MobileAccount {
+extension AccountSession {
     func monitorGaragePlate(_ registration: GarageRegistration, owner: Int) async throws {
         guard user?.id == owner else { throw CancellationError() }
         let data = try await privateRequest("vehicles/garage/", method: "POST",

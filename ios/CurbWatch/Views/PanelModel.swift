@@ -57,8 +57,8 @@ final class PanelModel {
     /// The height of the risk page's summary. Other pages give their summary the
     /// same height, so their last row lands on the same line.
     var summaryContentHeight: CGFloat = 222 { didSet { syncDetentHeights() } }
-    /// The sheet's own margin below its content, measured at rest at the summary
-    /// height. A panel along the bottom of the screen keeps one for the home indicator.
+    /// The sheet's bottom margin at medium and full height. A panel along the
+    /// bottom of the screen keeps one for the home indicator.
     /// Set it through `noteBottomInset(_:atHeight:)`.
     private(set) var bottomInset: CGFloat = 0 { didSet { syncDetentHeights() } }
     /// The tallest the summary may be: on narrow screens it stops below the map
@@ -117,6 +117,10 @@ final class PanelModel {
             default: .full
             }
             size = next
+            // Closing the Add form follows the same route as the Back arrow.
+            if next == .peek, section == .vehicles, case .add = vehiclePage {
+                showVehicles(.list)
+            }
         }
     }
 
@@ -129,6 +133,12 @@ final class PanelModel {
     /// values: the panel would open to the wrong height, then jump to the right one.
     func noteBottomInset(_ inset: CGFloat, atHeight height: CGFloat) {
         insetCheck?.cancel()
+        // The home-indicator margin is already present above medium. Learn it
+        // before the first downward drag so medium doesn't move after landing.
+        if hasRail, size == .full, height > summaryHeight, bottomInset == 0, inset > 0 {
+            bottomInset = inset
+            return
+        }
         guard size == .summary, abs(height - summaryHeight) < 1, inset != bottomInset else { return }
         insetCheck = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
@@ -286,6 +296,13 @@ final class PanelModel {
         Task { @MainActor in
             withAnimation(.smooth(duration: 0.38)) { page = next }
         }
+    }
+
+    /// Expand the sheet without replacing the list. The normal vehicle navigation
+    /// then slides the form in from the trailing edge at every starting height.
+    func openAddForm() {
+        size = .full
+        showVehicles(.add(VehicleDraft()))
     }
 
     /// Shows a page of the vehicles section, switching to that section if needed. Pages

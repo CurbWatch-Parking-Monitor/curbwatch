@@ -43,10 +43,11 @@ class TestFlightTests(unittest.TestCase):
                 release.main()
             run.assert_not_called()
 
-    def exercise_upload(self, home, wrong_build=False):
+    def exercise_upload(self, home, wrong_build=False, dsn=''):
         calls = []
         env = {name: base64.b64encode(b"fixture").decode() for name in release.REQUIRED}
         env.update(VERSION="0.5.0", BUILD="17.2", RUNNER_TEMP=str(home))
+        env["SENTRY_IOS_DSN"] = dsn
         profile = home / "Library/Developer/Xcode/UserData/Provisioning Profiles/test-profile.mobileprovision"
 
         def fake_run(tool, operation, *args, capture=False):
@@ -60,12 +61,17 @@ class TestFlightTests(unittest.TestCase):
                 self.assertTrue(profile.exists())
                 self.assertIn("MARKETING_VERSION=0.5.0", args)
                 self.assertIn("CURRENT_PROJECT_VERSION=17.2", args)
+                self.assertIn("SENTRY_IOS_DSN=" + dsn, args)
+                self.assertIn("SENTRY_ENVIRONMENT=production", args)
+                self.assertNotIn("SENTRY_IOS_DSN", os.environ)
                 archive = args[args.index("-archivePath") + 1]
                 app = archive / "Products/Applications/CurbWatch.app"
                 app.mkdir(parents=True)
                 (app / "Info.plist").write_bytes(
                     plistlib.dumps(
                         {
+                            "SentryDSN": dsn,
+                            "SentryEnvironment": "production",
                             "CFBundleIdentifier": release.BUNDLE,
                             "CFBundleShortVersionString": "0.5.0",
                             "CFBundleVersion": "1" if wrong_build else "17.2",
@@ -100,6 +106,10 @@ class TestFlightTests(unittest.TestCase):
     def test_upload_preserves_tested_build_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as home:
             self.exercise_upload(Path(home))
+
+    def test_optional_sentry_build_setting(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.exercise_upload(Path(home), dsn="https://example@ingest.invalid/1")
 
     def test_wrong_build_aborts_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as home:

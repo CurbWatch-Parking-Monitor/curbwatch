@@ -34,6 +34,7 @@ struct SubscriptionPlans: View {
     @Binding var preferred: PreviewPlan?
     @State private var visible: PreviewPlan?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     init(preferred: Binding<PreviewPlan?>) {
         _preferred = preferred
@@ -45,29 +46,26 @@ struct SubscriptionPlans: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Use the available width after the navigation and status areas.
-            let wide = proxy.size.width >= 740
+            // Keep one pass centered, with room to start a swipe on either neighbor.
+            let width = min(460, max(0, proxy.size.width - 56))
+            let inset = (proxy.size.width - width) / 2
             ScrollView {
                 VStack(spacing: 18) {
-                    if wide {
-                        comparison
-                    } else {
-                        carousel
-                        compactDetails
-                    }
+                    carousel(width: width, inset: inset)
+                    details
+                        .frame(width: width)
                     Text("Sample plans only. Your choice stays on this device. No charge or change to your features.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
+                        .frame(width: width)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
             }
             .scrollBounceBehavior(.always, axes: .vertical)
             .background {
-                LinearGradient(colors: wide ? PreviewPlan.allCases.map(\.accent) : [plan.accent],
-                               startPoint: .leading, endPoint: .trailing)
+                plan.accent
                     .opacity(0.22)
                     .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .center))
                     .background(Color(uiColor: .systemGroupedBackground))
@@ -75,43 +73,15 @@ struct SubscriptionPlans: View {
                     .animation(motion, value: plan)
             }
         }
+        // On the inner screen the focused pass clears the status column on
+        // either side. Center it on the whole display, including that column.
+        .ignoresSafeArea(.container, edges: horizontalSizeClass == .regular ? .horizontal : [])
         .navigationTitle("Plan preview")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: preferred)
     }
 
-    /// Shared rows keep the pass artwork, benefits and actions aligned even
-    /// when one of the descriptions wraps onto a second line.
-    private var comparison: some View {
-        Grid(horizontalSpacing: 14, verticalSpacing: 16) {
-            GridRow {
-                ForEach(PreviewPlan.allCases) { item in
-                    PlanPass(plan: item, compact: true)
-                        .overlay {
-                            if preferred == item {
-                                RoundedRectangle(cornerRadius: 30)
-                                    .stroke(item.tint, lineWidth: 2)
-                                    .padding(-4)
-                            }
-                        }
-                }
-            }
-            GridRow {
-                ForEach(PreviewPlan.allCases) { item in
-                    features(for: item, compact: true)
-                }
-            }
-            GridRow {
-                ForEach(PreviewPlan.allCases) { item in
-                    chooseButton(for: item)
-                }
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-    }
-
-    private var compactDetails: some View {
+    private var details: some View {
         VStack(spacing: 18) {
             Picker("Plan", selection: Binding(get: { plan }, set: { value in
                 withAnimation(motion) { visible = value }
@@ -122,22 +92,21 @@ struct SubscriptionPlans: View {
             }
             .pickerStyle(.segmented)
 
-            features(for: plan, compact: false)
+            features(for: plan)
                 .contentTransition(.opacity)
                 .animation(motion, value: plan)
             chooseButton(for: plan)
         }
-        .padding(.horizontal, 28)
     }
 
-    private func features(for item: PreviewPlan, compact: Bool) -> some View {
+    private func features(for item: PreviewPlan) -> some View {
         benefits(for: item)
-            .font(compact ? .subheadline.weight(.medium) : .body.weight(.medium))
+            .font(.body.weight(.medium))
             .labelStyle(.titleAndIcon)
             .foregroundStyle(.primary)
             .symbolRenderingMode(.monochrome)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(compact ? 15 : 18)
+            .padding(18)
             .background(.background, in: .rect(cornerRadius: 22))
     }
 
@@ -171,14 +140,15 @@ struct SubscriptionPlans: View {
         }
     }
 
-    private var carousel: some View {
+    private func carousel(width: CGFloat, inset: CGFloat) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 12) {
                 ForEach(PreviewPlan.allCases) { item in
                     PlanPass(plan: item)
-                        .containerRelativeFrame(.horizontal)
+                        .frame(width: width)
                         .scrollTransition(.interactive, axis: .horizontal) { [reduceMotion] card, phase in
-                            card.scaleEffect(x: 1, y: reduceMotion || phase.isIdentity ? 1 : 0.92)
+                            card.opacity(inset > 28 && !phase.isIdentity ? 0.52 : 1)
+                                .scaleEffect(x: 1, y: reduceMotion || phase.isIdentity ? 1 : 0.92)
                                 .rotation3DEffect(.degrees(reduceMotion ? 0 : phase.value * -6),
                                                   axis: (x: 0, y: 1, z: 0), perspective: 0)
                         }
@@ -186,6 +156,7 @@ struct SubscriptionPlans: View {
             }
             .scrollTargetLayout()
         }
+        .contentMargins(.horizontal, inset, for: .scrollContent)
         .scrollIndicators(.hidden)
         .defaultScrollAnchor(initialAnchor, for: .initialOffset)
         .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne, anchor: .center))
@@ -193,7 +164,6 @@ struct SubscriptionPlans: View {
         // Keep the selected pass inside the safe area, but let the next
         // pass draw behind the Duo's status column and native back button.
         .scrollClipDisabled()
-        .padding(.horizontal, 28)
         .sensoryFeedback(.selection, trigger: plan)
     }
 
@@ -219,14 +189,13 @@ struct SubscriptionPlans: View {
 
 private struct PlanPass: View {
     let plan: PreviewPlan
-    var compact = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Label("CurbWatch", systemImage: "parkingsign.square.fill")
-                .font(compact ? .subheadline.bold() : .headline)
+                .font(.headline)
             Text(plan.title)
-                .font(.system(size: compact ? 36 : 46, weight: .heavy, design: .rounded))
+                .font(.system(size: 46, weight: .heavy, design: .rounded))
                 .minimumScaleFactor(0.7)
                 .lineLimit(1)
                 .padding(.top, 4)
@@ -244,10 +213,10 @@ private struct PlanPass: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, compact ? 16 : 22)
+        .padding(.horizontal, 22)
         .padding(.top, 22)
         .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, minHeight: compact ? 192 : 214)
+        .frame(maxWidth: .infinity, minHeight: 214)
         .background(ParkingPassArt(plan: plan))
         .clipShape(.rect(cornerRadius: 26))
         .accessibilityElement(children: .ignore)

@@ -96,6 +96,8 @@ def upload(directory, credentials):
     installed = profiles / (profile["UUID"] + ".mobileprovision")
     version, build = os.environ["VERSION"], os.environ["BUILD"]
     archive = directory / "CurbWatch.xcarchive"
+    # An unset optional secret produces a build with monitoring disabled.
+    dsn = os.environ.pop("SENTRY_IOS_DSN", "").strip()
 
     with signing_keychain(directory, certificate, credentials["IOS_DISTRIBUTION_P12_PASSWORD"]):
         with installed.open("xb") as destination:
@@ -121,6 +123,8 @@ def upload(directory, credentials):
                 "PROVISIONING_PROFILE_SPECIFIER=" + profile["UUID"],
                 "MARKETING_VERSION=" + version,
                 "CURRENT_PROJECT_VERSION=" + build,
+                "SENTRY_IOS_DSN=" + dsn,
+                "SENTRY_ENVIRONMENT=production",
             )
             app = archive / "Products/Applications/CurbWatch.app/Info.plist"
             info = plistlib.loads(app.read_bytes())
@@ -130,6 +134,8 @@ def upload(directory, credentials):
                 build,
             ):
                 raise SystemExit("Archive does not match the expected app, version and build.")
+            if info.get("SentryDSN", "") != dsn or (dsn and info.get("SentryEnvironment") != "production"):
+                raise SystemExit("Unexpected Sentry configuration in the archive.")
             key = directory / "AuthKey.p8"
             key.write_text(credentials["ASC_PRIVATE_KEY"])
             run(

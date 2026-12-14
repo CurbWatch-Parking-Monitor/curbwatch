@@ -91,7 +91,7 @@ final class RiskModel {
         location.onUpdate = { [weak self] location in self?.locationChanged(location) }
     }
 
-    private(set) var online = MobileAccount.shared.signedIn && UserDefaults.standard.bool(forKey: "onlineStreets")
+    private(set) var online = AccountSession.shared.signedIn && UserDefaults.standard.bool(forKey: "onlineStreets")
     private(set) var mapRevision = 0
     private(set) var truncated = false
     private var noCoverage = false
@@ -103,6 +103,14 @@ final class RiskModel {
     @ObservationIgnored private var queryCenter: CLLocation?
     @ObservationIgnored private var queriedAt = Date.distantPast
     @ObservationIgnored private var download: Task<Void, Never>?
+
+    func suspendNearby() {
+        guard online else { return }
+        online = false
+        download?.cancel()
+        queryCenter = nil
+        replaceMap(nil)
+    }
 
     func useNearby(_ enabled: Bool) {
         guard online != enabled else { return }
@@ -163,27 +171,40 @@ final class RiskModel {
 
     // MARK: - Loading
 
-    func load() async {
+    @ObservationIgnored private var cityLoad: Task<(CityRiskMap, TicketLocator, CityInsights), Error>?
+
+    /// Warm just the bundled street data while the account form is on screen.
+    /// A fast sign-in and the map share the same read.
+    func prepareCity() async {
         guard city == nil else { return }
-        if online {
-            await resumeParking()
-            return
-        }
+        guard !online else { return }
         let generation = mapRevision
+        let load = cityLoad ?? Task.detached(priority: .userInitiated) {
+            let city = try CityRiskMap.loadBundled()
+            return (city, TicketLocator(city: city), CityInsights(city: city))
+        }
+        cityLoad = load
+        defer { cityLoad = nil }
         do {
-            let (city, locator, insights) = try await Task.detached(priority: .userInitiated) {
-                let city = try CityRiskMap.loadBundled()
-                return (city, TicketLocator(city: city), CityInsights(city: city))
-            }.value
-            guard !online, mapRevision == generation else { return }
+            let (city, locator, insights) = try await load.value
+            guard self.city == nil, !online, mapRevision == generation else { return }
             self.city = city
             cityCode = "us-ny-syracuse"
             self.insights = insights
             ticketLocator = locator
+            didFailToLoad = false
         } catch {
             didFailToLoad = true
+        }
+    }
+
+    func load() async {
+        if online {
+            await resumeParking()
             return
         }
+        await prepareCity()
+        guard !Task.isCancelled, city != nil else { return }
         if let current = location.location { locationChanged(current) }
         await resumeParking()
     }
@@ -203,9 +224,11 @@ final class RiskModel {
             locationChanged(fix)
         }
         guard city != nil, parking.session == nil || parkedBlock != nil else { return }
-        await parking.refreshAlerts {
-            self.parkingReminders()
-        }
+        await refreshParkingAlerts()
+    }
+
+    func refreshParkingAlerts() async {
+        await parking.refreshAlerts { self.parkingReminders() }
     }
 
     // MARK: - What to show
@@ -391,13 +414,13 @@ final class RiskModel {
         parking.leave()
     }
 
-    func setParkingReminders(_ on: Bool) {
-        parking.setRemindersOn(on)
+    func setParkingReminders(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
+        parking.setRemindersOn(on, lead: lead)
         if on { scheduleParkingReminders() }
     }
 
     private func startParking(_ session: ParkingSession) {
-        parking.park(session, city: cityCode, owner: MobileAccount.shared.parkingOwner)
+        parking.park(session, city: cityCode, owner: AccountSession.shared.parkingOwner)
         scheduleParkingReminders()
     }
 
@@ -407,7 +430,9 @@ final class RiskModel {
 
     private func parkingReminders() -> [ParkingReminder] {
         guard let city, let clock, let session = parking.session, let block = parkedBlock else { return [] }
-        return ParkingReminders.make(for: session, block: block, city: city, clock: clock, now: .now)
+        return ParkingReminders.make(
+            for: session, block: block, city: city, clock: clock, now: .now, lead: parking.reminderLead
+        )
     }
 
     // MARK: - Actions

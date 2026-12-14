@@ -53,6 +53,23 @@ import Testing
         #expect(reopened.tickets(for: plate.id).isEmpty)
     }
 
+    @Test func plateThemeIsReversibleAndLocalToOneVehicle() async throws {
+        let store = makeStore()
+        let car = try await addCar(store, state: PlateState(code: "VA"))
+        let other = try await addCar(store, plate: "SECOND", tickets: [])
+        let tickets = store.tickets(for: car.id)
+        #expect(car.plateTheme == .standard)
+
+        store.setPlateTheme(.virginia, for: car.id)
+        let reopened = makeStore()
+        #expect(reopened.vehicle(car.id)?.plateTheme == .virginia)
+        #expect(reopened.vehicle(other.id) == other)
+        #expect(reopened.tickets(for: car.id) == tickets)
+
+        reopened.setPlateTheme(.standard, for: car.id)
+        #expect(makeStore().vehicle(car.id) == car)
+    }
+
     @Test func writesSortedKeysUnderTheVehiclesFolder() async throws {
         let store = makeStore()
         try await addCar(store)
@@ -95,7 +112,7 @@ import Testing
           "futureField": {"anything": [1, 2, 3]},
           "entries": [
             {
-              "vehicle": {"id": "5F7A1C3E-0000-4000-8000-000000000001", "plate": "old-123", "state": "ZZ", "kind": "truck", "color": "blue"},
+              "vehicle": {"id": "5F7A1C3E-0000-4000-8000-000000000001", "plate": "old-123", "state": "ZZ", "kind": "truck", "plateTheme": "future", "color": "blue"},
               "tickets": [
                 {"number": " T1 ", "firstSeenAt": 700000000, "fineCents": 2500, "statusID": 19, "photo": "x"},
                 {"violation": "no number"},
@@ -114,10 +131,12 @@ import Testing
         #expect(store.vehicles.map(\.plate) == ["OLD123", "PLATE2"])
         let old = try #require(store.vehicle(withPlate: "OLD123"))
         #expect(old.state == nil)
+        #expect(old.plateTheme == .standard)
         #expect(old.kind == .car)
         #expect(old.addedAt == .distantPast)
         let plate = try #require(store.vehicle(withPlate: "PLATE2"))
         #expect(plate.kind == .plate)
+        #expect(plate.plateTheme == .standard)
         #expect(plate.state?.code == "NJ")
         let tickets = store.tickets(for: old.id)
         #expect(Set(tickets.map(\.id)) == ["T1", "T2"])
@@ -498,16 +517,17 @@ import Testing
         return VehicleStore(fileURL: Support.temporaryFile(), portal: portal, now: { clock.now })
     }
 
-    @Test func plateOnlyDefaultsToNewYork() {
-        let draft = VehicleDraft()
-        #expect(draft.state == nil)
-        draft.kind = .plate
+    @Test func newVehicleStartsInNewYorkAndAcceptsAnOptionalName() async throws {
+        let store = makeStore()
+        let draft = VehicleDraft(plate: "CAR123")
         #expect(draft.state == .newYork)
         draft.state = PlateState(code: "PA")
-        draft.kind = .car
-        draft.kind = .plate
-        #expect(draft.state?.code == "PA")
-        #expect(VehicleDraft(kind: .plate).state == .newYork)
+        draft.nickname = "  Mustang  "
+        await portal.then("CAR123", .success([Support.ticket("A1")]))
+        await draft.runCheck(in: store)
+        let saved = try draft.save(in: store)
+        #expect(saved.displayName == "Mustang")
+        #expect(saved.state?.code == "PA")
     }
 
     @Test func editingThePlateThrowsAwayTheCheck() async throws {
@@ -624,11 +644,12 @@ import Testing
         #expect(!draft.canSave)
     }
 
-    @Test func signedInSaveMonitorsBothKindsAndRetriesWithoutAnotherLookup() async throws {
-        for kind in Vehicle.Kind.allCases {
+    @Test func signedInSaveMonitorsNamedAndUnnamedVehiclesAndRetriesWithoutAnotherLookup() async throws {
+        for nickname in ["", "Mustang"] {
             let store = makeStore()
             await portal.always("TEST123", .success([]))
-            let draft = VehicleDraft(kind: kind, plate: "test-123")
+            let draft = VehicleDraft(plate: "test-123")
+            draft.nickname = nickname
             draft.state = PlateState(code: "PA")
             draft.licenseType = "COM"
             await draft.runCheck(in: store)
@@ -660,15 +681,15 @@ import Testing
         }
     }
 
-    @Test func savesThroughTheStore() async throws {
+    @Test func unnamedVehicleUsesPlateForDisplay() async throws {
         let store = makeStore()
         await portal.always("TEST123", .success([Support.ticket("A1")]))
-        let draft = VehicleDraft(kind: .plate, plate: "test-123")
-        draft.nickname = "Ignored for a plate-only record"
+        let draft = VehicleDraft(plate: "test-123")
         await draft.runCheck(in: store)
         #expect(draft.canSave)
         let saved = try draft.save(in: store)
-        #expect(saved.kind == .plate)
+        #expect(saved.kind == .car)
+        #expect(saved.displayName == "TEST123")
         #expect(saved.nickname == nil)
         #expect(saved.state == .newYork)
         #expect(store.tickets(for: saved.id).map(\.id) == ["A1"])

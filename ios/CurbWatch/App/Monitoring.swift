@@ -72,9 +72,10 @@ enum Monitoring {
         }
     }
 
-    static func send(_ request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
+    static func send(_ request: URLRequest, using session: URLSession,
+                     delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (Data, URLResponse) {
         guard SentrySDK.isEnabled, request.url?.host == MobileAPI.base.host,
-              request.url?.scheme == "https" else { return try await session.data(for: request) }
+              request.url?.scheme == "https" else { return try await session.data(for: request, delegate: delegate) }
 
         // Group requests by operation without collecting URLs, bodies or account IDs.
         var traced = request
@@ -82,7 +83,7 @@ enum Monitoring {
         traced.setValue(span.toTraceHeader().value(), forHTTPHeaderField: "sentry-trace")
         traced.setValue(span.baggageHttpHeader(), forHTTPHeaderField: "baggage")
         do {
-            let result = try await session.data(for: traced)
+            let result = try await session.data(for: traced, delegate: delegate)
             let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
             span.setData(value: status, key: "http.response.status_code")
             await APIMetrics.response(status: status)

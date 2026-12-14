@@ -1,0 +1,2 @@
+// Optional private build settings for Run and Archive. See README.md.
+#include? "Monitoring.local.xcconfig"

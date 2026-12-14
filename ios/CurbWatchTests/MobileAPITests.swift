@@ -10,9 +10,11 @@ import Testing
 
     @Test func accountContract() throws {
         let body = #"{"token":"test","expires_at":"2027-01-12T18:00:00Z","user":{"id":1,"first_name":"A","last_name":"B","email":"a@example.invalid"}}"#
-        let account = try JSONDecoder().decode(AccountResponse.self, from: Data(body.utf8))
-        #expect(account.user.first_name == "A")
-        #expect(account.user.last_name == "B")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let account = try decoder.decode(AccountGrant.self, from: Data(body.utf8))
+        #expect(account.user.firstName == "A")
+        #expect(account.user.lastName == "B")
         #expect(account.token == "test")
         #expect(MobileAPI.base.appendingPathComponent("auth/login/").absoluteString == "https://api.curbwatch.io/api/v1/auth/login/")
     }

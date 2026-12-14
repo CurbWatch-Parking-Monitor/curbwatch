@@ -12,6 +12,9 @@ from django.utils import timezone
 
 from .archive import synchronize
 from .delivery import flush_deliveries, queue_event
+from .developer import checks as manual
+from .developer import hooks
+from .developer.queries import ticket_data
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
@@ -50,6 +53,7 @@ def dispatch(self):
     expire_runs(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
+    manual.maintain(now)
     imports = checks = 0
     if settings.SYNC_PUBLIC:
         imports = enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
@@ -62,6 +66,7 @@ def dispatch(self):
 
 
 def reconcile(vehicle, rows):
+    result = {"new": 0, "changed": 0, "changes": [], "truncated": False}
     for row in rows:
         number = row["ticket_number"]
         ticket, created = Ticket.objects.get_or_create(
@@ -70,23 +75,41 @@ def reconcile(vehicle, rows):
         status_changed = any(
             ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
         )
+        balance_event = ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
             if ticket.details == row:
                 continue
             ticket.details = row
             ticket.save()
         item = Notification.objects.create(ticket=ticket, event="new" if created else "changed")
+        result["new" if created else "changed"] += 1
+        if len(result["changes"]) < 50:
+            result["changes"].append(ticket)
+        else:
+            result["truncated"] = True
+        if vehicle.last_success:
+            if created:
+                hooks.emit(vehicle, "ticket.created", ticket.public_id)
+            else:
+                if status_changed:
+                    hooks.emit(vehicle, "ticket.status_changed", ticket.public_id)
+                if balance_event:
+                    hooks.emit(vehicle, "ticket.balance_changed", ticket.public_id)
         # Initial lookup establishes a baseline, not a burst of historical alerts.
         if vehicle.last_success and (created or status_changed):
             queue_event(
                 vehicle.user, "new_ticket" if created else "ticket_status", notification=item
             )
+    return result
 
 
 @shared_task(base=MonitoredTask, bind=True)
 def refresh(self, queue, pk, claim):
     self.outcome(State.SKIPPED, "Disabled, inactive or superseded")
     importing = queue == "imports"
+    requested = queue == "developer"
+    if requested and not manual.begin(claim):
+        return
     model = City if importing else Vehicle
     query = model.objects.filter(pk=pk, lease=claim)
     if importing and not settings.SYNC_PUBLIC:
@@ -115,12 +138,30 @@ def refresh(self, queue, pk, claim):
             current = query.select_for_update(of=("self",)).first()
             if not current:
                 return
-            reconcile(current, rows)
+            result = reconcile(current, rows)
             now = timezone.now()
             interval = timedelta(hours=1)
             query.update(lease=None, last_success=now, next_check=now + interval, failures=0)
+            if requested:
+                from .developer.contracts import TicketInfo
+
+                result["changes"] = [
+                    TicketInfo(**ticket_data(t)).model_dump(mode="json") for t in result["changes"]
+                ]
+                result.update(
+                    last_success=now.isoformat(),
+                    source_updated_at=None,
+                )
+                manual.finish(claim, "succeeded", result)
+        manual.observe(target.city_id, True)
         self.outcome(State.SUCCESS, f"Checked {len(rows)} tickets")
     except Exception as exc:
+        if not importing:
+            manual.observe(target.city_id, False)
+        if requested:
+            manual.finish(claim, "failed")
+            self.outcome(State.FAILED, "On-demand check failed", exc)
+            return
         delay = min(60, 2 ** min(6, target.failures + 1))
         updated = query.update(
             lease=None,
@@ -131,6 +172,11 @@ def refresh(self, queue, pk, claim):
             self.outcome(State.RETRY, f"Retry in {delay} min", exc)
         # Remote payloads may include identifiers. Log only the exception type.
         log.error("%s job failed (%s), retry in %d min", queue, type(exc).__name__, delay)
+
+
+@shared_task(base=MonitoredTask)
+def developer_delivery():
+    hooks.flush()
 
 
 @shared_task(base=MonitoredTask)

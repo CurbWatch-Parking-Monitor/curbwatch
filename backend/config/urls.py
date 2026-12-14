@@ -1,10 +1,14 @@
+from django.conf import settings
 from django.contrib import admin
 from django.db import connection
 from django.http import JsonResponse
 from django.urls import include, path
+from django.views.generic import TemplateView
 from drf_spectacular.views import SpectacularAPIView
 
 from core import accounts, devices, nearby, private, public, recovery, site
+from core.developer.operations import OPS
+from core.developer.profile import Profile as DeveloperProfile
 
 
 def health(request):
@@ -37,6 +41,21 @@ api = [
     path("notifications/<int:pk>/read/", private.ReadNotification.as_view()),
 ]
 urlpatterns = [
+    path("api/v1/web/profile/api-key/", DeveloperProfile.as_view()),
+    path("api/public/v1/", include("core.developer.rest")),
+    path("docs/", TemplateView.as_view(template_name="developer/reference.html")),
+    path(
+        "docs/integrations/",
+        TemplateView.as_view(
+            template_name="developer/guide.html",
+            extra_context={
+                "origin": settings.API_ORIGIN,
+                "mcp": settings.MCP_ORIGIN,
+                "web": settings.WEB_ORIGIN,
+                "operations": OPS,
+            },
+        ),
+    ),
     path("site-config.json", site.browser_config),
     path("admin/", admin.site.urls),
     path("health/", health),

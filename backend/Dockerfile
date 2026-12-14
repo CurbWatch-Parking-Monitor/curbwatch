@@ -4,6 +4,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgdal36 ca-ce
 WORKDIR /app
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && pip check
+ADD --checksum=sha256:89780de007c6cc852d912f8a00be62e6084d8e88a11272b10b2c1020e9ade549 https://registry.npmjs.org/@scalar/api-reference/-/api-reference-1.88.0.tgz /tmp/scalar.tgz
+RUN mkdir -p core/static/scalar && tar xzf /tmp/scalar.tgz -C core/static/scalar --strip-components=3 package/dist/browser/standalone.js && \
+    tar xOf /tmp/scalar.tgz package/LICENSE > core/static/scalar/LICENSE.txt && rm /tmp/scalar.tgz
 COPY backend/ .
 COPY landing/ /landing/
 COPY ios/CurbWatch/Resources/syracuse-risk.json /seed/syracuse.json

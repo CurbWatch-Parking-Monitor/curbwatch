@@ -1,0 +1,330 @@
+@if (error) {
+  <p class="error" role="alert">{{ error }}</p>
+}
+@if (busy) {
+  <p role="status">Updating access…</p>
+}
+@if (data; as d) {
+  <section class="limits">
+    <div class="line">
+      <strong>{{ d.usage.plan }} plan</strong
+      ><small>{{ d.usage.requests_per_second }} req/s · REST and MCP</small>
+    </div>
+    <div class="numbers">
+      <div>
+        <b>{{ d.usage.reads.remaining }} / {{ d.usage.reads.limit }}</b
+        ><small>Reads left</small>
+      </div>
+      <div>
+        <b>{{ d.usage.checks.remaining }} / {{ d.usage.checks.limit }}</b
+        ><small>Fresh checks left</small>
+      </div>
+    </div>
+    <small
+      >Resets {{ d.usage.reset_at | date: "MMM d, y, HH:mm" : "UTC" }} UTC
+      @if (d.usage.checks.pending) {
+        · {{ d.usage.checks.pending }} pending
+      }
+    </small>
+  </section>
+  @if (d.secret || d.signing_secret; as secret) {
+    <section class="notice list" role="status">
+      <h2>{{ d.secret ? "Your new API key" : "Webhook signing secret" }}</h2>
+      <p>Save this secret now. You can only see it once.</p>
+      <code>{{ secret }}</code>
+      <div class="pair">
+        <button class="primary" (click)="copy(secret)">Copy</button>
+        <button
+          class="soft"
+          (click)="
+            d.secret = undefined; d.signing_secret = undefined; note = ''
+          "
+        >
+          Done
+        </button>
+      </div>
+    </section>
+  }
+  @if (note) {
+    <p role="status">{{ note }}</p>
+  }
+  @if (d.consent; as client) {
+    <section class="notice list">
+      <h2>Connect {{ client.label }}?</h2>
+      <p>
+        The agent will return to <strong>{{ client.host }}</strong>. Only
+        continue if you recognize this destination.
+      </p>
+      @if (d.key) {
+        <p class="fine">
+          Choose what to share. The agent can always see usage, cities and
+          service status.
+        </p>
+        @for (scope of client.scopes; track scope) {
+          @if (d.key.scopes.includes(scope)) {
+            <label class="row"
+              >{{ labels[scope]
+              }}<input
+                type="checkbox"
+                [checked]="grant.includes(scope)"
+                (change)="toggle(grant, scope)"
+            /></label>
+          }
+        }
+        @if (grant.includes("checks:run")) {
+          <p>
+            Each successful refresh uses one check, updates saved history and
+            may trigger alerts.
+          </p>
+        }
+        @for (v of keyCars; track v.id) {
+          <label class="row"
+            >{{ v.state }} {{ v.plate }} · {{ v.city_id
+            }}<input
+              type="checkbox"
+              [checked]="grantCars.includes(v.id)"
+              (change)="toggle(grantCars, v.id)"
+          /></label>
+        }
+        <div class="pair">
+          <button
+            class="soft"
+            [disabled]="busy"
+            (click)="change('deny', { nonce })"
+          >
+            Deny
+          </button>
+          <button
+            class="primary"
+            [disabled]="busy"
+            (click)="
+              change('connect', { nonce, scopes: grant, vehicles: grantCars })
+            "
+          >
+            Allow
+          </button>
+        </div>
+      } @else {
+        <p>Create a key below to connect this agent.</p>
+      }
+    </section>
+  }
+  <div class="line">
+    <a [href]="d.docs" target="_blank" rel="noreferrer">API reference ↗</a>
+    <button class="blue" [disabled]="busy" (click)="refresh()">
+      Refresh usage
+    </button>
+  </div>
+  @if (editing) {
+    <section class="list">
+      <h2>{{ d.key ? "Replace API key" : "Create an API key" }}</h2>
+      <p>Choose what your integration can do. Keep your key private.</p>
+      <fieldset [disabled]="busy">
+        @for (scope of d.scopes; track scope) {
+          <label class="row"
+            >{{ labels[scope]
+            }}<input
+              type="checkbox"
+              [checked]="selected.includes(scope)"
+              (change)="toggle(selected, scope)"
+          /></label>
+        }
+      </fieldset>
+      @if (selected.includes("checks:run")) {
+        <p class="fine">
+          A fresh check updates ticket history and may send alerts.
+        </p>
+      }
+      @if (selected.length > (selected.includes("activity:read") ? 1 : 0)) {
+        <h3>Share enrolled vehicles</h3>
+        @for (v of d.vehicles; track v.id) {
+          <label class="row"
+            >{{ v.state }} {{ v.plate }} · {{ v.city_id
+            }}<input
+              type="checkbox"
+              [checked]="cars.includes(v.id)"
+              (change)="toggle(cars, v.id)"
+          /></label>
+        } @empty {
+          <p>Enroll a vehicle in Ticket monitoring to share it here.</p>
+        }
+      }
+      <label
+        >Current password<input
+          type="password"
+          autocomplete="current-password"
+          [(ngModel)]="password"
+      /></label>
+      <button
+        class="primary"
+        [disabled]="busy || !password || !selected.length"
+        (click)="save()"
+      >
+        {{ d.key ? "Replace key" : "Create key" }}
+      </button>
+      @if (d.key) {
+        <button class="soft" (click)="editing = false; password = ''">
+          Cancel
+        </button>
+      }
+    </section>
+  } @else if (d.key; as key) {
+    <section class="list">
+      <div class="line">
+        <h2>{{ key.prefix }}…</h2>
+        <small>Created {{ key.created | date: "mediumDate" }}</small>
+      </div>
+      <p>{{ key.scopes.join(" · ") }}</p>
+      <small>Last used {{ (key.last_used | date: "medium") || "—" }}</small>
+      @for (v of keyCars; track v.id) {
+        <small
+          >{{ v.state }} {{ v.plate }} · {{ v.city_id
+          }}<code>{{ v.id }}</code></small
+        >
+      }
+      <div class="pair">
+        <button class="soft" (click)="replace()">Replace</button
+        ><button
+          class="soft danger"
+          [disabled]="busy"
+          (click)="change('revoke')"
+        >
+          Revoke
+        </button>
+      </div>
+    </section>
+    <details>
+      <summary>Connected agents ({{ d.agents.length }})</summary>
+      <div class="list">
+        <p>
+          Use this MCP server URL in your agent. Approve access here without
+          sharing your API key.
+        </p>
+        <code>{{ d.mcp }}</code><button class="soft" (click)="copy(d.mcp)">
+          Copy MCP URL
+        </button>
+        @for (agent of d.agents; track agent.id) {
+          <article>
+            <strong>{{ agent.label }}</strong>
+            <p>
+              {{ agent.scopes.join(" · ") || "Usage, cities and status only" }}
+            </p>
+            <small>{{ vehicleNames(agent.vehicles) }}</small>
+            <button
+              class="danger row"
+              (click)="change('disconnect', { id: agent.id })"
+            >
+              Disconnect
+            </button>
+          </article>
+        }
+      </div>
+    </details>
+    <details>
+      <summary>Webhooks ({{ d.hooks.length }})</summary>
+      <div class="list">
+        <a [href]="d.docs + 'integrations/'" target="_blank" rel="noreferrer"
+          >Verification and signing guide ↗</a
+        >
+        @for (h of d.hooks; track h.id) {
+          <article class="list">
+            <strong>{{ h.destination }}</strong>
+            <p>
+              {{
+                h.paused
+                  ? "Paused"
+                  : h.verified
+                    ? "Verified"
+                    : "Awaiting verification"
+              }}
+            </p>
+            <small>{{ h.events.join(" · ") }}</small>
+            <small>{{ vehicleNames(h.vehicles) }}</small>
+            <div class="pair">
+              <button
+                class="soft"
+                (click)="change(h.paused ? 'resume' : 'pause', { id: h.id })"
+              >
+                {{ h.paused ? "Resume" : "Pause" }}
+              </button>
+              <button
+                class="soft"
+                [disabled]="h.paused"
+                (click)="change(h.verified ? 'test' : 'verify', { id: h.id })"
+              >
+                {{ h.verified ? "Send test" : "Verify" }}
+              </button>
+            </div>
+            <div class="line">
+              <button class="blue" (click)="change('rotate', { id: h.id })">
+                Rotate secret
+              </button>
+              <button class="danger" (click)="change('remove', { id: h.id })">
+                Remove
+              </button>
+            </div>
+            <h3>Recent deliveries</h3>
+            @for (entry of h.history; track $index) {
+              <small
+                >{{ entry.created | date: "short" }} · {{ entry.event }} ·
+                {{ entry.state }} {{ entry.status }} ({{
+                  entry.attempts
+                }}
+                attempts)</small
+              >
+            }
+          </article>
+        }
+        @if (d.hooks.length < d.usage.webhook_destinations) {
+          @if (allowedEvents.length && keyCars.length) {
+            <label
+              >HTTPS destination<input
+                type="url"
+                placeholder="https://example.org/events"
+                [(ngModel)]="destination"
+            /></label>
+            <p class="fine">
+              Respond to the verification request with the challenge text.
+            </p>
+            @for (e of allowedEvents; track e) {
+              <label class="row"
+                >{{ e
+                }}<input
+                  type="checkbox"
+                  [checked]="events.includes(e)"
+                  (change)="toggle(events, e)"
+              /></label>
+            }
+            @for (v of keyCars; track v.id) {
+              <label class="row"
+                >{{ v.state }} {{ v.plate }} · {{ v.city_id
+                }}<input
+                  type="checkbox"
+                  [checked]="hookCars.includes(v.id)"
+                  (change)="toggle(hookCars, v.id)"
+              /></label>
+            }
+            <button
+              class="primary"
+              [disabled]="
+                busy || !destination || !hookCars.length || !events.length
+              "
+              (click)="
+                change('subscribe', { destination, events, vehicles: hookCars })
+              "
+            >
+              Add destination
+            </button>
+          } @else {
+            <p>
+              Enable ticket or check permissions for an enrolled vehicle to
+              receive events.
+            </p>
+          }
+        }
+      </div>
+    </details>
+  }
+} @else if (!busy) {
+  <button class="soft" (click)="refresh()">Try again</button>
+}

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CurbWatch integrations</title>
+<style>
+:root{color-scheme:light dark;font:17px/1.6 system-ui}
+main{max-width:48rem;margin:4rem auto;padding:0 1rem}
+h1,h2{line-height:1.2;letter-spacing:-.03em}
+h2{margin-top:2em}
+code,pre{font: .88rem/1.65 monospace}
+pre{background:color-mix(in srgb,currentColor 6%,transparent);overflow:auto;padding:1em;border-radius:.75em}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+td,th{padding:.6rem;text-align:left;vertical-align:top;border-bottom:1px solid #8886;overflow-wrap:anywhere}
+@media(max-width:36rem){td,th{padding:.35rem}table{table-layout:fixed}}
+</style>
+</head>
+<body><main>
+<a href="/docs/">← API reference</a>
+<h1>Connect to CurbWatch</h1>
+<p>Open <a href="{{ web }}/#settings/developer">Profile → API access</a> on the web to create a key. Grant only the permissions and vehicles you need. Save the secret when shown. Keep it in a server-side secret store. Replacing or revoking it disconnects agents and stops webhooks.</p>
+<h2>Try a free request</h2>
+<pre>curl -H "X-API-Key: $CURBWATCH_KEY" {{ origin }}/api/public/v1/usage/</pre>
+<p>Free accounts get 100 reads and five fresh checks each UTC calendar month. Leave at least one second between calls across clients, even for usage, status, city listings and polling. These four operations have no monthly cost. Each list page is one read. Follow <code>next_page</code> until null.</p>
+<p>On HTTP 429, check <code>code</code> and wait for <code>Retry-After</code> seconds. For <code>monthly_quota_exceeded</code>, inspect <code>bucket</code> and <code>reset_at</code>. The other allowance remains available.</p>
+<p>Successful responses include <code>X-Reads-Remaining</code>, <code>X-Checks-Remaining</code> and <code>X-Quota-Reset</code>. A rejected request uses no monthly allowance. A successful search with no matches costs one read.</p>
+<h2>Connect an agent</h2>
+<p>Enter <code>{{ mcp }}/mcp</code> in a Streamable HTTP client supporting OAuth with PKCE and dynamic registration. Approve the client and its callback in your browser. Never paste the API key into a conversation. Use <code>get_usage</code> first. For a read-only parking assistant, enable <code>activity:read</code> and try <code>compare_activity</code>. Each REST operation ID in the reference is also the tool name.</p>
+<p>Grant <code>checks:run</code> separately if the agent should request fresh checks. Confirm the vehicle and cost first. Use saved history for ordinary questions. City activity is historical and a missing ticket does not establish payment. Disconnect clients under Connected agents.</p>
+<table>
+<thead><tr><th>Tool</th><th>Required permissions</th><th>Monthly cost</th></tr></thead>
+<tbody>
+{% for name, op in operations.items %}
+<tr><td><code>{{ name }}</code></td><td>{{ op.scopes|join:", "|default:"Any active key or agent" }}</td><td>{% if op.cost == "free" %}Free{% elif op.cost == "check" %}Reserve 1 check{% else %}1 read{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+<h2>Compare nearby blocks</h2>
+<p>Pass coordinates, an offset-aware start time and 1–24 hours. For example, use these arguments with <code>compare_activity</code> or send them as JSON to <code>POST /api/public/v1/activity/compare/</code>.</p>
+<pre>{"latitude":43.0416,"longitude":-76.13555,
+ "start":"2026-12-15T10:00:00-05:00","hours":4}</pre>
+<p>One lookup searches within 150 m. A comparison returns up to five nearby blocks in the same city within 500 m. The <code>chance</code> field is the fraction of comparable weekdays with at least one recorded ticket in the time window. Null means insufficient data. A measured zero means no recorded tickets in that window. Always follow the posted signs.</p>
+<h2>Refresh an enrolled vehicle</h2>
+<pre>curl -i -X POST -H "X-API-Key: $CURBWATCH_KEY" \
+  -H "Idempotency-Key: $REQUEST_UUID" \
+  "{{ origin }}/api/public/v1/vehicles/$VEHICLE_ID/checks/"</pre>
+<p>Retry with the same unique request ID for 24 hours. For MCP pass <code>idempotency_key</code>. A new request reserves one check. Wait the suggested interval and GET the returned <code>Location</code> with the same key, or use <code>get_check</code>. Stop when <code>finished</code> is set. Success consumes the reservation even when no tickets are found. Unchanged publications and failed or cancelled checks release it. Results expire after 24 hours. Allow ten minutes between new requests per vehicle.</p>
+<pre>curl -H "X-API-Key: $CURBWATCH_KEY" \
+  "{{ origin }}/api/public/v1/checks/$CHECK_ID/"</pre>
+<p>Syracuse matches by plate number alone. Check <code>list_cities</code> for enabled providers. When a provider publishes dated updates, compare <code>last_success</code> with <code>source_updated_at</code>. Check the <code>stale</code> and <code>complete</code> fields before interpreting a total. Money amounts are in cents. Null means unknown.</p>
+<h2>Receive changes</h2>
+<p>Choose a public HTTPS endpoint, vehicles and events in Webhooks. For <code>webhook.verify</code>, return the exact challenge string as plain text. Save the signing secret, then send a test. Verify every event before processing. A Python receiver can use the following check with the original body bytes and case-insensitive request headers.</p>
+<pre>import base64, hashlib, hmac, time
+
+def valid(headers, body, secret):
+    event = headers["webhook-id"]
+    stamp = headers["webhook-timestamp"]
+    if abs(time.time() - int(stamp)) &gt; 300:
+        return False
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    message = f"{event}.{stamp}.".encode() + body
+    mac = hmac.digest(key, message, hashlib.sha256)
+    expected = "v1," + base64.b64encode(mac).decode()
+    return hmac.compare_digest(expected, headers["webhook-signature"])</pre>
+<p>Reject missing or malformed headers. Deduplicate by event ID before applying changes. Acknowledge promptly with 2xx. Deliveries can arrive out of order. Temporary errors retry with backoff up to six attempts. Delivery history is available for seven days. Events contain IDs, so fetch the current record if needed. Those reads count toward the allowance.</p>
+</main></body></html>

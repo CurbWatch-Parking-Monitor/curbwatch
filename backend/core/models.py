@@ -143,6 +143,7 @@ class Vehicle(Refreshable):
 
 
 class Ticket(models.Model):
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE)
     number = models.CharField(max_length=80)
     details = models.JSONField()
@@ -271,3 +272,6 @@ class TaskRun(models.Model):
 
     def __str__(self):
         return f"{self.task} ({self.task_id})"
+
+
+from .developer import models as developer_models  # noqa: E402,F401

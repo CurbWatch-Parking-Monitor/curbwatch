@@ -20,11 +20,12 @@ import {
   message,
 } from "./store";
 import { Icon } from "./icons";
+import { Developer } from "./developer";
 import { states, services } from "./garage";
 import { City, SYR, DC, NYC, places, money } from "./risk.ts";
 @Component({
   selector: "cw-settings",
-  imports: [FormsModule, DatePipe, Icon],
+  imports: [FormsModule, DatePipe, Icon, Developer],
   templateUrl: "./settings.html",
   changeDetection: ChangeDetectionStrategy.Default,
 })
@@ -40,6 +41,7 @@ export class Settings {
   store = inject(Store);
   pages: Record<string, string> = {
     home: "Settings",
+    developer: "API access",
     account: "Account",
     profile: "Profile",
     monitor: "Ticket monitoring",
@@ -180,6 +182,11 @@ export class Settings {
         else body["code"] = this.confirmCode;
       }
       await this.store.auth(m, body);
+      if (
+        this.store.user &&
+        /^#settings\/developer(?:\/[\w-]{43})?$/.test(location.hash)
+      )
+        this.show("developer");
       if (this.store.user && location.hash === "#settings/inbox")
         setTimeout(() => this.show("inbox"));
       this.mode(m === "password-reset" ? "password-reset/confirm" : "login");

@@ -66,7 +66,7 @@ def configure_sentry():
             CeleryIntegration(
                 monitor_beat_tasks=production,
                 # Sentry Crons requires whole minutes. Delivery runs every five seconds.
-                exclude_beat_tasks=["^deliver$"],
+                exclude_beat_tasks=["^deliver$", "^developer-delivery$"],
             ),
             LoggingIntegration(level=logging.WARNING, breadcrumb_level=None),
         ],

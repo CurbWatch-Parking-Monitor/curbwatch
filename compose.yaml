@@ -11,6 +11,15 @@ x-app: &app
     APNS_ENABLED: ${APNS_ENABLED:-false}
     FCM_ENABLED: ${FCM_ENABLED:-false}
     WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+    API_ORIGIN: ${API_ORIGIN:-https://api.curbwatch.io}
+    MCP_ORIGIN: ${MCP_ORIGIN:-${API_ORIGIN:-https://api.curbwatch.io}}
+    WEB_ORIGIN: ${WEB_ORIGIN:-https://app.curbwatch.io}
+    DEVELOPER_API: ${DEVELOPER_API:-true}
+    DEVELOPER_MCP: ${DEVELOPER_MCP:-true}
+    DEVELOPER_CHECKS: ${DEVELOPER_CHECKS:-true}
+    DEVELOPER_CHECK_CITIES: "${DEVELOPER_CHECK_CITIES-*}"
+    DEVELOPER_DAILY_CHECKS: ${DEVELOPER_DAILY_CHECKS:-100}
+    DEVELOPER_HOOKS: ${DEVELOPER_HOOKS:-true}
     SECRET_KEY: ${SECRET_KEY:?Run python3 backend/bootstrap.py}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
     DB_PASSWORD: ${DB_PASSWORD:?}
@@ -104,6 +113,21 @@ services:
       interval: 10s
       timeout: 4s
       retries: 5
+  mcp:
+    <<: *app
+    environment:
+      <<: *app-env
+      FORWARDED_ALLOW_IPS: ${MCP_TRUSTED_PROXIES:-127.0.0.1}
+    command: ["uvicorn", "core.developer.server:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+    ports: ["127.0.0.1:${MCP_PORT:-8087}:8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8001), timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  webhooks:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "-Q", "webhooks", "-c", "1", "-l", "INFO"]
   imports:
     <<: *app
     command: ["celery", "-A", "config", "worker", "-Q", "imports", "-c", "1", "-l", "INFO"]

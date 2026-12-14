@@ -92,12 +92,15 @@ class ConfirmReset(ResetView):
 
 def replace_password(user, new_password):
     """Both callers hold the user row lock until revocation and notification commit."""
+    from .developer.profile import revoke
+
     try:
         validate_password(new_password, user=user)
     except ValidationError as exc:
         raise serializers.ValidationError({"new_password": exc.messages}) from exc
     user.set_password(new_password)
     user.save(update_fields=["password"])
+    revoke(user)
     PasswordChallenge.objects.filter(user=user).delete()
     Session.objects.filter(user=user).delete()
     queue_event(user, "password_changed")

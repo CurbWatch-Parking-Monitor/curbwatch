@@ -14,6 +14,8 @@ Bootstrap refuses to overwrite an existing .env. Protect this file and back it u
 
 The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and seeds Syracuse from the bundled iOS map only if the city is missing. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
 
+The [public API and MCP guide](DEVELOPERS.md) covers web-only access management, the developer OpenAPI contract, plan limits, reverse proxy routes and webhooks.
+
 ## Public website
 
 WhiteNoise serves the public landing page at `/`, the privacy policy at `/privacy/` and the terms at `/terms/` without a sign-in or database query. After starting Compose, open [the local site](http://127.0.0.1:8086/). Only put public assets in `landing/`. When adding a file, include it in `backend/Dockerfile.dockerignore` and rebuild the image.
@@ -34,7 +36,7 @@ All traces are sampled. The site reports JavaScript errors, page performance and
 
 ## Server setup
 
-- Only the API binds to the host at 127.0.0.1 on PORT (default 8086). Add your hostname to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.
+- The API, MCP and optional web app bind to loopback on PORT (8086), MCP_PORT (8087) and WEB_PORT (8088). Add the API and web hostnames to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.
 - Put a TLS reverse proxy on the same host. Forward Host and overwrite X-Forwarded-Proto and X-Forwarded-For with the actual scheme and client address. The API expects one trusted proxy. Redirect HTTP to HTTPS, apply request limits at the proxy, and keep authorization headers and request bodies out of logs.
 - Create a staff account with `docker compose exec api python manage.py createsuperuser`. Use /admin/ over HTTPS for account administration and operations. Restrict admin access to trusted operators.
 - See the [mobile API](API.md) and the generated schema at /api/schema/. Signup works immediately. Before public launch plan for email verification, account removal and the disclosures for location retention and third-party lookups.

@@ -4,6 +4,9 @@ x-app: &app
   pull_policy: never
   restart: unless-stopped
   environment: &app-env
+    SENTRY_DSN: ${SENTRY_DSN:-}
+    SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-development}
+    SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     MAIL_ENABLED: ${MAIL_ENABLED:-false}
     APNS_ENABLED: ${APNS_ENABLED:-false}
     FCM_ENABLED: ${FCM_ENABLED:-false}

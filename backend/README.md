@@ -132,3 +132,24 @@ docker compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api pytho
 Run `sh backend/test.sh` with .env present. It builds a random isolated Compose project, checks migrations and OpenAPI, exercises the bundled seed, runs Django tests on a temporary database and removes the test project's volumes. Its test override uses the database administrator only to provision the disposable test database. Never use the test override to serve the API. Public downloads and plate searches are disabled during tests.
 
 Python dependencies are locked in requirements.txt. Change requirements.in and run the uv compile command in the lockfile header to refresh it. Lint and format with `ruff check backend` and `ruff format --check backend`. Keep Rust optional until profiling identifies a CPU bottleneck.
+
+## Sentry monitoring
+
+Set `SENTRY_DSN` to the **curbwatch-backend** client key in the ignored root `.env`
+or inject it through the server environment. Leave it empty to disable reporting.
+Compose passes it to Django, workers and Beat. The isolated test script disables reporting.
+
+Local runs default to **development**. Only set `SENTRY_ENVIRONMENT=production` in
+the deployment environment. Set `SENTRY_RELEASE` there to the deployed version,
+for example `curbwatch-backend@<git-sha>`. Recreate the services after changing these values.
+Keep the backend DSN separate from mobile and never put an upload token in the app containers.
+
+Sentry captures unhandled errors, traces, profiles during traces, warning and error logs
+from worker code, HTTP response counts by status and job counts by task and outcome.
+Development samples all traces and profiling sessions. Production samples 10% of each.
+Request bodies, headers, cookies, query parameters, local variables and task arguments
+are excluded. Production exception messages are filtered. Keep personal data out of logs.
+
+Production Beat check-ins create monitors for `dispatch` and `archive-partitions`
+when scheduled. The five-second `deliver` job uses worker metrics and traces because
+Sentry Crons requires whole minutes. Set up uptime checks separately after deployment.

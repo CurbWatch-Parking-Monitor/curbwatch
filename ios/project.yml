@@ -1,6 +1,10 @@
 # Source of truth for CurbWatch.xcodeproj. Regenerate with:  cd ios && xcodegen
 # Sources are synced folders, so files added in Xcode need no project change.
 name: CurbWatch
+packages:
+  Sentry:
+    url: https://github.com/getsentry/sentry-cocoa.git
+    exactVersion: 9.37.0
 options:
   bundleIdPrefix: com.curbwatch
   deploymentTarget:
@@ -15,12 +19,16 @@ settings:
 targets:
   CurbWatch:
     type: application
+    dependencies:
+      - package: Sentry
+        product: SentrySPM
     platform: iOS
     sources:
       - path: CurbWatch
         type: syncedFolder
     settings:
       base:
+        INFOPLIST_FILE: Monitoring.plist
         CODE_SIGN_ENTITLEMENTS: CurbWatch.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.curbwatch.app
         MARKETING_VERSION: "0.1.0"

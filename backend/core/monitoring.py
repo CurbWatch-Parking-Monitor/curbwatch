@@ -3,6 +3,7 @@
 import logging
 from datetime import timedelta
 
+import sentry_sdk
 from celery import Task, states
 from django.db import DatabaseError, transaction
 from django.utils import timezone
@@ -46,12 +47,15 @@ class MonitoredTask(Task):
         self.request.outcome = (state, summary, type(error).__name__[:128] if error else "")
 
     def after_return(self, status, retval, task_id, args, kwargs, einfo):
-        pk = getattr(self.request, "run_pk", None)
-        if pk is None:
-            return
         if status != states.SUCCESS:
             self.outcome(State.FAILED, error=retval)
         state, summary, error = getattr(self.request, "outcome", (State.SUCCESS, "", ""))
+        sentry_sdk.metrics.count(
+            "curbwatch.tasks.completed", 1, attributes={"task": self.name, "outcome": str(state)}
+        )
+        pk = getattr(self.request, "run_pk", None)
+        if pk is None:
+            return
         try:
             with transaction.atomic():
                 TaskRun.objects.filter(pk=pk).update(

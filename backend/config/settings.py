@@ -3,6 +3,10 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
+from .monitoring import configure_sentry
+
+configure_sentry()
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ["SECRET_KEY"]
 ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
@@ -28,6 +32,7 @@ INSTALLED_APPS = [
     "core",
 ]
 MIDDLEWARE = [
+    "config.monitoring.request_metrics",
     "django.middleware.security.SecurityMiddleware",
     "core.cache_policy.prevent_private_caching",
     "whitenoise.middleware.WhiteNoiseMiddleware",

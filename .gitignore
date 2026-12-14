@@ -42,3 +42,9 @@ frontend/public/licenses/
 .DS_Store
 .idea/
 .vscode/
+
+# Local Sentry configuration and iOS archives
+.sentryclirc
+sentry.properties
+*.xcarchive/
+*.dSYM/

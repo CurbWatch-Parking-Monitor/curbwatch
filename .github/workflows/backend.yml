@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths: &inputs
+      - 'docs/analytics/events-v1.schema.json'
       - 'backend/**'
       - '!backend/*.md'
       - 'landing/**'

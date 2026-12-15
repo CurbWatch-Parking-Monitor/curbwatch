@@ -45,6 +45,10 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 ```
 
+## Product analytics
+
+Signed-in product observations use [Analytics.swift](CurbWatch/App/Analytics.swift) and the [client event contract](../docs/analytics/events-v1.schema.json). The account is verified before the queue is bound. Offline guests and local-only stays have no parking events. Only the occurrence minute and closed categories or bounded measurements are sent. Sign-out clears pending observations. The [privacy notice](../landing/privacy/index.html) describes this separately from Sentry. Review the product interaction, performance, coarse city and account linkage disclosures with each App Store release.
+
 ## TestFlight releases
 
 A published stable GitHub Release for a `vX.Y.Z` tag on main runs the iOS checks and uploads

@@ -1,5 +1,6 @@
 **
 !compose.yaml
+!docs/analytics/events-v1.schema.json
 !backend/
 backend/**
 !backend/**/*.py

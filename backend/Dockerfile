@@ -8,6 +8,7 @@ ADD --checksum=sha256:89780de007c6cc852d912f8a00be62e6084d8e88a11272b10b2c1020e9
 RUN mkdir -p core/static/scalar && tar xzf /tmp/scalar.tgz -C core/static/scalar --strip-components=3 package/dist/browser/standalone.js && \
     tar xOf /tmp/scalar.tgz package/LICENSE > core/static/scalar/LICENSE.txt && rm /tmp/scalar.tgz
 COPY backend/ .
+COPY docs/analytics/events-v1.schema.json /docs/analytics/
 COPY ios/Tools/build_street_index.py Tools/build_street_index.py
 COPY landing/ /landing/
 COPY ios/CurbWatch/Resources/syracuse-risk.json seeds/syracuse.json

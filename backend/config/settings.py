@@ -95,6 +95,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth": "10/min",
+        "analytics": "30/min",
         "vehicles": "10/hour",
         "web_reminders": "60/hour",
         "private": "120/min",

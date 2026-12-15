@@ -243,7 +243,7 @@
             plates from Vehicles first.
           </p>
         } @else {
-          <label>Plate<input [(ngModel)]="plate" maxlength="14" /></label>
+          <label>Plate<input [(ngModel)]="plate" maxlength="14" (focus)="!plate && store.events.record('vehicle_add_started',{entry:'monitoring'})" /></label>
         }
         <label
           >Registration state<select [(ngModel)]="state">
@@ -277,7 +277,7 @@
         @if (code === montgomery) {
           <p class="fine">
             Montgomery County receives your plate and state. Tickets can take up to seven days to appear.
-            Verify balances with the <a href="https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp" target="_blank" rel="noreferrer">county portal</a>.
+            Verify balances with the <a href="https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp" target="_blank" rel="noreferrer" (click)="store.events.record('portal_opened',{purpose:'lookup'})">county portal</a>.
           </p>
         }
         @if (code === buffalo) {
@@ -470,7 +470,7 @@
         change to your features.
       </p>
       @for (plan of plans; track plan[0]) {
-        <button class="pass" (click)="p.plan = plan[0]; store.saveProfile()">
+        <button class="pass" (click)="p.plan = plan[0]; store.saveProfile(); store.events.record('plan_previewed',{action:'select'})">
           <b>{{ plan[0] }}</b> {{ p.plan === plan[0] ? "✓ Selected" : "" }}
           <p>{{ plan[1] }}</p>
         </button>

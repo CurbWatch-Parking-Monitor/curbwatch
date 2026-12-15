@@ -26,7 +26,12 @@ struct MobileAPI: Sendable {
     struct Failure: LocalizedError {
         let status: Int
         let errorDescription: String?
-        init(_ status: Int, _ data: Data) {
+        let eventIndex: Int?
+        let retryAfter: TimeInterval?
+        init(_ status: Int, _ data: Data, retryAfter: TimeInterval? = nil) {
+            self.retryAfter = retryAfter
+            struct Rejection: Decodable { let index: Int? }
+            eventIndex = (try? JSONDecoder().decode(Rejection.self, from: data))?.index
             self.status = status
             if status == 409 || status == 429,
                let fields = try? JSONDecoder().decode([String: String].self, from: data),
@@ -60,7 +65,7 @@ struct MobileAPI: Sendable {
         let (data, response) = try await Monitoring.send(request, using: session)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure(http.statusCode, data)
+            throw Failure(http.statusCode, data, retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init))
         }
         return data
     }

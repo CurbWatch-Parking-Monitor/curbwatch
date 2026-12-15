@@ -125,7 +125,18 @@ struct VehicleDetailPage: View {
             VehicleCheckButton(availableAt: garage.nextCheck(for: vehicle), busy: garage.isBusy) {
                 let id = vehicle.id
                 Task {
+                    let owner = AccountSession.shared.user?.id
+                    let started = Date.now
                     let outcome = await garage.refresh(id)
+                    if let owner, owner == AccountSession.shared.user?.id, outcome != .cancelled {
+                        let status = switch outcome {
+                        case .skipped: "cooldown"
+                        case .failed: "failed"
+                        default: "accepted"
+                        }
+                        Analytics.shared.record("refresh_requested", ["target": "registration", "result": status])
+                        Analytics.shared.operation("garage_sync", since: started, result: status == "failed" ? "failed" : "success")
+                    }
                     announceForVoiceOver(outcome == .skipped
                         ? String(localized: "Already up to date")
                         : RefreshReport(outcomes: [id: outcome]).message)

@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "timezone": "UTC",
+  "as_of": "2026-12-15T16:00:00Z",
+  "through": "2026-12-15T15:45:00Z",
+  "dates": ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"],
+  "provisional_from": "2026-12-08",
+  "series": {
+    "active_1d": {
+      "unit": "accounts",
+      "values": [81, 95, 90, 77, 84, 103, 56],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
+    },
+    "active_7d": {
+      "unit": "accounts",
+      "values": [284, 292, 290, 300, 311, 317, 320],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
+    },
+    "active_30d": {
+      "unit": "accounts",
+      "values": [804, 808, 819, 823, 828, 833, 839],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
+    },
+    "value_7d": {
+      "unit": "accounts",
+      "values": [385, 394, 408, 415, 417, 428, 431],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
+    },
+    "parking_starts": {
+      "unit": "starts",
+      "values": [47, 63, 51, 38, 44, 65, 27],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
+    },
+    "view_to_park": {
+      "unit": "ratio",
+      "values": [0.59, 0.61, 0.56, 0.52, 0.57, 0.6, null],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "pending"]
+    },
+    "monitored_registrations": {
+      "unit": "registrations",
+      "values": [294, 302, 308, 310, 315, 318, 320],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
+    },
+    "tickets_detected": {
+      "unit": "detections",
+      "values": [18, 21, 0, 19, null, 22, 15],
+      "states": ["ok", "ok", "ok", "ok", "suppressed", "ok", "partial"]
+    },
+    "inbox_read_24h": {
+      "unit": "ratio",
+      "cohort_offset_days": 1,
+      "values": [0.6, 0.55, 0.5, 0.62, 0.7, 0.58, null],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "pending"]
+    },
+    "activation_7d": {
+      "unit": "ratio",
+      "cohort_offset_days": 6,
+      "values": [0.57, 0.46, 0.52, 0.48, 0.54, 0.53, null],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "pending"]
+    },
+    "retention_d30": {
+      "unit": "ratio",
+      "cohort_offset_days": 30,
+      "values": [0.38, 0.32, 0.37, 0.42, 0.4, 0.39, null],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "pending"]
+    }
+  },
+  "breakdowns": {
+    "active_by_surface": {
+      "unit": "accounts",
+      "rows": [{"key": "ios", "value": 208}, {"key": "web", "value": 98}, {"key": "pwa", "value": 42}]
+    },
+    "activity_by_city": {
+      "unit": "accounts",
+      "rows": [{"key": "us-ny-syracuse", "value": 125}, {"key": "us-dc-washington", "value": 62}, {"key": "us-ny-buffalo", "value": 38}]
+    }
+  },
+  "funnels": {
+    "parking": {
+      "unit": "sessions",
+      "cohort_start": "2026-12-09",
+      "cohort_end": "2026-12-14",
+      "steps": [
+        {"key": "opened", "value": 623},
+        {"key": "selected", "value": 431},
+        {"key": "viewed", "value": 366},
+        {"key": "parked", "value": 238}
+      ]
+    },
+    "monitoring": {
+      "unit": "accounts",
+      "cohort_start": "2026-12-02",
+      "cohort_end": "2026-12-08",
+      "steps": [
+        {"key": "signed_up", "value": 193},
+        {"key": "opened_vehicles", "value": 151},
+        {"key": "started_add", "value": 124},
+        {"key": "entered_registration", "value": 104},
+        {"key": "enrolled", "value": 88},
+        {"key": "first_check", "value": 76},
+        {"key": "returned_to_history", "value": 53}
+      ]
+    }
+  }
+}

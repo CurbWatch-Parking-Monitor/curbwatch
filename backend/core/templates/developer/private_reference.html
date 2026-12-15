@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
-  <title>CurbWatch • Private API</title>
+  <title>CurbWatch • {% if analytics %}Analytics events{% else %}Private API{% endif %}</title>
   <style>
     body { margin: 0; }
-    nav.staff { display: flex; gap: 20px; padding: 12px 20px; background: #153448; color: white; font: 14px system-ui; }
+    nav.staff { display: flex; flex-wrap: wrap; gap: 10px 20px; padding: 12px 20px; background: #153448; color: white; font: 14px system-ui; }
     nav.staff a { color: inherit; }
     nav.staff a:last-child { margin-left: auto; }
   </style>
@@ -16,8 +16,15 @@
 <body>
   <nav class="staff" aria-label="Staff links">
     <a href="{% url 'admin:index' %}">← Admin</a>
+    {% if analytics %}
+    <a href="{% url 'staff-api-docs' %}">Private API</a>
+    <strong>Analytics events</strong>
+    <a href="{% url 'staff-analytics-schema' %}" download="events-v1.schema.json">Client JSON Schema</a>
+    {% else %}
     <strong>Private API</strong>
+    <a href="{% url 'staff-analytics' %}">Analytics events</a>
     <a href="{% url 'staff-openapi' %}" download="curbwatch-private.json">OpenAPI JSON</a>
+    {% endif %}
   </nav>
   <div id="reference"></div>
   <script src="{% url 'staff-scalar' %}"></script>
@@ -26,7 +33,8 @@
       if (event.persisted) window.location.reload()
     })
     Scalar.createApiReference('#reference', {
-      url: "{% url 'staff-openapi' %}",
+      url: "{% if analytics %}{% url 'staff-analytics-openapi' %}{% else %}{% url 'staff-openapi' %}{% endif %}",
+      {% if analytics %}hiddenClients: true,{% endif %}
       persistAuth: false, telemetry: false, agent: { disabled: true }, showDeveloperTools: 'never',
       hideClientButton: true, hideTestRequestButton: true, withDefaultFonts: false
     })

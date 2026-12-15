@@ -33,7 +33,10 @@ final class VehicleDraft: Hashable {
 
     var canSave: Bool { normalizedPlate != nil && state != nil && !saving }
 
-    func fill(fromScan plate: String) {
+    private var inputMethod = "typed"
+
+    func fill(fromScan plate: String, method: String = "camera") {
+        inputMethod = method
         plateText = plate
         filledFromScan = true
     }
@@ -44,6 +47,8 @@ final class VehicleDraft: Hashable {
         guard let state else { throw VehicleStoreError.stateRequired }
         guard let plate = normalizedPlate else { throw VehicleStoreError.invalidPlate }
         try store.validateAddition(plate)
+        let correction = inputMethod == "typed" ? "not_applicable" : filledFromScan ? "unchanged" : "edited"
+        Analytics.shared.record("registration_entered", ["method": inputMethod, "correction": correction])
         saving = true
         defer { saving = false }
         let candidate = Vehicle(id: UUID(), plate: plate, state: state,

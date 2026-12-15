@@ -1,3 +1,4 @@
+import { Analytics } from "./analytics";
 import { inject, Injectable } from "@angular/core";
 import { HttpClient, HttpErrorResponse } from "@angular/common/http";
 import { firstValueFrom } from "rxjs";
@@ -207,6 +208,20 @@ function openLocal(id: number) {
 @Injectable({ providedIn: "root" })
 export class Store {
   http = inject(HttpClient);
+  // Use Angular's same-origin CSRF interceptor, independently of normal API
+  // error handling. An analytics failure must never sign the driver out.
+  events = new Analytics((owner, events) =>
+    firstValueFrom(
+      this.http.post(
+        "/api/v1/web/analytics/events/",
+        { events },
+        {
+          headers: { "X-CurbWatch-Owner": String(owner) },
+          timeout: 15000,
+        },
+      ),
+    ),
+  );
   private seq = 0;
   private confirmed = defaultProfile();
   legacy?: { cars: Car[]; stays: Stay[]; profile?: Profile };
@@ -487,6 +502,7 @@ export class Store {
     }
     this.expiresAt = expiresAt;
     this.user = user;
+    this.events.account(user?.id);
   }
   async restore() {
     const g = this.generation;
@@ -554,6 +570,7 @@ export class Store {
   async writeStay(s: Stay, restarting?: string) {
     const owner = this.user?.id;
     if (!owner || s.owner !== owner) throw Error("Account changed.");
+    const started = performance.now();
     await this.private("parking/", "POST", {
       owner,
       client_id: s.id,
@@ -575,6 +592,11 @@ export class Store {
         block: s.block,
         rise: s.rise,
       },
+    }).then(() => {
+      this.events.operation("parking_sync",started);
+    }, (error) => {
+      if (this.user?.id === owner) this.events.operation("parking_sync",started,navigator.onLine?"failed":"offline");
+      throw error;
     });
     this.seq++;
     if (s.current) this.stays = [s];
@@ -633,7 +655,13 @@ export class Store {
       return;
     this.requestingNotifications = true;
     try {
-      await Notification.requestPermission();
+      const generation = this.generation;
+      const result = await Notification.requestPermission();
+      if (generation === this.generation)
+        this.events.record("permission_result", {
+          permission: "notifications",
+          result: result === "default" ? "dismissed" : result,
+        });
     } catch {
       this.notify(
         "Couldn’t request permission. Check your browser’s site settings.",
@@ -669,6 +697,7 @@ export class Store {
     else
       await this.private("push/", "PUT", (await this.subscription()).toJSON());
     this.ticketPush = !this.ticketPush;
+    this.events.preference("ticket_push", this.ticketPush);
   }
   async schedule(enabled = this.profile.remote) {
     if (!enabled && !this.profile.remote) return;
@@ -693,6 +722,7 @@ export class Store {
       subscription: sub.toJSON(),
       events,
     });
+    if (this.profile.remote !== enabled) this.events.preference("background_alerts",enabled);
     this.profile.remote = enabled;
     await this.saveProfile();
   }

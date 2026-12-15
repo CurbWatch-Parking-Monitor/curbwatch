@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Security
+import UIKit
 
 protocol AccountVault {
     func load() throws -> AccountGrant?
@@ -54,6 +55,7 @@ final class AccountSession {
     private var grant: AccountGrant? {
         didSet {
             guard oldValue?.user.id != grant?.user.id else { return }
+            if grant == nil, self === AccountSession.shared { Analytics.shared.clear() }
             push.restore(grant)
         }
     }
@@ -71,6 +73,22 @@ final class AccountSession {
         self.vault = vault
     }
 
+    private func bindAnalytics() {
+        guard self === AccountSession.shared, let token, let user else { return }
+        Analytics.shared.bind(owner: user.id, pad: UIDevice.current.userInterfaceIdiom == .pad) { body in
+            do {
+                try await MobileAPI.shared.send("analytics/events/", token: token, body: body)
+                return .accepted
+            } catch let failure as MobileAPI.Failure {
+                switch failure.status {
+                case 401, 403: return .unauthorized
+                case 429, 500...599: return .retry(failure.retryAfter)
+                default: return .invalid(failure.eventIndex)
+                }
+            } catch { return .retry(nil) }
+        }
+    }
+
     func authenticate(_ form: AccountForm) async {
         guard !busy, grant == nil else { return }
         busy = true
@@ -85,6 +103,7 @@ final class AccountSession {
                 throw AccountError.storage
             }
             grant = result
+            bindAnalytics()
             await push.refresh()
         } catch {
             message = ((error as? AccountError) ?? .unavailable).localizedDescription
@@ -109,6 +128,7 @@ final class AccountSession {
             guard grant?.token == current.token, !busy else { return }
             guard user.id == current.user.id else { invalidate(); return }
             grant?.user = user
+            bindAnalytics()
             await push.refresh()
         } catch AccountError.unauthorized {
             if grant?.token == current.token, !busy { invalidate() }

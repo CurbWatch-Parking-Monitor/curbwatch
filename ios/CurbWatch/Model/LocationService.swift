@@ -21,7 +21,18 @@ final class LocationService {
         refreshAuthorization()
     }
 
+    @ObservationIgnored private var awaitingDecision = false
+
+    private func recordDecision() {
+        guard awaitingDecision, authorization != .notDetermined else { return }
+        awaitingDecision = false
+        let result = authorization == .denied ? "denied" :
+            (manager.accuracyAuthorization == .reducedAccuracy ? "limited" : "granted")
+        Analytics.shared.record("permission_result", ["permission": "location", "result": result])
+    }
+
     func refreshAuthorization() {
+        defer { recordDecision() }
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse: authorization = .allowed
         case .denied, .restricted: authorization = .denied
@@ -43,6 +54,7 @@ final class LocationService {
     /// Starts updates. The first call shows the system permission prompt.
     func start() {
         guard updates == nil else { return }
+        awaitingDecision = manager.authorizationStatus == .notDetermined
         isRequesting = true
         session = CLServiceSession(authorization: .whenInUse)
         updates = Task { [weak self] in
@@ -68,6 +80,7 @@ final class LocationService {
     }
 
     private func handle(_ update: CLLocationUpdate) {
+        defer { recordDecision() }
         if update.authorizationDenied || update.authorizationDeniedGlobally || update.authorizationRestricted {
             authorization = .denied
             isRequesting = false

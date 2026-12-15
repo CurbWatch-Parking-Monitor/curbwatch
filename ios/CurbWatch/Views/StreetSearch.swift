@@ -22,6 +22,7 @@ struct StreetSearchPage: View {
             HStack(spacing: 8) {
                 SearchField(text: $panel.query, isFocused: $isSearchFocused) {
                     isSearchFocused = false
+                    if !loading, matches.count + addresses.count != 1 { reportSearch() }
                     if !loading, addresses.count == 1 && matches.isEmpty, let only = addresses.first { choose(only) }
                     else if !loading, matches.count == 1 && addresses.isEmpty, let only = matches.first { open(only) }
                 }
@@ -176,7 +177,15 @@ struct StreetSearchPage: View {
         selectionTask = nil
     }
 
+    private func reportSearch() {
+        guard !query.isEmpty else { return }
+        Analytics.shared.record("street_search_completed", [
+            "city": model.observedCity, "matches": Analytics.count(matches.count + addresses.count)
+        ])
+    }
+
     private func open(_ match: StreetIndex.Match) {
+        reportSearch()
         isSearchFocused = false
         cancelSelection()
         streetError = false
@@ -201,6 +210,7 @@ struct StreetSearchPage: View {
     }
 
     private func choose(_ address: SearchAddress) {
+        reportSearch()
         isSearchFocused = false
         cancelSelection()
         selectionTask = Task {
@@ -261,7 +271,7 @@ struct StreetBlocksPage: View {
                         model.select(block, from: preview)
                         if panel.isBottomPanel { panel.size = .summary }
                     } else {
-                        model.select(block)
+                        model.select(block, method: "search")
                     }
                     panel.returnHome()
                 } label: {

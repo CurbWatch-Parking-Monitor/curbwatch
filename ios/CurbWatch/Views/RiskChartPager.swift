@@ -51,6 +51,7 @@ struct RiskChartPager<Today: View, Week: View>: View {
         } ended: { translation, velocity in
             let projected = ChartSlide.progress(fromWeek: showsWeek, translation: translation + velocity * 0.16, width: width)
             withAnimation(settle) {
+                if projected >= 0.5 && !showsWeek { Analytics.shared.record("history_explored", ["mode": "weekday"]) }
                 showsWeek = projected >= 0.5
                 drag = nil
             }

@@ -50,6 +50,7 @@ import {
 } from "./risk.ts";
 import { Store, Stay, CityInfo, message, end, owed, reminderTimes } from "./store";
 import { appRoute, Tab } from "./routes";
+import { cityBucket, countBucket } from "./analytics";
 
 type Size = "peek" | "summary" | "full";
 const empty: Block[] = [];
@@ -223,6 +224,7 @@ export class App {
     );
   }
   async ngOnInit() {
+    const started = performance.now();
     void this.refreshCoverage();
     if (["#login", "#signup"].includes(location.hash))
       history.replaceState(null, "", location.pathname);
@@ -242,6 +244,8 @@ export class App {
       this.insights = this.city.totals();
       this.pickSlot(this.date.day * 24 + this.date.hour);
     } catch {
+      if (!signal.aborted)
+        this.store.events.operation("launch", started, "failed");
       this.failed = true;
       return;
     }
@@ -255,6 +259,8 @@ export class App {
       this.tab = "parked";
       this.showCar();
     } else this.route();
+    this.store.events.operation("launch", started);
+    if (this.tab === "risk" && !this.settings) this.viewActivity();
     this.timer = window.setInterval(() => this.tick(), 5000);
     if ("serviceWorker" in navigator && !isDevMode()) {
       navigator.serviceWorker
@@ -289,7 +295,7 @@ export class App {
     }
     this.useNearby = !!this.store.profile.nearby;
     if (this.useNearby && !this.stay && this.tab === "risk" && !this.settings)
-      this.locate(true);
+      this.locate(true, false);
   }
   ngOnDestroy() {
     this.lifetime.abort();
@@ -337,6 +343,8 @@ export class App {
       ending: "Your parking time ends in 15 minutes.",
       ended: "Your parking time is up.",
     }[event];
+    if (s.owner === this.store.user?.id)
+      this.store.events.reminder(event, "shown", "in_app");
     this.store.notify(
       event === "rise"
         ? body
@@ -347,6 +355,7 @@ export class App {
     if (allowed) void this.browserReminder(s, body, "parking-" + event);
   }
   private async browserReminder(stay: Stay, body: string, tag: string) {
+    const kind = tag.slice(8);
     const options = { body, tag, icon: "/icon-192.png", data: "parked" };
     try {
       const worker = await navigator.serviceWorker?.getRegistration();
@@ -363,12 +372,20 @@ export class App {
         notification.onclick = () => {
           notification.close();
           window.focus();
+          if (
+            !this.lifetime.signal.aborted &&
+            stay.owner === this.store.user?.id
+          )
+            this.store.events.reminder(kind, "opened", "local");
           if (!this.lifetime.signal.aborted) this.go("parked");
         };
       }
     } catch {
       // The in-app reminder still works if permission changes or the browser refuses delivery.
     }
+  }
+  @HostListener("window:appinstalled") installed() {
+    this.store.events.record("pwa_installed");
   }
   @HostListener("window:beforeinstallprompt", ["$event"]) offer(e: Event) {
     e.preventDefault();
@@ -385,6 +402,7 @@ export class App {
   }
   @HostListener("document:visibilitychange") async resume() {
     if (document.hidden) {
+      this.store.events.background();
       this.garage?.stop();
       return;
     }
@@ -392,6 +410,7 @@ export class App {
     this.tick();
     await this.store.restore();
     if (!this.store.user || this.lifetime.signal.aborted) return;
+    this.store.events.foreground();
     await this.expire();
     if (this.store.profile.remote && this.online)
       void this.store
@@ -418,6 +437,8 @@ export class App {
     if (route.tab) this.open(route.tab);
   }
   open(t: Tab) {
+    if (t === "vehicles" && this.tab !== "vehicles")
+      this.store.events.record("vehicles_opened", { entry: "navigation" });
     if (t === "search" && this.tab !== "search") this.previous = this.tab;
     if (t !== "vehicles") {
       this.ticket = empty;
@@ -439,6 +460,7 @@ export class App {
     this.settings = "";
     if (this.tab === t && t === "vehicles") this.garage?.home();
     if (t === "search") {
+      this.searched = "";
       this.search = "";
       this.street = "";
       this.pickSlot(this.date.day * 24 + this.date.hour);
@@ -512,11 +534,53 @@ export class App {
     const b = this.city.streets.get(name)?.[0];
     if (b) this.map?.fly(b.center);
   }
+  private searched = "";
+  searchDone() {
+    const query = this.search.trim();
+    if (!query || query === this.searched) return;
+    this.searched = query;
+    this.store.events.record("street_search_completed", {
+      city: cityBucket(this.city.code),
+      matches: countBucket(this.filtered.length),
+    });
+  }
+  toggleHistory() {
+    this.week = !this.week;
+    this.store.events.record("history_explored", {
+      mode: this.week ? "weekday" : "hour",
+    });
+  }
+  duration(hours: number) {
+    if (this.hours === hours) return;
+    this.hours = hours;
+    this.store.events.record("duration_selected", { hours });
+    this.viewActivity();
+  }
+  private rating(block: Block, hours: number) {
+    const value = this.city.activity(block, this.now, hours);
+    return this.city.data.weeks === 0
+      ? "weekday"
+      : !value
+        ? "insufficient_data"
+        : (["low", "moderate", "high"] as const)[value.level];
+  }
+  private viewActivity() {
+    if (this.block && !this.overview && this.tab === "risk" && !this.settings) {
+      this.store.events.view(
+        this.follow && !this.useNearby ? "undisclosed" : this.city.code,
+        this.block.id,
+        this.hours,
+        this.rating(this.block, this.hours),
+        this.city === this.offline ? "bundled" : "network",
+      );
+    }
+  }
   pickSlot(i: number) {
     this.slot = i;
     this.busy = this.city.insight(i);
   }
-  pick(b: Block, automatic = false) {
+  pick(b: Block, automatic = false, observe = true) {
+    const method = automatic ? "gps" : this.tab === "search" ? "search" : "map";
     if (!automatic) {
       this.follow = false;
       this.request++;
@@ -529,9 +593,19 @@ export class App {
     this.slot = this.date.day * 24 + this.date.hour;
     this.options = [];
     if (!automatic && this.city && this.tab !== "risk") this.go("risk");
+    if (observe) {
+      this.store.events.record("street_selected", {
+        city:
+          automatic && !this.useNearby
+            ? "undisclosed"
+            : cityBucket(this.city.code),
+        method,
+      });
+      this.viewActivity();
+    }
     this.map?.fly(b.center);
   }
-  showSyracuse(block?: Block) {
+  showSyracuse(block?: Block, observe = !!block) {
     this.neighborhood = undefined;
     this.lastFix = undefined;
     this.nearby = false;
@@ -542,6 +616,8 @@ export class App {
       block ??
         this.offline.streets.get("Marshall St")?.find((b) => b.block === 100) ??
         this.offline.blocks[0],
+      false,
+      observe,
     );
   }
   reset() {
@@ -554,7 +630,13 @@ export class App {
     this.showSyracuse();
     this.go("risk");
   }
-  async area(point: Point, manual = true, stay?: Stay) {
+  async area(
+    point: Point,
+    manual = true,
+    stay?: Stay,
+    observe = manual && !stay,
+  ) {
+    const start = performance.now();
     const id = ++this.request;
     this.waiting = true;
     this.coverage = "";
@@ -570,6 +652,12 @@ export class App {
         },
       );
       if (id !== this.request || (stay && this.stay?.id !== stay.id)) return;
+      if (observe) this.store.events.operation("map_load", start);
+      if (observe)
+        this.store.events.record("coverage_checked", {
+          city: cityBucket(data.code),
+          result: data.snapshot ? "covered" : "unsupported",
+        });
       if (!data.snapshot || !data.code || !data.revision) {
         this.coverage =
           "No coverage here. Choose a city or use offline Syracuse.";
@@ -595,9 +683,14 @@ export class App {
           this.block = this.stayBlock || closest;
           this.onBlock = false;
           this.showCar();
-        } else this.pick(closest);
-      } else this.position(point);
+        } else this.pick(closest, false, observe);
+      } else this.position(point, observe);
     } catch {
+      if (id === this.request && observe)
+        this.store.events.record("coverage_checked", {
+          city: "undisclosed",
+          result: this.online ? "unavailable" : "offline",
+        });
       if (id === this.request)
         this.coverage =
           "Nearby streets unavailable. Retry or explore offline Syracuse.";
@@ -707,20 +800,20 @@ export class App {
       this.viewTimer = window.setTimeout(load, 180);
     });
   }
-  explore(p: Point) {
+  explore(p: Point, observe = true) {
     const code = cityAt(p);
     if (!code || !this.places.some(([id]) => id === code)) return;
     if (code === SYR) {
       const hit = nearest(p, this.offline.blocks, 100)[0];
-      if (hit) this.showSyracuse(hit.b);
-    } else if (this.online) void this.area(p);
+      if (hit) this.showSyracuse(hit.b, observe);
+    } else if (this.online) void this.area(p, true, undefined, observe);
     else
       this.coverage = "Connect to load streets in " + places[code].name + ".";
   }
   moved(p: Point) {
     if (this.tab !== "risk" || this.waiting) return;
     const code = cityAt(p);
-    if (code && code !== this.city.code) this.explore(p);
+    if (code && code !== this.city.code) this.explore(p, false);
   }
   setOverview(wide: boolean) {
     this.overview = wide;
@@ -732,7 +825,7 @@ export class App {
       this.coverage = "";
     }
   }
-  locate(remote = this.useNearby || this.nearby) {
+  locate(remote = this.useNearby || this.nearby, deliberate = true) {
     if (!navigator.geolocation) {
       this.coverage = "Location is unavailable. Choose a street.";
       return;
@@ -754,8 +847,25 @@ export class App {
     this.coverage = "";
     this.go("risk");
     if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
+    const prompt = navigator.permissions
+      ?.query({ name: "geolocation" })
+      .then((p) => p.state === "prompt")
+      .catch(() => false);
+    let requested = true;
+    const permission = (result: string) => {
+      if (!requested) return;
+      requested = false;
+      void prompt?.then((asked) => {
+        if (asked && !this.lifetime.signal.aborted)
+          this.store.events.record("permission_result", {
+            permission: "location",
+            result,
+          });
+      });
+    };
     this.watch = navigator.geolocation.watchPosition(
       ({ coords: c }) => {
+        permission("granted");
         this.pin = [c.longitude, c.latitude];
         this.accuracy = c.accuracy;
         if (!this.follow) {
@@ -766,6 +876,8 @@ export class App {
           return;
         }
         if (remote && this.waiting) return;
+        const observe = deliberate;
+        deliberate = false;
         if (
           remote &&
           (!this.lastFix ||
@@ -773,12 +885,26 @@ export class App {
             Date.now() - this.lastQuery >= 900000 ||
             !this.nearby)
         ) {
-          void this.area(this.pin, false);
+          void this.area(this.pin, false, undefined, observe);
           return;
         }
-        this.position(this.pin);
+        if (observe)
+          this.store.events.record("coverage_checked", {
+            city: remote ? cityBucket(this.city.code) : "undisclosed",
+            result: match(this.pin, this.accuracy, this.city.blocks).hits.length
+              ? "covered"
+              : "unsupported",
+          });
+        this.position(this.pin, observe);
       },
-      () => {
+      (error) => {
+        permission(error.code === 1 ? "denied" : "unavailable");
+        if (deliberate)
+          this.store.events.record("coverage_checked", {
+            city: "undisclosed",
+            result: "unavailable",
+          });
+        deliberate = false;
         this.follow = false;
         this.coverage =
           "Location unavailable. Select a street or allow location in browser settings.";
@@ -786,9 +912,9 @@ export class App {
       { enableHighAccuracy: true, maximumAge: 30000, timeout: 15000 },
     );
   }
-  position(p: Point) {
+  position(p: Point, observe = false) {
     const { hits, confident } = match(p, this.accuracy, this.city.blocks);
-    if (confident) this.pick(hits[0].b, true);
+    if (confident) this.pick(hits[0].b, true, observe);
     else {
       this.options = hits.slice(0, 4);
       this.block = undefined;
@@ -800,12 +926,23 @@ export class App {
     }
   }
   startCity(code: string) {
+    if (
+      code === SYR ||
+      code === "offline" ||
+      (!this.online && code !== "nearby")
+    )
+      this.store.events.record("coverage_checked", {
+        city: cityBucket(code === "offline" ? SYR : code),
+        result: this.online ? "covered" : "offline",
+      });
     if (this.settings) this.closeSettings();
     if (code === "nearby") return this.locate(true);
     if (this.overview || this.tab === "search") this.resize("summary");
-    if (code === "offline") this.reset();
-    else if (code === SYR) this.showSyracuse();
-    else if (!this.online)
+    if (code === "offline" || code === SYR) {
+      if (code === "offline") this.reset();
+      else this.showSyracuse();
+      this.viewActivity();
+    } else if (!this.online)
       this.coverage = "Connect to load streets in " + places[code].name + ".";
     else void this.area(places[code].point);
   }
@@ -850,8 +987,15 @@ export class App {
           start: now,
           hours: this.hours,
         };
-        if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          const generation = this.store.generation;
           await new Promise((r) => setTimeout(r, 480));
+          if (
+            this.lifetime.signal.aborted ||
+            generation !== this.store.generation
+          )
+            return;
+        }
       } else if (old) {
         s = { ...old };
         if (action === "leave") {
@@ -873,7 +1017,21 @@ export class App {
         s.owner = owner;
       const block = action === "park" ? b : this.stayBlock;
       if (block) s.rise = this.city.rise(block, now, end(s));
+      const level = block ? this.rating(block, s.hours) : "unknown";
       await this.store.writeStay(s, action === "restart" ? old?.id : undefined);
+      if (this.lifetime.signal.aborted) return;
+      if (s.owner && s.owner === this.store.user?.id) {
+        if (action === "park" || action === "restart")
+          this.store.events.choice(
+            this.follow && !this.useNearby ? "undisclosed" : s.code,
+            s.block,
+            s.hours,
+            level,
+            action === "park" ? "start" : "restart",
+          );
+        else
+          this.store.events.followUp(action === "leave" ? "depart" : "extend");
+      }
       if (action === "leave") this.go("risk");
       else {
         this.showCar();
@@ -905,6 +1063,7 @@ export class App {
       }
     }
     p.remind = !p.remind;
+    this.store.events.preference("reminders", p.remind);
     if (p.remind) void this.store.requestNotifications();
     await this.store.saveProfile();
   }

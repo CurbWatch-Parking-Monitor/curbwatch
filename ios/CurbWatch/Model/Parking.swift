@@ -173,12 +173,14 @@ final class ParkingStore {
         revision &+= 1
         let request = revision
         writing = true
+        let started = Date.now
         Task {
             defer { if request == revision { writing = false } }
             guard request == revision, signedIn() == account.owner else { return }
             do {
                 try await account.flush(signedIn: signedIn, send: saveChange)
                 guard request == revision, signedIn() == account.owner else { return }
+                Analytics.shared.operation("parking_sync", since: started, result: "success")
                 display(account.current)
                 saveNotice = nil
                 let confirmed = onConfirmation
@@ -186,6 +188,7 @@ final class ParkingStore {
                 confirmed?()
             } catch {
                 guard request == revision, signedIn() == account.owner else { return }
+                Analytics.shared.operation("parking_sync", since: started, result: "failed")
                 if account.pending == nil {
                     onConfirmation = nil
                     saveNotice = "Your account couldn’t accept this change. Reload parking and try again."
@@ -291,7 +294,10 @@ private final class LocalParkingNotifications: ParkingNotifications {
     }
 
     func requestAccess() async throws -> Bool {
-        try await center.requestAuthorization(options: [.alert, .sound])
+        let prompted = await center.notificationSettings().authorizationStatus == .notDetermined
+        let granted = try await center.requestAuthorization(options: [.alert, .sound])
+        if prompted { Analytics.shared.record("permission_result", ["permission": "notifications", "result": granted ? "granted" : "denied"]) }
+        return granted
     }
 
     func replace(with reminders: [ParkingReminder]) {
@@ -319,7 +325,10 @@ private final class LocalParkingNotifications: ParkingNotifications {
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
             let request = UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
-            try? await center.add(request)
+            do {
+                try await center.add(request)
+                if !Task.isCancelled { await Analytics.shared.reminder(reminder.id, phase: "scheduled") }
+            } catch { continue }
         }
     }
 }
@@ -350,14 +359,20 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let target = Destination(request: response.notification.request) else { return }
-        await MainActor.run { destination = target }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let request = response.notification.request
+        let identifier = request.identifier
+        if let target = Destination(request: request) {
+            await MainActor.run { destination = target }
+        } else {
+            await Analytics.shared.reminder(identifier, phase: "opened")
+        }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        await Analytics.shared.reminder(notification.request.identifier, phase: "shown")
+        return [.banner, .list, .sound]
     }
 }

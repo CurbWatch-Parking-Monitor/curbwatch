@@ -5,7 +5,18 @@ from django.http import JsonResponse
 from django.urls import include, path
 from django.views.generic import TemplateView
 
-from core import accounts, contact, devices, nearby, private, public, recovery, site, staff_docs
+from core import (
+    accounts,
+    analytics,
+    contact,
+    devices,
+    nearby,
+    private,
+    public,
+    recovery,
+    site,
+    staff_docs,
+)
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
 from core.friends import views as friends
@@ -20,6 +31,8 @@ def health(request):
 
 
 api = [
+    path("analytics/events/", analytics.Events.as_view()),
+    path("web/analytics/events/", analytics.WebEvents.as_view()),
     path("friends/", include(friends.routes(friends.Friends))),
     path("web/friends/", include(friends.routes(friends.BrowserFriends))),
     path("web/", include("core.web")),

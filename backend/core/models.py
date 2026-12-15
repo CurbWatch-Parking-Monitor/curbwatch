@@ -39,6 +39,36 @@ class User(AbstractUser):
         super().save(*args, **kwargs)
 
 
+class AnalyticsSubject(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+
+
+class AnalyticsEvent(models.Model):
+    subject = models.ForeignKey(AnalyticsSubject, on_delete=models.CASCADE)
+    event_key = models.CharField(max_length=64)
+    session_key = models.CharField(max_length=64)
+    sequence = models.PositiveIntegerField()
+    occurred_at = models.DateTimeField()
+    received_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    surface = models.CharField(max_length=8)
+    name = models.CharField(max_length=40)
+    version = models.PositiveSmallIntegerField()
+    data = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["subject", "event_key"], name="analytics_event_once"),
+            models.UniqueConstraint(
+                fields=["subject", "session_key", "sequence"], name="analytics_sequence_once"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["subject", "occurred_at"], name="analytics_subject_time"),
+            models.Index(fields=["name", "occurred_at"], name="analytics_event_time"),
+        ]
+
+
 class Session(models.Model):
     def __str__(self):
         # The default representation exposes the digest in admin cascade previews.

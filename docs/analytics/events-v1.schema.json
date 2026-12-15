@@ -1,0 +1,453 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CurbWatch signed-in client analytics request, v1",
+  "examples": [
+    {
+      "event_id": "03186f2c-8803-4b31-a2c4-d094912b24ca",
+      "session_id": "b1a9ce37-ca18-4077-8e33-d817e8c49311",
+      "sequence": 4,
+      "occurred_at": "2026-12-15T14:32:00Z",
+      "surface": "ios",
+      "event_name": "activity_viewed",
+      "event_version": 1,
+      "event_data": {"city": "us-ny-syracuse", "level": "moderate", "source": "bundled"}
+    }
+  ],
+  "description": "A single event or one atomic batch. Apply the additional parsing, time, origin and privacy rules in the analytics plan.",
+  "oneOf": [
+    {"$ref": "#/$defs/event"},
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events"],
+      "properties": {
+        "events": {"type": "array", "minItems": 1, "maxItems": 25, "items": {"$ref": "#/$defs/event"}}
+      }
+    }
+  ],
+  "$defs": {
+    "uuid4": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "minute": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 20,
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:00Z$",
+      "format": "date-time"
+    },
+    "city": {"enum": ["us-ny-syracuse", "us-ny-buffalo", "us-ny-new-york-city", "us-dc-washington", "us-md-montgomery-county", "undisclosed"]},
+    "level": {"enum": ["low", "moderate", "high", "insufficient_data", "weekday", "unknown"]},
+    "hours": {"type": "integer", "minimum": 1, "maximum": 24},
+    "delay": {"enum": ["under_5m", "5_to_29m", "30_to_59m", "1_to_23h", "24h_plus", "unknown"]},
+    "latency": {"enum": ["under_250ms", "250_to_999ms", "1_to_2s", "3_to_9s", "10s_plus", "unknown"]},
+    "count": {"enum": ["zero", "one", "two", "three_to_five", "six_plus"]},
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "session_id", "sequence", "occurred_at", "surface", "event_name", "event_version", "event_data"],
+      "properties": {
+        "event_id": {"$ref": "#/$defs/uuid4"},
+        "session_id": {"$ref": "#/$defs/uuid4"},
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "occurred_at": {"$ref": "#/$defs/minute"},
+        "surface": {"enum": ["ios", "web", "pwa"]},
+        "event_name": {"type": "string", "maxLength": 40},
+        "event_version": {"type": "integer", "const": 1},
+        "event_data": {"type": "object"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"event_name": {"const": "pwa_installed"}}},
+          "then": {"properties": {"surface": {"enum": ["web", "pwa"]}}}
+        },
+        {
+          "if": {"properties": {"event_name": {"const": "registration_entered"}}},
+          "then": {
+            "properties": {
+              "event_data": {
+                "if": {"properties": {"method": {"const": "typed"}}},
+                "then": {"properties": {"correction": {"const": "not_applicable"}}},
+                "else": {"properties": {"correction": {"enum": ["edited", "unchanged"]}}}
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"event_name": {"const": "parking_choice"}}},
+          "then": {
+            "properties": {
+              "event_data": {
+                "allOf": [
+                  {
+                    "if": {"properties": {"comparison": {"const": "high_to_lower"}}},
+                    "then": {"properties": {"level": {"enum": ["low", "moderate"]}, "alternatives": {"not": {"const": "zero"}}}}
+                  },
+                  {
+                    "if": {"properties": {"comparison": {"const": "high_to_high"}}},
+                    "then": {"properties": {"level": {"const": "high"}}}
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "oneOf": [
+        {
+          "description": "Start a foreground session, including a return after 30 minutes idle. A login and a session are different.",
+          "properties": {
+            "event_name": {"const": "session_started"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["entry","app_version","os","os_major","browser","browser_major","display","device"],
+              "properties": {
+                "entry": {"enum":["launch","resume","deep_link","notification"]},
+                "app_version": {"type":"string","maxLength":11,"pattern":"^(?:[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|unknown)$","not":{"pattern":"[\\r\\n]"}},
+                "os": {"enum":["ios","ipados","android","windows","macos","linux","other","unknown"]},
+                "os_major": {"type":"integer","minimum":0,"maximum":99},
+                "browser": {"enum":["safari","chrome","firefox","edge","other","native","unknown"]},
+                "browser_major": {"type":"integer","minimum":0,"maximum":999},
+                "display": {"enum":["compact","medium","wide","unknown"]},
+                "device": {"enum":["iphone","ipad","other_phone","other_tablet","desktop","unknown"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record foreground minutes only when the client observed the end.",
+          "properties": {
+            "event_name": {"const": "session_ended"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["foreground_minutes"],
+              "properties": {
+                "foreground_minutes": {"type":"integer","minimum":0,"maximum":240}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record the result of a deliberate lookup, including offline attempts. Skip automatic map fetches.",
+          "properties": {
+            "event_name": {"const": "coverage_checked"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["city","result"],
+              "properties": {
+                "city": {"$ref":"#/$defs/city"},
+                "result": {"enum":["covered","unsupported","unavailable","offline"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Count matches when a search completes. Never send the query.",
+          "properties": {
+            "event_name": {"const": "street_search_completed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["city","matches"],
+              "properties": {
+                "city": {"$ref":"#/$defs/city"},
+                "matches": {"$ref":"#/$defs/count"}
+              }
+            }
+          }
+        },
+        {
+          "description": "Identify how the driver chose a block. Omit the street and block.",
+          "properties": {
+            "event_name": {"const": "street_selected"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["city","method"],
+              "properties": {
+                "city": {"$ref":"#/$defs/city"},
+                "method": {"enum":["gps","search","map"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Count a visible block result once, including cached or bundled data. Skip redraws.",
+          "properties": {
+            "event_name": {"const": "activity_viewed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["city","level","source"],
+              "properties": {
+                "city": {"$ref":"#/$defs/city"},
+                "level": {"$ref":"#/$defs/level"},
+                "source": {"enum":["network","cached","bundled"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record the committed hour, range or weekday interaction.",
+          "properties": {
+            "event_name": {"const": "history_explored"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["mode"],
+              "properties": {
+                "mode": {"enum":["hour","range","weekday"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record the chosen duration, including changes before parking.",
+          "properties": {
+            "event_name": {"const": "duration_selected"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["hours"],
+              "properties": {
+                "hours": {"$ref":"#/$defs/hours"}
+              }
+            }
+          }
+        },
+        {
+          "description": "On a successful local start or restart, summarize alternatives on device. This supplies session context only.",
+          "properties": {
+            "event_name": {"const": "parking_choice"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["level","action","alternatives","comparison"],
+              "properties": {
+                "level": {"$ref":"#/$defs/level"},
+                "action": {"enum":["start","restart"]},
+                "alternatives": {"$ref":"#/$defs/count"},
+                "comparison": {"enum":["high_to_lower","high_to_high","other","unknown"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record an extension or departure within 30 minutes of opening a reminder. Never send a stay ID.",
+          "properties": {
+            "event_name": {"const": "reminder_follow_up"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["action"],
+              "properties": {
+                "action": {"enum":["extend","depart"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Count a deliberate visit to Vehicles. Skip background sync.",
+          "properties": {
+            "event_name": {"const": "vehicles_opened"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["entry"],
+              "properties": {
+                "entry": {"enum":["navigation","alert","settings"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record entering the add form, even when the driver never submits it.",
+          "properties": {
+            "event_name": {"const": "vehicle_add_started"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["entry"],
+              "properties": {
+                "entry": {"enum":["garage","monitoring"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record the scan outcome without the image or recognized text.",
+          "properties": {
+            "event_name": {"const": "plate_scan_finished"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["method","result"],
+              "properties": {
+                "method": {"enum":["camera","photo"]},
+                "result": {"enum":["recognized","no_match","cancelled","failed"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record the input method and whether the driver corrected a scan. Omit all plate characters.",
+          "properties": {
+            "event_name": {"const": "registration_entered"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["method","correction"],
+              "properties": {
+                "method": {"enum":["typed","camera","photo"]},
+                "correction": {"enum":["edited","unchanged","not_applicable"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Count the history screen becoming visible, including cached history. Ignore pagination.",
+          "properties": {
+            "event_name": {"const": "ticket_history_viewed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["entry"],
+              "properties": {
+                "entry": {"enum":["garage","monitoring","alert"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record a ticket detail view and the local delay bucket if known.",
+          "properties": {
+            "event_name": {"const": "ticket_opened"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["entry","since_alert"],
+              "properties": {
+                "entry": {"enum":["history","inbox","push"]},
+                "since_alert": {"$ref":"#/$defs/delay"}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record intent to open an official portal. A click cannot confirm payment.",
+          "properties": {
+            "event_name": {"const": "portal_opened"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["purpose"],
+              "properties": {
+                "purpose": {"enum":["payment","lookup","services"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Count a manual refresh action, including a local cooldown. Skip automatic refreshes.",
+          "properties": {
+            "event_name": {"const": "refresh_requested"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["target","result"],
+              "properties": {
+                "target": {"enum":["garage","registration","history"]},
+                "result": {"enum":["accepted","cooldown","offline","failed"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record the result of an explicit system permission request.",
+          "properties": {
+            "event_name": {"const": "permission_result"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["permission","result"],
+              "properties": {
+                "permission": {"enum":["location","notifications","camera"]},
+                "result": {"enum":["granted","denied","limited","dismissed","unavailable"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record local scheduling, display or opening when observed. Django owns web push scheduling.",
+          "properties": {
+            "event_name": {"const": "reminder_observed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind","phase","channel"],
+              "not": {"properties": {"channel": {"const": "web_push"}, "phase": {"const": "scheduled"}}},
+              "properties": {
+                "kind": {"enum":["rise","ending","ended"]},
+                "phase": {"enum":["scheduled","shown","opened"]},
+                "channel": {"enum":["in_app","local","web_push"]}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record an actual tap on a ticket alert, independently of the inbox read marker.",
+          "properties": {
+            "event_name": {"const": "alert_opened"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["channel","delay"],
+              "properties": {
+                "channel": {"enum":["ios_push","web_push","inbox"]},
+                "delay": {"$ref":"#/$defs/delay"}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record a deliberate local setting change. Django owns actual subscription changes.",
+          "properties": {
+            "event_name": {"const": "preference_changed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["preference","value","after_alert"],
+              "properties": {
+                "preference": {"enum":["reminders","ticket_push","background_alerts"]},
+                "value": {"enum":["on","off"]},
+                "after_alert": {"type":"boolean"}
+              }
+            }
+          }
+        },
+        {
+          "description": "Measure device latency and failures, including offline calls. Exclude analytics traffic and server timings.",
+          "properties": {
+            "event_name": {"const": "operation_finished"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["operation","result","latency"],
+              "properties": {
+                "operation": {"enum":["launch","map_load","map_render","parking_sync","garage_sync","api","storage","worker_update"]},
+                "result": {"enum":["success","offline","timeout","rejected","failed"]},
+                "latency": {"$ref":"#/$defs/latency"}
+              }
+            }
+          }
+        },
+        {
+          "description": "Record an observed browser install callback only. Use session surface for installed launches.",
+          "properties": {
+            "event_name": {"const": "pwa_installed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        },
+        {
+          "description": "Record pricing preview activity. No purchase is implied.",
+          "properties": {
+            "event_name": {"const": "plan_previewed"},
+            "event_data": {
+              "type": "object", "additionalProperties": false,
+              "required": ["action"],
+              "properties": {
+                "action": {"enum":["view","select"]}
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

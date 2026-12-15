@@ -66,7 +66,12 @@ struct PlateScanPage: View {
         // another section leaves the panel where it is: the camera waits until it's pulled up.
         #if DEBUG
         .onAppear { if SentrySDK.isEnabled { SentrySDK.replay.pause() } }
-        .onDisappear { if SentrySDK.isEnabled { SentrySDK.replay.resume() } }
+        .onDisappear {
+            if SentrySDK.isEnabled { SentrySDK.replay.resume() }
+            if camera == .ready && picks == 0 && photoCandidates == nil && !photoFailed && !isReadingPhoto {
+                Analytics.shared.record("plate_scan_finished", ["method": "camera", "result": "cancelled"])
+            }
+        }
         #endif
         .task { camera = await CameraAccess.current() }
         // Back from Settings with the camera turned on, say.
@@ -126,8 +131,13 @@ struct PlateScanPage: View {
 
     /// Puts the plate in the form and goes back to it.
     private func use(_ plate: String) {
+        Analytics.shared.record("plate_scan_finished", ["method": "camera", "result": "recognized"])
+        apply(plate, method: "camera")
+    }
+
+    private func apply(_ plate: String, method: String) {
         picks += 1
-        draft.fill(fromScan: plate)
+        draft.fill(fromScan: plate, method: method)
         panel.showVehicles(.add(draft))
     }
 
@@ -169,7 +179,9 @@ struct PlateScanPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 6)
                 } else {
-                    ScanResults(title: "Possible plate text", results: photoCandidates.map(ScanResult.init), onUse: use)
+                    ScanResults(title: "Possible plate text", results: photoCandidates.map(ScanResult.init)) { plate in
+                        apply(plate, method: "photo")
+                    }
                 }
             }
         }
@@ -190,6 +202,8 @@ struct PlateScanPage: View {
             } catch {
                 photoFailed = true
             }
+            let result = photoFailed ? "failed" : photoCandidates?.isEmpty == false ? "recognized" : "no_match"
+            Analytics.shared.record("plate_scan_finished", ["method": "photo", "result": result])
             isReadingPhoto = false
             photoItem = nil
         }
@@ -210,7 +224,9 @@ private enum CameraAccess: Equatable {
         case .authorized:
             break
         case .notDetermined:
-            guard await AVCaptureDevice.requestAccess(for: .video) else { return .denied }
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            Analytics.shared.record("permission_result", ["permission": "camera", "result": granted ? "granted" : "denied"])
+            guard granted else { return .denied }
         case .denied:
             return .denied
         case .restricted:

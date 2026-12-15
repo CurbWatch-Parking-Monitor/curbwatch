@@ -60,12 +60,15 @@ class PushTransport(requests.Session):
         return super().request(method, url, **{**kwargs, "allow_redirects": False})
 
 
-def send(subscription, title, body, tag, page):
+def send(subscription, title, body, tag, page, *, kind=None):
+    payload = dict(title=title, body=body, tag=tag, page=page)
+    if page == "parked" and kind in MESSAGES:
+        payload["kind"] = kind
     try:
         with PushTransport() as transport:
             response = webpush(
                 subscription_info=validate_subscription(subscription),
-                data=json.dumps(dict(title=title, body=body, tag=tag, page=page)),
+                data=json.dumps(payload),
                 vapid_private_key=settings.WEB_PUSH_PRIVATE_KEY,
                 vapid_claims={"sub": settings.WEB_PUSH_SUBJECT},
                 ttl=120 if page == "parked" else 3600,
@@ -102,6 +105,7 @@ def flush_reminders():
                         MESSAGES[job.event],
                         f"parking-{job.pk}",
                         "parked",
+                        kind=job.event,
                     )
             except Exception:
                 if job.attempts < 2:

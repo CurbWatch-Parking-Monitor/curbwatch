@@ -63,6 +63,9 @@ struct MonitoringView: View {
             Section {
                 if available.contains(DCTicketServices.code) {
                     TextField("Plate number", text: $dcPlate)
+                    .onChange(of: dcPlate.isEmpty) { _, empty in
+                        if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
+                    }
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                     Picker("Registration state", selection: $dcState) {
@@ -138,6 +141,9 @@ struct MonitoringView: View {
             get: { adding != nil }, set: { if !$0 { adding = nil } }
         ), presenting: adding) { enrollment in
             Button(enrollment.city == NYCTicketServices.code ? "Authorize NYC checks for \(enrollment.plate)" : "Authorize hourly checks for \(enrollment.plate)") {
+                if enrollment.city != "us-ny-syracuse" {
+                    Analytics.shared.record("registration_entered", ["method": "typed", "correction": "not_applicable"])
+                }
                 Task { await refresh(enroll: enrollment) }
             }
         } message: { enrollment in
@@ -183,6 +189,9 @@ struct MonitoringView: View {
         let states = PlateState.byName.filter { !county || !["AS", "GU", "MP", "PR", "VI"].contains($0.code) }
         return Section {
             TextField("\(name) plate number", text: number)
+                    .onChange(of: number.wrappedValue.isEmpty) { _, empty in
+                        if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
+                    }
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
             Picker("Registration state", selection: state) {
@@ -198,7 +207,7 @@ struct MonitoringView: View {
                 $0.city == code && $0.plate == plate && $0.state == state.wrappedValue.code
             })
             NavigationLink("\(name) ticket history") {
-                ScrollView { CitySubscriptions(code: code, name: name).padding() }
+                ScrollView { CitySubscriptions(code: code, name: name, entry: "monitoring").padding() }
                     .navigationTitle("\(name) parking tickets")
                     .sentryReplayMask()
             }
@@ -208,7 +217,7 @@ struct MonitoringView: View {
             if let agency, let provider = agency.provider {
                 Text("\(provider) receives your plate and state. Checks run about hourly. Records can be delayed or incomplete.")
                 if let portal = agency.portal, portal.scheme == "https" {
-                    Link("Verify balances with \(name)", destination: portal)
+                    Link("Verify balances with \(name)", destination: portal).observingPortal("lookup")
                 }
             } else if county {
                 Text("Montgomery County receives your plate and state. Tickets can take up to seven days to appear.")
@@ -222,6 +231,9 @@ struct MonitoringView: View {
         Section {
             if available.contains(NYCTicketServices.code) {
                 TextField("NYC plate number", text: $nyPlate)
+                    .onChange(of: nyPlate.isEmpty) { _, empty in
+                        if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
+                    }
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                 Picker("Registration state", selection: $nyState) {
@@ -247,10 +259,10 @@ struct MonitoringView: View {
                 Text("NYC monitoring is currently unavailable.")
             }
             NavigationLink("NYC ticket history") {
-                ScrollView { NYCTicketHistory().padding() }.navigationTitle("NYC parking tickets")
+                ScrollView { NYCTicketHistory(entry: "monitoring").padding() }.navigationTitle("NYC parking tickets")
                     .sentryReplayMask()
             }
-            Link("Check with NYC Finance", destination: NYCTicketServices.lookup)
+            Link("Check with NYC Finance", destination: NYCTicketServices.lookup).observingPortal("lookup")
         } header: {
             Text("New York City")
         } footer: {

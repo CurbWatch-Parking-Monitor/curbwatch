@@ -54,4 +54,4 @@ for borough, lat, lon in [
 PY
 compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api python manage.py import_city us-ca-example /input/us-ca-example.json
 compose exec -T api python manage.py shell -c 'from core.models import City; from core.providers import IMPORTERS; assert City.objects.count()==len(IMPORTERS)+1'
-compose -f compose.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput
+compose -f compose.yaml -f compose.override.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput

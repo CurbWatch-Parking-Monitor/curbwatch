@@ -26,6 +26,8 @@ Optional [browser monitoring](backend/README.md#browser-monitoring) uses `SENTRY
 
 ## Start the backend
 
+To run a server without cloning the repository, follow [Deploy from GHCR](backend/README.md#deploy-from-ghcr). Each new release tag publishes the API, web and PostgreSQL images together. Pull `latest` or pin all three to the same Git tag with `CURBWATCH_VERSION`.
+
 From a fresh checkout with Docker Compose and Python 3 installed, run the following commands.
 
 ```sh

@@ -1,4 +1,5 @@
 **
+!compose.yaml
 !backend/
 backend/**
 !backend/**/*.py

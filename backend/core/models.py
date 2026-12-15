@@ -452,3 +452,4 @@ class TaskRun(models.Model):
 
 
 from .developer import models as developer_models  # noqa: E402,F401
+from .friends import models as friend_models  # noqa: E402,F401

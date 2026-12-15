@@ -24,15 +24,25 @@ import {
 } from "./risk.ts";
 import { Icon } from "./icons";
 import {
+  ActivityLayer,
+  activityColors,
+  activityWidth,
   blockZoom,
   Bounds,
+  canvasRatio,
   cityAt,
+  cityView,
   contains,
   constrain,
+  gridZoom,
   latitude,
+  mapPadding,
+  MapView,
   north,
   overview,
+  panOffset,
   Region,
+  sameWindow,
   scaleAt,
   streetZoom,
   viewBounds,
@@ -111,6 +121,8 @@ type Shape = [string, number[], string];
 })
 export class StreetMap {
   @Input({ required: true }) city!: City;
+  @Input({ required: true }) offline!: City;
+  @Input() activity?: ActivityLayer;
   @Input() allowRequests = true;
   @Input() loaded?: Bounds;
   @Input({ required: true }) cities!: [string, (typeof places)[string]][];
@@ -127,11 +139,10 @@ export class StreetMap {
   @Output() select = new EventEmitter<Block>();
   @Output() carTap = new EventEmitter<void>();
   @Output() moved = new EventEmitter<Point>();
+  @Output() explore = new EventEmitter<Point>();
   @Output() chooseCity = new EventEmitter<string>();
   @Output() overviewChange = new EventEmitter<boolean>();
-  @Output() viewportChange = new EventEmitter<
-    { visible: Bounds; padded: Bounds } | undefined
-  >();
+  @Output() viewportChange = new EventEmitter<MapView | undefined>();
   @ViewChild("base") base!: ElementRef<HTMLDivElement>;
   @ViewChild("labels") labels!: ElementRef<HTMLDivElement>;
   @ViewChild("surface") surface!: ElementRef<HTMLCanvasElement>;
@@ -145,9 +156,9 @@ export class StreetMap {
   map?: MapGL;
   shapes: Shape[] = [];
   region?: Region;
-  cityPins: { code: string; name: string; x: number; y: number }[] = [];
   readonly buffalo = BUFFALO;
   readonly syracuse = SYR;
+  cityPins: { code: string; name: string; x: number; y: number }[] = [];
   wide = false;
   fit = overview(innerWidth, innerHeight);
   center: Point = places[SYR].point;
@@ -155,15 +166,31 @@ export class StreetMap {
   frame = 0;
   moveTimer?: number;
   private pointers = new Map<number, Point>();
+  private painted?: {
+    center: Point;
+    zoom: number;
+    wide: boolean;
+    covered: boolean;
+    extend: boolean;
+    ratio: number;
+  };
+  private padding = 0;
   zoom = blockZoom;
   observer?: ResizeObserver;
   focus: Point = this.center;
   destroyed = false;
   async ngAfterViewInit() {
     const el = this.base.nativeElement;
+    // Move this single canvas under the DOM pins during a short pan. Its
+    // overscan matches the extra extent already requested from the server.
+    this.padding = mapPadding;
+    const style = this.surface.nativeElement.style;
+    style.inset = `-${mapPadding}px`;
+    style.width = style.height = `calc(100% + ${2 * mapPadding}px)`;
     this.focus = this.active?.center || this.center;
     this.zone.runOutsideAngular(() => {
       this.observer = new ResizeObserver(() => {
+        this.painted = undefined;
         const fitted = this.zoom <= this.fit.zoom + 0.01;
         this.fit = overview(el.clientWidth, el.clientHeight);
         this.map?.resize();
@@ -177,6 +204,7 @@ export class StreetMap {
         .then((r) => r.json())
         .then((data) => {
           this.region = new Region(data);
+          this.painted = undefined;
           this.redraw();
         })
         .catch(() => {});
@@ -184,6 +212,7 @@ export class StreetMap {
         .then((r) => r.json())
         .then((data) => {
           this.shapes = data;
+          this.painted = undefined;
           this.redraw();
         })
         .catch(() => {});
@@ -202,6 +231,10 @@ export class StreetMap {
         const map = (this.map = new lib.Map({
           container: el,
           style: { version: 8, sources: {}, layers: [] },
+          // Only the camera and DOM controls use MapLibre. Its transparent
+          // WebGL surface sits behind the independent, full-size street canvas.
+          pixelRatio: 0.125,
+          canvasContextAttributes: { powerPreference: "low-power" },
           center: this.center,
           zoom: this.zoom,
           minZoom: 4,
@@ -243,6 +276,7 @@ export class StreetMap {
     }
   }
   ngOnChanges() {
+    this.painted = undefined;
     this.redraw();
   }
   ngOnDestroy() {
@@ -291,7 +325,11 @@ export class StreetMap {
     this.redraw();
   }
   pick(p: Point) {
-    if (this.zoom < streetZoom) return;
+    if (this.zoom < gridZoom) return;
+    if (this.zoom < streetZoom) {
+      if (cityAt(p)) this.zone.run(() => this.explore.emit(p));
+      return;
+    }
     const hit = nearest(
       p,
       this.city.blocks,
@@ -413,38 +451,55 @@ export class StreetMap {
     const c = this.surface.nativeElement,
       w = c.clientWidth,
       h = c.clientHeight,
-      r = Math.min(2, devicePixelRatio),
-      g = c.getContext("2d")!;
-    if (!w || !h) return;
-    c.width = w * r;
-    c.height = h * r;
-    g.scale(r, r);
+      pad = this.padding,
+      width = w - 2 * pad,
+      height = h - 2 * pad;
+    if (width <= 0 || height <= 0) return;
     const [lng, lat] = this.center,
       sx = (this.scale = scaleAt(this.zoom)),
       cy = north(lat);
     const x = (n: number) => w / 2 + (n - lng) * sx,
       y = (n: number) => h / 2 - (north(n) - cy) * sx;
     const project = (p?: Point): Point | undefined =>
-      p ? [x(p[0]), y(p[1])] : undefined;
+      p ? [x(p[0]) - pad, y(p[1]) - pad] : undefined;
+    const overview = this.zoom < streetZoom;
+    const bounds = viewBounds(this.center, this.zoom, width, height);
+    const padded = viewBounds(
+      this.center,
+      this.zoom,
+      width,
+      height,
+      mapPadding,
+    );
+    // Syracuse's full grid and activity are available at both scales offline.
+    const local = overview ? this.offline : this.city;
     const visible =
-      this.zoom < 10 ||
-      (this.zoom < streetZoom && this.city.code !== SYR && this.region)
+      this.zoom < gridZoom || (overview && !cityView(SYR, padded))
         ? []
-        : this.city.blocks.filter(
+        : local.blocks.filter(
             ({ bounds: [a, b, c, d] }) =>
               x(c) > -40 && x(a) < w + 40 && y(d) < h + 40 && y(b) > -40,
           );
     const car = project(this.car);
     const carInView =
-      car && car[0] >= 0 && car[0] < w && car[1] >= 0 && car[1] < h;
-    const wide = this.zoom < streetZoom || (!visible.length && !carInView);
-    const bounds =
-      this.loaded &&
-      this.zoom >= streetZoom &&
-      (visible.length || cityAt(this.center) === this.city.code)
-        ? viewBounds(this.center, this.zoom, w, h)
+      car && car[0] >= 0 && car[0] < width && car[1] >= 0 && car[1] < height;
+    const win = windowAt(this.minute * 60000, local.data.timeZone, this.hours);
+    const layer =
+      overview &&
+      this.zoom >= gridZoom &&
+      sameWindow(this.activity?.window, win)
+        ? this.activity
         : undefined;
-    const extend = bounds && this.loaded && !contains(this.loaded, bounds);
+    const covered = !!layer && contains(layer.bounds, bounds);
+    const extend = overview
+      ? this.zoom >= gridZoom &&
+        !covered &&
+        this.cities.some(([id]) => id !== SYR && cityView(id, bounds))
+      : this.city !== this.offline &&
+        (!this.loaded || !contains(this.loaded, bounds)) &&
+        (visible.length > 0 || !!cityView(this.city.code, bounds));
+    // Panning past the last response shouldn't flash the city picker.
+    const wide = overview || (!visible.length && !carInView && !extend);
     this.zone.run(() => {
       this.viewportChange.emit(
         extend &&
@@ -453,7 +508,8 @@ export class StreetMap {
           !this.pointers.size
           ? {
               visible: bounds,
-              padded: viewBounds(this.center, this.zoom, w, h, 96),
+              padded,
+              window: overview ? win : undefined,
             }
           : undefined,
       );
@@ -466,16 +522,50 @@ export class StreetMap {
             .map(([code, { name, point }]) => ({
               code,
               name,
-              x: x(point[0]),
-              y: y(point[1]),
+              x: x(point[0]) - pad,
+              y: y(point[1]) - pad,
             }))
-            .filter((p) => p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h)
+            .filter(
+              (p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height,
+            )
         : [];
       this.sign = wide ? undefined : project(this.active?.center);
       this.pin = wide ? undefined : car;
       this.dot = wide ? undefined : project(this.gps);
       this.corner = wide ? undefined : project(this.ticketPin || undefined);
     });
+    // On dense overviews, one pixel per CSS pixel keeps the lines legible
+    // without multiplying the raster work on high-DPI phones.
+    const r = canvasRatio(w, h, layer?.dense ? 1 : devicePixelRatio);
+    const last = this.painted;
+    if (
+      pad &&
+      last &&
+      last.zoom === this.zoom &&
+      last.ratio === r &&
+      last.wide === wide &&
+      last.covered === covered &&
+      last.extend === extend
+    ) {
+      const offset = panOffset(last.center, this.center, this.zoom);
+      if (offset) {
+        c.style.transform = `translate3d(${offset[0]}px,${offset[1]}px,0)`;
+        return;
+      }
+    }
+    this.painted = {
+      center: this.center,
+      zoom: this.zoom,
+      wide,
+      covered,
+      extend,
+      ratio: r,
+    };
+    if (pad) c.style.transform = "";
+    const g = c.getContext("2d")!;
+    c.width = Math.round(w * r);
+    c.height = Math.round(h * r);
+    g.scale(c.width / w, c.height / h);
     const dark = this.dark,
       palette: Record<string, string> = dark
         ? {
@@ -500,21 +590,25 @@ export class StreetMap {
           };
     g.fillStyle = palette["base"];
     g.fillRect(0, 0, w, h);
-    if (wide) this.region?.draw(g, x, y, this.zoom, dark);
-    else if (extend && this.region && this.loaded && this.city.code !== SYR) {
+    if (wide) {
+      this.region?.draw(g, x, y, this.zoom, dark, !covered);
+      layer?.draw(g, this.center, this.zoom, dark);
+    } else if (extend && this.region && this.city.code !== SYR) {
       // Keep the cached street grid visible in the new margins until the
       // precise, selectable blocks arrive, including when offline.
       const b = this.loaded;
       g.save();
-      g.beginPath();
-      g.rect(0, 0, w, h);
-      g.rect(
-        x(b.west),
-        y(b.north),
-        x(b.east) - x(b.west),
-        y(b.south) - y(b.north),
-      );
-      g.clip("evenodd");
+      if (b) {
+        g.beginPath();
+        g.rect(0, 0, w, h);
+        g.rect(
+          x(b.west),
+          y(b.north),
+          x(b.east) - x(b.west),
+          y(b.south) - y(b.north),
+        );
+        g.clip("evenodd");
+      }
       this.region.drawStreets(g, x, y, this.zoom, dark);
       g.restore();
     }
@@ -575,7 +669,12 @@ export class StreetMap {
     );
     const occupied: number[][] = [];
     if (this.sign)
-      occupied.push([this.sign[0] - 96, this.sign[1] - 72, 192, 96]);
+      occupied.push([
+        this.sign[0] + pad - 96,
+        this.sign[1] + pad - 72,
+        192,
+        96,
+      ]);
     const label = (
       text: string,
       X: number,
@@ -615,9 +714,31 @@ export class StreetMap {
       g.restore();
       return true;
     };
+    const selected = this.active;
+    // Paint all visible activity in one stroke per color. Drawing thousands
+    // of separate paths during a wheel or pinch gesture stalls the camera.
+    const groups = activityColors.map(() => [] as Block[]);
+    const highlights = new Set<Block>();
+    for (const b of visible) {
+      if (!wide && (b === selected || this.ticket.includes(b))) continue;
+      if (!wide && b.name === this.street) {
+        highlights.add(b);
+        continue;
+      }
+      const a = local.rate(b, win.day, win.start, win.count);
+      if (a) groups[a.level].push(b);
+      else if (b.weekdays && b.tickets) groups[3].push(b);
+    }
+    g.globalAlpha = wide ? 0.85 : this.classic ? 0.78 : 0.7;
+    groups.forEach((blocks, i) => {
+      g.beginPath();
+      for (const b of blocks) b.lines.forEach(path);
+      stroke(activityColors[i], activityWidth(this.zoom));
+    });
+    g.globalAlpha = 1;
     if (wide) {
       for (const p of this.cityPins)
-        occupied.push([p.x - 94, p.y - 62, 188, 76]);
+        occupied.push([p.x + pad - 94, p.y + pad - 62, 188, 76]);
       for (const [pop, name, lng, lat] of this.region?.towns || []) {
         if (this.zoom < 7 && pop < 200000) continue;
         if (x(lng) < 0 || x(lng) > w || y(lat) < 0 || y(lat) > h) continue;
@@ -625,34 +746,6 @@ export class StreetMap {
       }
       return;
     }
-    const win = windowAt(
-      this.minute * 60000,
-      this.city.data.timeZone,
-      this.hours,
-    );
-    const selected = this.active;
-    // Paint all visible activity in one stroke per color. Drawing thousands
-    // of separate paths during a wheel or pinch gesture stalls the camera.
-    const activityColors = [...colors, "#4783d6"];
-    const groups = activityColors.map(() => [] as Block[]);
-    const highlights = new Set<Block>();
-    for (const b of visible) {
-      if (b === selected || this.ticket.includes(b)) continue;
-      if (b.name === this.street) {
-        highlights.add(b);
-        continue;
-      }
-      const a = this.city.rate(b, win.day, win.start, win.count);
-      if (a) groups[a.level].push(b);
-      else if (b.weekdays && b.tickets) groups[3].push(b);
-    }
-    g.globalAlpha = this.classic ? 0.78 : 0.7;
-    groups.forEach((blocks, i) => {
-      g.beginPath();
-      for (const b of blocks) b.lines.forEach(path);
-      stroke(activityColors[i], Math.min(5, 3.8 * size));
-    });
-    g.globalAlpha = 1;
     if (selected) highlights.add(selected);
     for (const b of this.ticket) highlights.add(b);
     for (const b of highlights) {

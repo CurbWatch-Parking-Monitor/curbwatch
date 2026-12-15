@@ -7,6 +7,8 @@
   @if (city) {
     <cw-map
       [city]="city"
+      [offline]="offline"
+      [activity]="activityLayer"
       [allowRequests]="online && !(tab === 'parked' && stay && !stayBlock)"
       [loaded]="neighborhood?.loaded"
       (viewportChange)="viewport($event)"
@@ -25,6 +27,7 @@
       [street]="street"
       (carTap)="go('parked')"
       (moved)="moved($event)"
+      (explore)="explore($event)"
       (select)="pick($event)"
     />
     <button

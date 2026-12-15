@@ -10,8 +10,13 @@ The Angular client uses the separate same-origin `/api/v1/web/` namespace. The n
 * Prefix the account routes below with `web/`. Login and signup set a host-only, Secure, HttpOnly, SameSite=Lax `__Host-curbwatch` cookie and return only `user` and `expires_at`. Logout revokes that browser session. Browser endpoints reject authorization headers and return private, non-cacheable responses.
 * Prefix parking, vehicles, tickets and notifications with `web/` and include `X-CurbWatch-Owner` with the current user ID to catch cross-tab sign-in changes. Parking writes also require a matching numeric `owner` field alongside consent. Filter a vehicle’s ticket history with `GET web/tickets/?vehicle=<uuid>`. The app uses `GET web/cities/` and `POST web/streets/nearby/` with the same payloads as the public native endpoints.
 * `POST web/streets/viewport/` returns all blocks in one city that intersect a map rectangle. Send `code`, `west`, `south`, `east` and `north` in the JSON body. Round the coordinates outward to three decimal places and split larger views into rectangles spanning at most 0.08 degrees on each axis. The response has the nearby format. Merge blocks by key within a single city revision. Empty rectangles return a null snapshot.
+* `POST web/streets/overview/` draws all intersecting blocks at city scale. Send the same rectangle fields, up to 0.6 degrees per axis, plus the local `day` (Monday = 0), `start` hour (0–23) and `count` of hourly slots (1–25). The response groups SVG paths by `unrated`, `low`, `moderate`, `high` and `weekday` (weekday totals only). Coordinates are Web Mercator meters with Y increasing south. Empty groups contain an empty string.
 * `PUT web/push/` takes a browser PushSubscription JSON object for ticket alerts. `DELETE web/push/` disables ticket push for that session. The existing device endpoints continue to handle native platforms.
 * `PUT web/reminders/` replaces the parking schedule for this browser subscription. Send `subscription` and an `events` object mapping `rise`, `ending` or `ended` to future ISO timestamps with offsets within 25 hours. An empty object cancels the schedule. The worker discards stale reminders.
+
+## Friends
+
+The [Friends API guide](FRIENDS.md) covers invitations, sharing, comparisons, awards, activity, groups, Parking Buddy and Wrapped. Use `/api/v1/friends/` for bearer sessions and `/api/v1/web/friends/` for browser sessions. Every browser Friends request requires `X-CurbWatch-Owner`. Friends never receive each other's ticket rows, plates, coordinates or account IDs. The owner's private ticket list now includes `public_id`, an opaque UUID for excluding incorrect matches.
 
 ## Accounts
 

@@ -1,4 +1,5 @@
 import { chromium, webkit } from "playwright";
+import { mapPadding } from "../src/region.ts";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -235,6 +236,27 @@ const server = createServer(async (req, res) => {
           hooks: [],
         }),
       );
+    if (path === "/api/v1/web/streets/overview/") {
+      assert.equal(req.method, "POST");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const { west, east, code } = JSON.parse(body);
+      const meters = (lon) => Math.round((lon * Math.PI * 6378137) / 180);
+      // One high-activity line across the requested part of Midtown.
+      const high =
+        code === NYC
+          ? `M${meters(west)} -4976124L${meters(east)} -4976124`
+          : "";
+      return res.end(
+        JSON.stringify({
+          unrated: "",
+          low: "",
+          moderate: "",
+          high,
+          weekday: "",
+        }),
+      );
+    }
     const viewport = path === "/api/v1/web/streets/viewport/";
     if (viewport || path === "/api/v1/web/streets/nearby/") {
       assert.equal(req.method, "POST");
@@ -620,7 +642,7 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(
-      () => document.querySelector("cw-map>canvas").width === innerWidth,
+      (pad) => document.querySelector("cw-map>canvas").width === innerWidth + 2 * pad, mapPadding,
     );
     await page.locator(".dial").waitFor();
     const sheet = await page.locator(".tray").boundingBox();
@@ -846,7 +868,7 @@ try {
     ]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction(
-        () => document.querySelector("cw-map>canvas").width === innerWidth,
+        (pad) => document.querySelector("cw-map>canvas").width === innerWidth + 2 * pad, mapPadding,
       );
       const map = page.locator(".maplibregl-canvas, .map-base[tabindex]");
       await map.focus();
@@ -898,7 +920,7 @@ try {
       if (id === DC) {
         await page.setViewportSize({ width: 2519, height: 1380 });
         await page.waitForFunction(
-          () => document.querySelector("cw-map>canvas").width === innerWidth,
+          (pad) => document.querySelector("cw-map>canvas").width === innerWidth + 2 * pad, mapPadding,
         );
         await map.focus();
         // WebKit may coalesce consecutive key events before MapLibre finishes
@@ -932,6 +954,67 @@ try {
         });
         assert.match(await page.locator(".blade").innerText(), /10th St NW/i);
         await shot("dc-zoom-out");
+      }
+      if (id === NYC) {
+        const nextView = () =>
+          page
+            .waitForRequest("**/web/streets/overview/")
+            .then((r) => r.postDataJSON());
+        const checkEdges = () =>
+          page.waitForFunction(() => {
+            const canvas = document.querySelector("cw-map>canvas");
+            const g = canvas.getContext("2d");
+            const left = Math.round(canvas.getBoundingClientRect().left);
+            return [5 - left, innerWidth - 6 - left].every((x) => {
+              const pixels = g.getImageData(
+                x,
+                canvas.height / 2 - 24,
+                1,
+                48,
+              ).data;
+              for (let i = 0; i < pixels.length; i += 4)
+                if (pixels[i] > pixels[i + 1] + 50) return true;
+              return false;
+            });
+          });
+        await map.focus();
+        const first = nextView();
+        for (let n = 0; n < 4; n++) {
+          await page.keyboard.press("-");
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+        }
+        const initial = await first;
+        assert.equal(initial.code, NYC);
+        assert.ok(initial.west < -74 && initial.east > -73.97);
+        await button("Show all").waitFor();
+        await checkEdges();
+        const canvas = page.locator("cw-map>canvas");
+        // A short drag moves the bitmap and city pin together, without losing
+        // either screen edge. Hold briefly before release to avoid inertia.
+        const marker = button("Explore New York City");
+        const pin = await marker.boundingBox();
+        await page.mouse.move(250, 140);
+        await page.mouse.down();
+        await page.mouse.move(202, 140, { steps: 6 });
+        await page.waitForFunction((start) =>
+          document.querySelector("cw-map>canvas").getBoundingClientRect().left < start - 25,
+          -mapPadding,
+        );
+        await page.waitForTimeout(200);
+        await page.mouse.up();
+        const shifted = await canvas.boundingBox();
+        const moved = await marker.boundingBox();
+        assert.ok(Math.abs(moved.x - pin.x - (shifted.x + mapPadding)) < 2);
+        await checkEdges();
+        await map.focus();
+        const next = nextView();
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("ArrowRight");
+        const strip = await next;
+        assert.ok(strip.east > initial.east);
+        assert.equal(strip.west, initial.east);
+        await checkEdges();
+        await shot("nyc-overview-pan");
       }
     }
     assert.deepEqual(areaRequests, [places[DC].point, places[MONTGOMERY].point, places[NYC].point, places[BUFFALO].point]);

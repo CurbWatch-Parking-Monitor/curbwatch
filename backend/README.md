@@ -12,9 +12,17 @@ curl -fsS http://127.0.0.1:8086/api/v1/cities/
 
 Bootstrap refuses to overwrite an existing .env. Protect this file and back it up separately. The PostgreSQL and RabbitMQ passwords initialize their volumes only once. Changing .env alone will not rotate an existing database or broker credential.
 
-The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Bethesda, Buffalo, Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
+The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Bethesda, Buffalo, Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters and a bounded cache of public city map layers. The API and workers use a separate non-superuser database role.
+
+The web overview shares a complete city layer only after a second request within ten minutes for the same published revision and local time window. Redis holds up to eight gzip payloads of at most 2 MiB each for 30 minutes, plus small lookup entries. A new map revision gets a different identity. Partial views run directly in PostGIS. Map cache keys and values exclude request bounds, accounts and parking information. See the [backend map benchmarks](../web/tests/performance/backend.md).
 
 The [public API and MCP guide](DEVELOPERS.md) covers web-only access management, the developer OpenAPI contract, plan limits, reverse proxy routes and webhooks.
+
+## Friends
+
+Apply migrations `0017_friends`, `0018_social` and `0019_social_push` before starting the updated API and workers. The Compose init service handles migrations. Friends works with the existing app sessions and queues. No activation step is required. Use the same release for API, scheduler, checks and delivery workers. The checks worker records coverage from successful lookups, the hourly social task checks milestones, and normal dispatch expires invitations and buddy timers.
+
+The [client guide](FRIENDS.md) covers both transports. The web client must consume `/#settings/friends/<token>` on the configured `WEB_ORIGIN` to open invitations. Keep fragments, request bodies and private responses out of logs and client caches. Friends is excluded from the developer API, MCP and webhooks.
 
 ## Public website
 

@@ -151,6 +151,9 @@ class Stays(generics.ListCreateAPIView):
         if display:
             record.display = record.display | display
         record.save(update_fields=["hours", "left_at", "current", "display"])
+        from .friends.buddy import clear_inactive
+
+        clear_inactive(request.user.pk)
         return Response(StayData(record).data, status=201 if created else 200)
 
 
@@ -540,7 +543,7 @@ class VehicleDetail(generics.DestroyAPIView):
 class TicketData(serializers.ModelSerializer):
     class Meta:
         model = Ticket
-        fields = ["id", "vehicle", "number", "details", "updated_at"]
+        fields = ["id", "public_id", "vehicle", "number", "details", "updated_at"]
 
 
 class Tickets(generics.ListAPIView):

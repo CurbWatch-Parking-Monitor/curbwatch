@@ -314,7 +314,7 @@ def build(streets, features, start, end, review=None):
     result = defaultdict(list)
     for key, (boro, name, details) in sorted(streets.blocks.items()):
         block = details.copy()
-        totals.apply(key, block, fines=False)
+        totals.apply(key, block)
         result[f"{name} · {BOROUGHS[boro]}"].append(block)
     snapshot = dict(
         version=1,

@@ -40,6 +40,10 @@ class User(AbstractUser):
 
 
 class Session(models.Model):
+    def __str__(self):
+        # The default representation exposes the digest in admin cascade previews.
+        return "Browser session" if self.browser else "Mobile session"
+
     digest = models.CharField(max_length=64, primary_key=True)
     browser = models.BooleanField(default=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -176,14 +180,23 @@ class Vehicle(Refreshable):
     plate = models.CharField(max_length=12)
     state = models.CharField(max_length=2)
     license_type = models.CharField(max_length=3, blank=True, default="")
+    notifications_enabled = models.BooleanField(default=True)
     source_updated_at = models.DateTimeField(null=True, blank=True)
     confirmed_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.state} {self.plate}"
+        # One plate may have multiple city subscriptions and multiple owners.
+        kind = f" {self.license_type}" if self.license_type else ""
+        return f"{self.state} {self.plate}{kind} · {self.city_id} · Account {self.user_id}"
 
     class Meta:
         verbose_name = "monitored vehicle"
+        indexes = [
+            models.Index(fields=["city", "plate", "state", "license_type"], name="vehicle_lookup"),
+            models.Index(
+                fields=["lease"], condition=models.Q(lease__isnull=False), name="vehicle_lease"
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "city", "state", "plate", "license_type"],
@@ -201,7 +214,7 @@ class Ticket(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return self.number
+        return f"{self.number} · {self.vehicle}"
 
     class Meta:
         verbose_name = "vehicle ticket"
@@ -212,6 +225,9 @@ class Ticket(models.Model):
 
 
 class Notification(models.Model):
+    def __str__(self):
+        return f"{self.event.title()} · Ticket #{self.ticket_id} · Notification #{self.pk}"
+
     ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE)
     event = models.CharField(max_length=16)
     created_at = models.DateTimeField(auto_now_add=True)

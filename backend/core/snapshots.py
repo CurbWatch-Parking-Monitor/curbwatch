@@ -45,6 +45,22 @@ def geometry(lines):
     return MultiLineString(*result, srid=4326)
 
 
+def block_key(code, street, block):
+    # NYC has multiple physical segments per numbered block and street labels
+    # can change without changing the saved spot.
+    if "segment" in block:
+        require(type(block["segment"]) is int and block["segment"] > 0, "Invalid source segment")
+        identity = f"{code}/segment-id/{block['segment']}"
+    else:
+        identity = f"{code}/{street.casefold()}/{block['block']}"
+    return sha256(identity.encode()).hexdigest()[:32]
+
+
+def encode_snapshot(data):
+    raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    return {"revision": sha256(raw).hexdigest(), "snapshot": raw}
+
+
 def prepare(code, data):
     require(
         re.fullmatch(r"us-[a-z]{2}-[a-z0-9]+(?:-[a-z0-9]+)*", code) and len(code) <= 50,
@@ -97,13 +113,7 @@ def prepare(code, data):
                 type(number) is int and all(isinstance(b[x], str) for x in ("from", "to")),
                 "Invalid block",
             )
-            identity = f"{code}/{street['name'].casefold()}/{number}"
-            if "segment" in b:
-                # NYC has multiple physical segments per numbered block, and
-                # street labels can change without changing the saved spot.
-                require(type(b["segment"]) is int and b["segment"] > 0, "Invalid source segment")
-                identity = f"{code}/segment-id/{b['segment']}"
-            key = sha256(identity.encode()).hexdigest()[:32]
+            key = block_key(code, street["name"], b)
             require(key not in keys, "Duplicate block")
             keys.add(key)
             tickets = b.get("tickets", 0)
@@ -148,7 +158,6 @@ def prepare(code, data):
         "uncategorized": total - sum(totals.values()),
         "attribution": data["attribution"],
     }
-    raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
     return dict(
         state=state,
         name=data["city"],
@@ -157,9 +166,8 @@ def prepare(code, data):
         coverage_end=end,
         weeks=weeks,
         generated_at=generated,
-        revision=sha256(raw).hexdigest(),
         summary=summary,
-        snapshot=raw,
+        **encode_snapshot(data),
     ), blocks
 
 

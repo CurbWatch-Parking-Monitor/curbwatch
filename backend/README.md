@@ -52,12 +52,27 @@ docker compose exec -T db pg_dump -U postgres -Fc curbwatch > "data/curbwatch-$(
 
 Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks delivery`.
 
-### Inspecting records and workers
+### Managing accounts and records
 
-Sign in at `/admin/` as a superuser or grant trusted staff the relevant **View** permissions. The operational pages are read-only. They can show private information including plates, email addresses, ticket details and precise parking locations. Limit access accordingly.
+Apply migration `0012_vehicle_lookup_indexes` before starting the updated API and workers. Sign in at `/admin/`. A superuser can assign the built-in **View**, **Add**, **Change** and **Delete** permissions per record type under **Groups** or on an individual staff account. Review existing grants before rollout. Write permissions on formerly read-only pages now take effect. These pages may show plates, addresses, ticket details and precise parking locations.
 
-- Open **Users** and select an account to find its monitored vehicles, vehicle tickets, synced parking stays, notifications, push devices and deliveries. The server sees only enrolled vehicles and uploaded stays. Device tokens, login sessions and reset challenges stay hidden.
-- Open **Cities** to browse street blocks and public violations. A full public import populates the archive independently of vehicle monitoring. The bundled map alone contains aggregates.
+For vehicle support, grant `core.view_user`, `core.view_vehicle` and whichever of `core.add_vehicle`, `core.change_vehicle` and `core.delete_vehicle` the operator needs. Account editing is separate. Only superusers can grant privileges or edit staff accounts. Django requires both Add and Change user to create users.
+
+1. Open **Users**, search by email and select an account. **Monitored vehicles** lists one row per city subscription. Local-only vehicles are unavailable to the server.
+2. Use **Add monitored vehicle** to enroll an authorized plate in one city. Choose a license type only for NYC. A new city inherits the existing alert preference for that account, plate and state.
+3. Use **Edit** to change alerts across the registration's cities. Muting cancels pending alerts and keeps ticket history. Changing the city, plate, state or license type requires confirmation and starts a fresh check. It clears that monitor's old tickets, notifications, deliveries, check results and developer access. To keep history for an existing registration, add a separate monitor.
+4. Use **Delete** to remove one city's monitor. Check the related records listed before confirming. Deleting a monitor or resetting its history requires Delete permission for any affected tickets, notifications and deliveries. Remove protected parking stays separately before deleting a user.
+
+**Garage cars** are the driver’s saved entries. Their registration and name are independent of city monitors. Correcting a saved registration clears its previous device lookup history. **Driver settings** updates profile preferences while preserving server-managed fields.
+
+The related links open filtered lists or start new records with the parent selected. Owners of existing private records are fixed. Open a monitor to add a ticket, then open a ticket to add a notification. An inbox entry alone sends no email or push. Provider checks may replace manual ticket edits.
+
+### City data and operations
+
+- **Cities** accepts a validated v1 JSON or JSON.gz snapshot. Creation also needs Add street block. Replacing a map requires Add, Change and Delete street block. A snapshot supplies the name, time zone and coverage. You can also edit the name, time zone and next check without uploading a file.
+- **Street blocks** uses the v1 block format and updates the published map and revision. A city must retain at least one block. **Public violations** takes a municipal source record, extracts the ticket identity and date, and refreshes archive counts. Activity maps reflect archive corrections on the next applicable rebuild. Later imports can replace manual changes. An archive, stay or monitor referencing a city prevents its deletion.
+- To register a **Push device**, open the user and choose an active session without an existing device. New tokens and web subscriptions are write-only. Session identifiers and reset credentials stay hidden. **Deliveries** default to cancelled. Selecting Pending can send a real email or push when due. Password reset deliveries are created only by recovery and cannot be edited.
+- Editing **Celery runs** changes recorded history only. It does not execute, retry or stop work.
 - Open **Celery runs** to filter worker executions by task, state, queue, time or worker. Search for a task ID to see its timing and outcome. A scheduled retry can be a refresh or delivery that caught a provider error and backed off. Delivery summaries count outcomes across the whole batch. Select **Inspect workers** for a fresh snapshot of responding workers, queues and active, reserved and scheduled tasks. The configured Beat schedule appears below. This screen requires `core.view_taskrun` and supports inspection only. It excludes messages still waiting in RabbitMQ.
 - The usual Compose rebuild applies migration 0005 and updates the workers. Run history starts when the updated workers execute tasks. Dispatch removes runs older than seven days and marks runs missing a completion after an hour as **Completion unknown**. Task arguments, raw results, exception messages and tracebacks are excluded from history.
 

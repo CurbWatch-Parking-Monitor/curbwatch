@@ -12,6 +12,8 @@ from core.models import (
     Block,
     City,
     Delivery,
+    DriverSettings,
+    GarageCar,
     Notification,
     PublicViolation,
     PushDevice,
@@ -38,6 +40,8 @@ class AdminViews(TestCase):
             synchronize(CODE)
         cls.admin = User.objects.create_superuser(**PROFILE)
         cls.owner = User.objects.create_user(**(PROFILE | {"email": "driver@example.invalid"}))
+        DriverSettings.objects.create(user=cls.owner)
+        GarageCar.objects.create(user=cls.owner, plate="DEMO123", state="NY")
         vehicle = Vehicle.objects.create(user=cls.owner, city_id=CODE, state="NY", plate="DEMO123")
         ticket = Ticket.objects.create(
             vehicle=vehicle, number="PRIVATE1", details={"status": "Open", "balance_cents": 1234}
@@ -66,7 +70,11 @@ class AdminViews(TestCase):
     def setUp(self):
         self.client.force_login(self.admin)
 
-    def test_lists_search_details_and_write_protection(self):
+    def test_lists_search_details_and_view_only_protection(self):
+        self.owner.is_staff = True
+        self.owner.save()
+        self.owner.user_permissions.set(Permission.objects.filter(codename__startswith="view_"))
+        self.client.force_login(self.owner)
         index = self.client.get(reverse("admin:index"))
         for model, search in (
             (City, ""),
@@ -74,6 +82,8 @@ class AdminViews(TestCase):
             (Stay, "driver"),
             (PublicViolation, "TEST-2"),
             (Vehicle, "demo123"),
+            (GarageCar, "demo123"),
+            (DriverSettings, "driver"),
             (Ticket, "driver"),
             (Notification, "PRIVATE1"),
             (PushDevice, "driver"),
@@ -105,7 +115,7 @@ class AdminViews(TestCase):
     def test_user_links_filter_related_records(self):
         Vehicle.objects.create(user=self.admin, city_id=CODE, state="NY", plate="OTHER")
         response = self.client.get(reverse("admin:core_user_change", args=[self.owner.pk]))
-        self.assertEqual(len(response.context["related_records"]), 6)
+        self.assertEqual(len(response.context["related_records"]), 8)
         for label, url in response.context["related_records"]:
             with self.subTest(label=label):
                 self.assertContains(response, url)

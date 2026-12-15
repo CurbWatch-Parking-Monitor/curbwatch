@@ -86,7 +86,6 @@ def reconcile(vehicle, rows):
                 continue
             ticket.details = row
             ticket.save()
-        item = Notification.objects.create(ticket=ticket, event="new" if created else "changed")
         result["new" if created else "changed"] += 1
         if len(result["changes"]) < 50:
             result["changes"].append(ticket)
@@ -100,6 +99,9 @@ def reconcile(vehicle, rows):
                     hooks.emit(vehicle, "ticket.status_changed", ticket.public_id)
                 if balance_event:
                     hooks.emit(vehicle, "ticket.balance_changed", ticket.public_id)
+        if not vehicle.notifications_enabled:
+            continue
+        item = Notification.objects.create(ticket=ticket, event="new" if created else "changed")
         # Initial lookup establishes a baseline, not a burst of historical alerts.
         if vehicle.last_success and (created or status_changed):
             queue_event(

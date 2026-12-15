@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from .models import (
     Block,
     City,
+    Delivery,
     DriverSettings,
     GarageCar,
     Notification,
@@ -144,6 +145,32 @@ class Stays(generics.ListCreateAPIView):
         return Response(StayData(record).data, status=201 if created else 200)
 
 
+def registration_rows(user, plate, state):
+    # City-specific monitors share a single alert preference for the registration.
+    return Vehicle.objects.filter(user=user, plate=plate, state=state)
+
+
+def set_notifications(rows, enabled):
+    rows.update(notifications_enabled=enabled)
+    if not enabled:
+        Delivery.objects.filter(notification__ticket__vehicle__in=rows, state="pending").update(
+            state="cancelled"
+        )
+
+
+def enroll_vehicle(user, plate, state, **fields):
+    rows = registration_rows(user, plate, state)
+    return Vehicle.objects.get_or_create(
+        user=user,
+        plate=plate,
+        state=state,
+        defaults={
+            "notifications_enabled": lambda: not rows.filter(notifications_enabled=False).exists()
+        },
+        **fields,
+    )
+
+
 class VehicleData(serializers.ModelSerializer):
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
     state = serializers.RegexField(r"^[A-Z]{2}$")
@@ -192,7 +219,7 @@ class VehicleData(serializers.ModelSerializer):
         return data
 
     def create(self, validated_data):
-        vehicle, created = Vehicle.objects.get_or_create(**validated_data)
+        vehicle, created = enroll_vehicle(**validated_data)
         if not created:
             raise serializers.ValidationError({"plate": "Already monitored."})
         return vehicle
@@ -385,7 +412,7 @@ class GarageMonitoring(APIView):
                 payload.pop("license_type", None)
             entry = VehicleData(data=payload)
             entry.is_valid(raise_exception=True)
-            vehicle, _ = Vehicle.objects.get_or_create(user=request.user, **entry.validated_data)
+            vehicle, _ = enroll_vehicle(user=request.user, **entry.validated_data)
             vehicles.append(vehicle)
         if snapshot is not None and len(vehicles) != len(enabled):
             raise serializers.ValidationError(

@@ -1,0 +1,177 @@
+"""Count-only Sentry diagnostics for ticket parsers awaiting live verification."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from enum import StrEnum
+
+import sentry_sdk
+from django.core.cache import cache
+
+from .syracuse_portal import PortalError
+
+# Remove a city after verifying a consenting driver's result against the source.
+AWAITING_VERIFICATION = {"DC", "NYC", "BUFFALO"}
+# Bump only when a changed parser needs a new positive sample.
+PARSER_VERSION = {"DC": 1, "NYC": 1, "BUFFALO": 1}
+# Keep the shared worker context limited to a signal code. Never pass
+# vehicle identifiers or account details to a parser.
+REVIEW_CITIES = {"DC": "us-dc-washington", "NYC": "us-ny-new-york-city", "BUFFALO": "us-ny-buffalo"}
+_review_signal = ContextVar("ticket_review_signal", default=None)
+SIGNALS = {
+    "TICKET_PARSE_SUCCESS": (
+        "info",
+        "First positive ticket result parsed. Verify against an authorized sample.",
+    ),
+    "TICKET_PARSE_FAILED": (
+        "error",
+        "The source reported tickets but the parser could not verify the complete result.",
+    ),
+    "UNEXPECTED_RESPONSE": (
+        "error",
+        "The parser could not verify a ticket result or confirm an empty lookup.",
+    ),
+    "UNKNOWN_VIOLATION": (
+        "warning",
+        "Review the NYC parking filter. Some violation labels were missing or unrecognized.",
+    ),
+}
+
+
+class Stage(StrEnum):
+    RESPONSE = "response format"
+    IDENTITY = "registration match"
+    COUNT = "source count"
+    LAYOUT = "table layout"
+    PAGE = "page size"
+    ROW = "ticket fields"
+    TOTALS = "result totals"
+    LABEL = "violation classification"
+    COMPLETE = "complete"
+
+
+@dataclass(slots=True)
+class ParseCounts:
+    stage: Stage = Stage.RESPONSE
+    returned: int | None = None
+    parsed: int = 0
+    unknown: int = 0
+    matched: bool = False
+
+    @property
+    def has_rows(self):
+        # DC can still show ticket rows after a change to its payment fields.
+        return bool(self.returned or self.parsed)
+
+
+def review_key(signal: str):
+    return f"ticket-parser-review:{signal}"
+
+
+@contextmanager
+def review_registration(vehicle):
+    """Keep one local candidate per signal for up to 24 hours during validation.
+
+    Scope this to a single synchronous lookup. Only a reported positive for
+    a matching registration qualifies. Staff must still get the driver's
+    permission before using it to test. A replacement registration changes
+    confirmed_at, so the admin filter can reject a stale reference.
+    """
+    token = _review_signal.set("")
+    try:
+        yield
+    finally:
+        signal = _review_signal.get()
+        _review_signal.reset(token)
+        if signal and REVIEW_CITIES.get(signal.partition("_")[0]) == vehicle.city_id:
+            try:
+                cache.add(review_key(signal), (vehicle.pk, vehicle.confirmed_at), timeout=86400)
+            except Exception:
+                pass  # Local review is optional, including during cache outages.
+
+
+def _report(city: str, signal: str, counts: ParseCounts):
+    """Send a fixed description and counts without inheriting the worker's Sentry scope."""
+    try:
+        if not sentry_sdk.is_initialized() or not isinstance(counts.stage, Stage):
+            return
+        if any(type(n) is not int or n < 0 for n in (counts.parsed, counts.unknown)):
+            return
+        if counts.returned is not None and (
+            type(counts.returned) is not int or counts.returned < 0
+        ):
+            return
+        client = sentry_sdk.get_client()
+        version = PARSER_VERSION[city]
+        level, explanation = SIGNALS[signal]
+        code = f"{city}_{signal}"
+        stage = counts.stage.value
+        key = f"ticket-parser:{client.options['environment']}:{code}:v{version}:{counts.stage.name}"
+        # Claim across workers. A crash before capture must not suppress future samples.
+        if not cache.add(key, True, timeout=60):
+            return
+        # Use the client directly. A scope can carry request data, task arguments,
+        # breadcrumbs and user IDs even when the message itself is safe.
+        event_id = client.capture_event(
+            {
+                "level": level,
+                "message": f"{code} ({stage}) — {explanation}",
+                "fingerprint": [code, str(version), stage],
+                # Prevent the SDK from adding stack frames with parser locals.
+                "threads": {"values": []},
+                "tags": {
+                    "city": city,
+                    "signal": code,
+                    "parser_version": str(version),
+                    "stage": stage,
+                },
+                "extra": {
+                    "returned": counts.returned,
+                    "parsed": counts.parsed,
+                    "unknown": counts.unknown,
+                },
+            }
+        )
+        if event_id:
+            cache.set(key, True, timeout=None if signal == "TICKET_PARSE_SUCCESS" else 3600)
+            if (
+                counts.matched
+                and counts.has_rows
+                and city in AWAITING_VERIFICATION
+                and _review_signal.get() is not None
+            ):
+                _review_signal.set(code)
+    except Exception:
+        # A cache or telemetry outage must never mask a parser error or lose a ticket.
+        return
+
+
+@contextmanager
+def monitor_ticket_parse(city: str):
+    """Observe one authorized lookup, after submission and before account reconciliation.
+
+    Set stage before each validation, returned to the independent source count
+    when available, parsed to the number of parking rows decoded, and unknown
+    to unclassified NYC rows. Set matched only after verifying the registration
+    for local review. Never pass a registration, raw response, violation text
+    or exception to Sentry.
+
+    A verified empty result or camera-only release is silent. Only a completed
+    parse can mark the first positive for a city and parser version in the shared
+    cache. Eviction can rearm it. Keep failure monitoring after verification.
+    Invalid results must still reach the worker's retry path, even when Sentry
+    is disabled. Transport failures and CAPTCHA retries belong outside this check.
+    """
+    counts = ParseCounts()
+    try:
+        yield counts
+    except (PortalError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+        signal = "TICKET_PARSE_FAILED" if counts.has_rows else "UNEXPECTED_RESPONSE"
+        _report(city, signal, counts)
+        raise
+    if counts.unknown:
+        counts.stage = Stage.LABEL
+        _report(city, "UNKNOWN_VIOLATION", counts)
+    elif counts.parsed and city in AWAITING_VERIFICATION:
+        counts.stage = Stage.COMPLETE
+        _report(city, "TICKET_PARSE_SUCCESS", counts)

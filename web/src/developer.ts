@@ -2,6 +2,7 @@ import { Component, ChangeDetectionStrategy, inject } from "@angular/core";
 import { DatePipe } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { Store, message } from "./store";
+import { appRoute } from "./routes";
 
 type Vehicle = { id: string; city_id: string; plate: string; state: string };
 type Grant = { id: string; scopes: string[]; vehicles: string[] };
@@ -116,7 +117,7 @@ type Access = {
 export class Developer {
   store = inject(Store);
   path = "profile/api-key/";
-  nonce = location.hash.match(/^#settings\/developer\/([\w-]{43})$/)?.[1] || "";
+  nonce = appRoute(location.hash)?.nonce || "";
   data?: Access;
   busy = false;
   error = "";

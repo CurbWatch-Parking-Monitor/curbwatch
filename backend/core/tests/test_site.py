@@ -117,7 +117,26 @@ class PublicSiteTests(SimpleTestCase):
                 with self.subTest(dsn=invalid), patch.dict(os.environ, SENTRY_WEB_DSN=invalid):
                     self.assertEqual(self.client.get("/web-config.json").json(), {})
 
+    def test_missing_page_links_work_from_nested_paths(self):
+        response = self.client.get("/missing/parking/spot/")
+        self.assertContains(response, "You’ve been<br><span>curbstopped.</span>", status_code=404)
+        self.assertContains(response, "We’ll let you off with a warning.", status_code=404)
+        self.assertContains(response, "<strong>404</strong>", status_code=404)
+        for link in (
+            'href="/"',
+            'href="/style.css"',
+            'src="/theme.js"',
+            'href="/privacy/"',
+            'href="/terms/"',
+        ):
+            self.assertContains(response, link, status_code=404)
+
+    def test_non_html_request_skips_the_website(self):
+        response = self.client.get("/missing/", HTTP_ACCEPT="application/json")
+        self.assertNotContains(response, "curbstopped", status_code=404)
+
     def test_site_does_not_replace_api_routes(self):
-        self.assertEqual(self.client.get("/api/v1/unknown/").status_code, 404)
+        for url in ("/api/v1/unknown/", "/api/v1/web/unknown/", "/api/public/v1/unknown/"):
+            self.assertNotContains(self.client.get(url), "curbstopped", status_code=404)
         self.assertEqual(self.client.get("/backend/config/settings.py").status_code, 404)
         self.assertEqual(self.client.get("/admin/").status_code, 302)

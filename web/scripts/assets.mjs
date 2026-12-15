@@ -1,8 +1,18 @@
 import { copyFile, mkdir, readdir } from "node:fs/promises";
 import sharp from "sharp";
 const out = "generated/";
-for (const path of ["ocr/core", "ocr/lang", "licenses"])
+for (const path of ["ocr/core", "ocr/lang", "licenses", "fonts"])
   await mkdir(out + path, { recursive: true });
+// Serve the same 404 in development, the standalone build and the installed app.
+for (const file of [
+  "404.html",
+  "style.css",
+  "theme.js",
+  "logo.svg",
+  "fonts/inter.woff2",
+])
+  await copyFile("../landing/" + file, out + file);
+await copyFile("../landing/fonts/Inter.txt", out + "licenses/Inter.txt");
 for (const size of [180, 192, 512])
   await sharp(
     "../ios/CurbWatch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",

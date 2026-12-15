@@ -7,6 +7,7 @@ import {
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { App } from "./app";
+import { appRoute } from "./routes";
 import { Store, message } from "./store";
 
 const actions = {
@@ -114,7 +115,19 @@ export class Session {
   media = matchMedia("(prefers-color-scheme: dark)");
   dark = this.media.matches;
 
+  @HostListener("window:hashchange")
+  checkRoute() {
+    if (
+      ["/", "/index.html"].includes(location.pathname) &&
+      appRoute(location.hash)
+    )
+      return true;
+    location.replace("/404.html");
+    return false;
+  }
+
   async ngOnInit() {
+    if (!this.checkRoute()) return;
     this.media.addEventListener(
       "change",
       (event) => (this.dark = event.matches),

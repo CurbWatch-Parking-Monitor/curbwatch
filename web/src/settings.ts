@@ -22,6 +22,7 @@ import {
 import { Icon } from "./icons";
 import { TicketStatus } from "./ticket-status";
 import { Developer } from "./developer";
+import { settingsPages } from "./routes";
 import { states, licenseTypes, VehicleNotifications } from "./garage";
 import { City, SYR, DC, NYC, places, money } from "./risk.ts";
 @Component({
@@ -47,18 +48,7 @@ export class Settings {
   @Output() reminders = new EventEmitter<void>();
   @ViewChild("dialog") dialog!: ElementRef<HTMLDialogElement>;
   store = inject(Store);
-  pages: Record<string, string> = {
-    home: "Settings",
-    developer: "API & MCP",
-    account: "Account",
-    profile: "Profile",
-    monitor: "Ticket monitoring",
-    inbox: "Notifications",
-    history: "Parking history",
-    privacy: "Data & privacy",
-    plans: "Plan preview",
-    tickets: "Ticket history",
-  };
+  pages = settingsPages;
   accounts = ["monitor", "inbox", "history", "profile", "developer", "plans"];
   names = places;
   locations = Object.entries(places);

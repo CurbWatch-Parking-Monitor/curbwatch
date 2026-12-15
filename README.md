@@ -20,6 +20,8 @@ The site follows the device’s appearance by default. The sun or moon button ov
 
 The backend image serves the same pages at `/`, `/privacy/` and `/terms/`. Rebuild the image after editing the site. See the [operator guide](backend/README.md#public-website) for hosting details.
 
+The public site and web app share [one 404 page](landing/404.html). Django and Nginx return it for missing pages, and the web app opens it for unknown links such as `/#settings/missing`. Rebuild both images after changing the page or its shared styles.
+
 Optional [browser monitoring](backend/README.md#browser-monitoring) uses `SENTRY_LANDING_DSN` at runtime. Keep the value in an ignored environment file or deployment settings.
 
 ## Start the backend

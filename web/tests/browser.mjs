@@ -325,6 +325,8 @@ const server = createServer(async (req, res) => {
         ".webmanifest": "application/manifest+json",
         ".css": "text/css",
         ".png": "image/png",
+        ".svg": "image/svg+xml",
+        ".woff2": "font/woff2",
       }[extname(path === "/" ? "index.html" : path)] ||
         "application/octet-stream",
     );
@@ -359,7 +361,9 @@ async function checkMonitoring(browser, url) {
       json: {},
     }),
   );
-  await page.goto(url + "/?code=PRIVATE_TOKEN#PRIVATE_ROUTE");
+  // Use a valid private consent link so the app handles the error after routing.
+  const nonce = "PRIVATE_ROUTE".padEnd(43, "x");
+  await page.goto(url + "/?code=PRIVATE_TOKEN#settings/developer/" + nonce);
   await page.getByRole("heading", { name: "Log in" }).waitFor();
   const envelope = page.waitForRequest(
     (req) =>
@@ -456,6 +460,17 @@ try {
     );
     assert.equal(await button("Continue offline").count(), 0);
   };
+  const notFound = async () => {
+    await page
+      .getByRole("heading", { name: "You’ve been curbstopped." })
+      .waitFor();
+    assert.equal(await page.locator(".plate strong").textContent(), "404");
+    await page.getByRole("link", { name: "Back home" }).click();
+    await page.waitForURL(url + "/");
+  };
+  await page.goto(url + "/#missing");
+  await notFound();
+  await locked();
   await page.goto(url + "/#vehicles");
   await locked();
   await shot("login");
@@ -481,6 +496,9 @@ try {
   await page.getByText("Marshall St", { exact: true }).first().waitFor();
   assert.equal(page.url(), url + "/");
   await page.waitForFunction(() => navigator.serviceWorker?.controller != null);
+  await page.evaluate(() => (location.hash = "settings/no-such-page"));
+  await notFound();
+  await page.getByText("Marshall St", { exact: true }).first().waitFor();
   page.on("response", (r) => {
     if (r.status() >= 400) console.log(r.status(), r.url());
   });

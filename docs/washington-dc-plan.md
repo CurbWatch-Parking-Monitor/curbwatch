@@ -46,7 +46,7 @@ Follow the [operator instructions](../backend/README.md#washington-dc). The [sou
 
 Every accepted release must map at least 70% of the activity window and include all four quadrants. These thresholds are operational choices from the pilot. The verified final day sets the window. Each dated weekday-hour contributes once per week to its activity mask, even if multiple tickets were issued. Unknown violation codes go to Other. The archive retains all outcomes and keeps withdrawn tickets out of subsequent maps.
 
-Startup seeds each missing city from an aggregate without contacting the municipal services. The first scheduled sync adds the archive. Each sync reconciles the full history, publishes atomically and rejects older coverage. The [integration tests](../backend/core/tests/test_dc.py) exercise failed imports, corrections across months, withdrawals, private enrollment rejection and stable parking keys. The DC snapshot ships with the backend. The offline iPhone map remains Syracuse-only.
+Startup seeds each missing city from an aggregate without contacting the municipal services. The first scheduled sync adds the archive. Later syncs check monthly counts and layer URLs, reconcile new or changed months, publish atomically and reject older coverage. Use `sync_city us-dc-washington --full` to check same-count corrections. The [integration tests](../backend/core/tests/test_dc.py) exercise failed imports, corrections across months, withdrawals, private enrollment rejection and stable parking keys. The DC snapshot ships with the backend. The offline iPhone map remains Syracuse-only.
 
 ### Staging observations
 

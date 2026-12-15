@@ -231,7 +231,15 @@ class DCIntegration(APITestCase):
             ticket(1, date(2025, 10, 1), TICKET_NUMBER="older")
         ]
         self.months = self.enterContext(
-            patch.object(source, "months", return_value={MONTH: ("example", 4)})
+            patch.object(
+                source,
+                "months",
+                return_value={
+                    MONTH: ("example", 4),
+                    date(2026, 9, 1): ("sept", 1),
+                    date(2025, 10, 1): ("older", 1),
+                },
+            )
         )
         self.enterContext(patch.object(dc, "fetch_streets", return_value=streets()))
         self.enterContext(patch.object(dc, "fetch_tickets", return_value=self.rows))
@@ -310,7 +318,7 @@ class DCIntegration(APITestCase):
         )
         self.assertEqual(self.client.post(API + "parking/", stay, format="json").status_code, 201)
         self.rows[0]["attributes"]["FINE_AMOUNT"] = 65
-        synchronize(dc.CODE)
+        synchronize(dc.CODE, full=True)
         self.assertEqual(
             Stay.objects.get().block_key, Block.objects.get(city_id=dc.CODE, street="A ST NW").key
         )
@@ -320,11 +328,11 @@ class DCIntegration(APITestCase):
         row = PublicViolation.objects.get(ticket_number="TEST-1")
         self.rows[0] = ticket(1, date(2026, 9, 30))
         self.rows.append(ticket(2, TICKET_NUMBER="extra"))
-        synchronize(dc.CODE)
+        synchronize(dc.CODE, full=True)
         self.assertEqual(self.months.call_args.args[1], date(2025, 10, 1))
         self.assertEqual(PublicViolation.objects.get(pk=row.pk).issued_on, date(2026, 9, 30))
         self.rows.pop()
-        summary = synchronize(dc.CODE)
+        summary = synchronize(dc.CODE, full=True)
         self.assertFalse(PublicViolation.objects.get(ticket_number="extra").in_feed)
         self.assertTrue(PublicViolation.objects.get(ticket_number="older").in_feed)
         self.assertEqual(summary["history"]["retained"], 6)
@@ -334,7 +342,7 @@ class DCIntegration(APITestCase):
         self.assertIsNone(synchronize(dc.CODE, claim="expired"))
         with patch.object(dc, "fetch_tickets", return_value=self.rows[:3]):
             with self.assertRaisesRegex(ValueError, "coverage"):
-                synchronize(dc.CODE)
+                synchronize(dc.CODE, full=True)
         with (
             patch.object(source, "months", return_value={date(2026, 9, 1): ("example", 4)}),
             patch.object(
@@ -344,17 +352,17 @@ class DCIntegration(APITestCase):
             ),
         ):
             with self.assertRaisesRegex(ValueError, "older coverage"):
-                synchronize(dc.CODE)
+                synchronize(dc.CODE, full=True)
         self.rows.append(ticket(1, date(2026, 9, 30)))
         with self.assertRaisesRegex(ValueError, "Duplicate"):
-            synchronize(dc.CODE)
+            synchronize(dc.CODE, full=True)
         self.rows.pop()
         self.rows[0]["attributes"]["TICKET_NUMBER"] = ""
         with self.assertRaisesRegex(ValueError, "Missing"):
-            synchronize(dc.CODE)
+            synchronize(dc.CODE, full=True)
         self.rows[0] = ticket(1, FINE_AMOUNT=90)
         with patch("core.archive.merge_feed", side_effect=ValueError("failed merge")):
             with self.assertRaisesRegex(ValueError, "failed merge"):
-                synchronize(dc.CODE)
+                synchronize(dc.CODE, full=True)
         self.assertEqual(City.objects.get(pk=dc.CODE).revision, initial.revision)
         self.assertEqual(PublicViolation.objects.count(), 5)

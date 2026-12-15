@@ -7,8 +7,10 @@ import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched
+
+from .rollups import Activity
 
 TICKETS = (
     "https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/"
@@ -124,12 +126,55 @@ def fetch_streets():
     return features
 
 
-def fetch_tickets():
-    """Stream every published feature, checking both page membership and source revision."""
+def revision():
+    return request(TICKETS)["editingInfo"]["dataLastEditDate"]
+
+
+def timestamp(day):
+    return f"TIMESTAMP '{day.isoformat()} 00:00:00'"
+
+
+def older_counts(before):
+    """Detect backfilled months without requesting any historical ticket attributes."""
+    where = f"issued_date < {timestamp(before)}"
+    data = request(
+        TICKETS + "/query",
+        where=where,
+        returnGeometry="false",
+        groupByFieldsForStatistics="EXTRACT(YEAR FROM issued_date)*100 + EXTRACT(MONTH FROM issued_date)",
+        outStatistics=json.dumps(
+            [
+                {
+                    "statisticType": "count",
+                    "onStatisticField": "ObjectId",
+                    "outStatisticFieldName": "tickets",
+                }
+            ]
+        ),
+    )
+    totals = {}
+    for feature in data["features"]:
+        row = feature["attributes"]
+        year, month = divmod(int(row["EXPR_1"]), 100)
+        totals[date(year, month, 1)] = int(row["tickets"])
+    if (
+        data.get("exceededTransferLimit")
+        or sum(totals.values())
+        != request(TICKETS + "/query", where=where, returnCountOnly="true")["count"]
+    ):
+        raise ValueError("Incomplete Syracuse monthly counts")
+    return totals
+
+
+def fetch_tickets(since=None, expected_revision=None, *, corrections=()):
+    """The ArcGIS date field stores local wall time labelled as UTC."""
     query = TICKETS + "/query"
-    revision = request(TICKETS)["editingInfo"]["dataLastEditDate"]
-    count = request(query, where="1=1", returnCountOnly="true")["count"]
-    ids = sorted(request(query, where="1=1", returnIdsOnly="true")["objectIds"])
+    version = expected_revision if expected_revision is not None else revision()
+    where = "1=1" if since is None else f"issued_date >= {timestamp(since)} OR issued_date IS NULL"
+    for first, last in corrections:
+        where += f" OR (issued_date >= {timestamp(first)} AND issued_date < {timestamp(last + timedelta(days=1))})"
+    count = request(query, where=where, returnCountOnly="true")["count"]
+    ids = sorted(request(query, where=where, returnIdsOnly="true")["objectIds"])
     if not count or len(ids) != count or len(set(ids)) != count:
         raise RuntimeError("Incomplete ticket ID list")
 
@@ -149,7 +194,7 @@ def fetch_tickets():
     with ThreadPoolExecutor(max_workers=2) as workers:
         for rows in workers.map(page, batched(ids, 1000, strict=False)):
             yield from rows
-    if request(TICKETS)["editingInfo"]["dataLastEditDate"] != revision:
+    if revision() != version:
         raise RuntimeError("Source changed during download")
 
 
@@ -169,7 +214,7 @@ def identify(feature):
     return attributes["ticket_number"], local.date() if local else None, attributes["status"]
 
 
-def build(raw_streets, features, start, end):
+def index(raw_streets):
 
     # Group segments into blocks: street key -> block number -> geometry and cross streets.
     names = defaultdict(Counter)
@@ -210,21 +255,22 @@ def build(raw_streets, features, start, end):
         base = key.split("|")[0]
         return by_base[base][0] if len(by_base.get(base, ())) == 1 else None
 
-    # Bit i of a mask = the i-th most recent comparable date for that weekday.
-    weekday_end = {}
-    for offset in range(7):
-        day = end - timedelta(days=offset)
-        weekday_end[day.weekday()] = day
+    return blocks, names, resolve
 
-    masks = defaultdict(lambda: defaultdict(int))
-    totals, fines, cats = Counter(), defaultdict(list), defaultdict(Counter)
+
+def summarize(streets, features, start, end):
+    blocks, _, resolve = streets
+    result = Activity(end)
     # Ticket issuance is evidence of activity regardless of its eventual disposition.
     for feature in features:
         row = feature["attributes"]
         local = issued_at(row)
+        if local is None:
+            continue
         day = local.date()
         if not start <= day <= end:
             continue
+        result.rows += 1
         location = (row["location"] or "").strip()
         match = re.match(r"\s*(\d+)", location)
         key = resolve(location) if location else None
@@ -237,14 +283,16 @@ def build(raw_streets, features, start, end):
             if abs(nearest - number) > 100:
                 continue
             number = nearest
-        weeks_ago = (weekday_end[day.weekday()] - day).days // 7
-        slot = day.weekday() * 24 + local.hour  # Monday 00:00 = slot 0
-        masks[(key, number)][slot] |= 1 << weeks_ago
-        totals[(key, number)] += 1
-        cats[(key, number)][category(row["description"])] += 1
-        if row["amount"] is not None:
-            fines[(key, number)].append(float(row["amount"]))
+        result.add((key, number), day, local.hour, category(row["description"]), row["amount"])
+    return result
 
+
+def build(raw_streets, features, start, end):
+    network = index(raw_streets)
+    blocks, names, _ = network
+    totals = (
+        features if isinstance(features, Activity) else summarize(network, features, start, end)
+    )
     streets = []
     for key in sorted(blocks, key=lambda k: names[k].most_common(1)[0][0]):
         street = {"name": names[key].most_common(1)[0][0], "blocks": []}
@@ -256,15 +304,11 @@ def build(raw_streets, features, start, end):
                 "to": info["to"],
                 "lines": info["lines"],
             }
-            if totals[id_]:
-                block["tickets"] = totals[id_]
-                block["fine"] = round(sum(fines[id_]) / len(fines[id_])) if fines[id_] else None
-                block["cats"] = [[c, n] for c, n in cats[id_].most_common()]
-                block["slots"] = sorted([slot, mask] for slot, mask in masks[id_].items())
+            totals.apply(id_, block)
             street["blocks"].append(block)
         streets.append(street)
 
-    if not totals:
+    if not totals.blocks:
         raise ValueError("No ticket locations matched the street network")
     snapshot = {
         "version": 1,

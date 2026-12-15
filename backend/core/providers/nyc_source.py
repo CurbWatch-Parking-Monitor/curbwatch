@@ -179,12 +179,16 @@ def release(today, previous=None):
     return start, end, {STREETS: metadata(STREETS), **revisions}
 
 
-def verified_files(start, end, revisions):
+def prune_cache():
     # Reuse verified exports on retries, but limit retention of old releases.
     cache = Path(os.environ.get("NYC_CACHE_DIR", Path.home() / ".cache" / "curbwatch-nyc"))
     for cached in cache.glob("[0-9a-f]" * 64 + ".csv.gz"):
         if cached.stat().st_mtime < time.time() - 7 * 86400:
             cached.unlink(missing_ok=True)
+
+
+def verified_files(start, end, revisions):
+    prune_cache()
     paths = download(start, end, revisions)
     scope = period(start, end)
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -205,3 +209,42 @@ def verified_rows(path, expected):
     except (OSError, EOFError, ValueError, csv.Error):
         path.unlink(missing_ok=True)
         raise
+
+
+def inventory(dataset, start, end):
+    """Cheap daily counts include late postings in adjacent fiscal datasets."""
+    scope = period(start, end)
+    rows = query(
+        dataset,
+        **{
+            "$where": scope,
+            "$select": "issue_date,count(*) as n",
+            "$group": "issue_date",
+            "$limit": (end - start).days + 1,
+        },
+    )
+    days = Counter()
+    for row in rows:
+        day = date.fromisoformat(row["issue_date"][:10])
+        if not start <= day <= end:
+            raise ValueError("Unexpected NYC inventory date")
+        days[day.isoformat()] += int(row["n"])
+    if sum(days.values()) != count(dataset, scope):
+        raise ValueError("Incomplete NYC ticket inventory")
+    return dict(days)
+
+
+def read_issues(dataset, version, start, end, counts):
+    expected = {k: v for k, v in counts.items() if start.isoformat() <= k <= end.isoformat()}
+    if not expected:
+        return
+    path = extract(dataset, ISSUE_COLUMNS, period(start, end), version)
+    observed = Counter()
+    for row in verified_rows(path, sum(expected.values())):
+        if len(row) != len(ISSUE_COLUMNS.split(",")):
+            raise ValueError("Unexpected NYC issue columns")
+        observed[row[1][:10]] += 1
+        yield row
+    if observed != expected:
+        path.unlink(missing_ok=True)
+        raise ValueError("NYC export does not match daily inventory")

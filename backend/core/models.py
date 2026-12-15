@@ -69,12 +69,27 @@ class City(Refreshable):
     revision = models.CharField(max_length=64)
     snapshot = models.BinaryField()
     summary = models.JSONField()
+    archive_state = models.JSONField(default=dict, editable=False)
 
     class Meta:
         verbose_name_plural = "cities"
 
     def __str__(self):
         return self.code
+
+
+class ActivitySlice(models.Model):
+    """Disposable map totals for a calendar month or a clipped boundary month."""
+
+    city = models.ForeignKey(City, on_delete=models.CASCADE)
+    start = models.DateField()
+    end = models.DateField()
+    totals = models.BinaryField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["city", "start"], name="activity_slice_start")
+        ]
 
 
 class Block(models.Model):

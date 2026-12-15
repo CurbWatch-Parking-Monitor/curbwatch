@@ -224,11 +224,11 @@ def months(today, first=None):
         month = previous(month)
 
 
-def monthly_rows(month, layer, recent):
+def monthly_rows(month, layer, recent, *, fresh=False):
     url, count = layer
     days = Counter()
     lifetime = timedelta(hours=12) if recent else timedelta(days=30)
-    for row in extract(url, FIELDS, lifetime=lifetime, verify=True):
+    for row in extract(url, FIELDS, lifetime=timedelta(0) if fresh else lifetime, verify=True):
         day = local_day(row["attributes"]["ISSUE_DATE"])
         if day is None or day.replace(day=1) != month:
             cache_path(url, FIELDS).unlink(missing_ok=True)

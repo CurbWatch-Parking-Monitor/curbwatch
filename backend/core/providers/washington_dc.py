@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 from . import dc_source as source
+from .rollups import Activity
 
 CODE = "us-dc-washington"
 WEEKS = 52
@@ -66,9 +67,9 @@ def identify(feature):
     return number.strip(), source.local_day(a["ISSUE_DATE"]), a["DISPOSITION_DESC"]
 
 
-def fetch_tickets(layers):
+def fetch_tickets(layers, *, fresh=False):
     for index, (month, layer) in enumerate(layers.items()):
-        yield from source.monthly_rows(month, layer, index < 2)
+        yield from source.monthly_rows(month, layer, index < 2, fresh=fresh)
 
 
 class StreetIndex:
@@ -192,51 +193,45 @@ def fetch_streets():
     return StreetIndex(*source.street_sources())
 
 
-def build(streets, features, start, end, report=None):
-    masks = defaultdict(lambda: defaultdict(int))
-    categories = defaultdict(Counter)
-    fines = Counter()
-    fine_counts = Counter()
-    methods = Counter()
-    quadrants = Counter()
+def summarize(streets, features, start, end):
+    result = Activity(end)
     for feature in features:
         a = feature["attributes"]
         day = source.local_day(a["ISSUE_DATE"])
         if not day or not start <= day <= end:
             continue
+        result.rows += 1
         hour = issue_hour(a["ISSUE_TIME"])
         if hour is None:
-            methods["invalid_time"] += 1
+            result.methods["invalid_time"] += 1
             continue
         key, method = streets.resolve(a)
-        methods[method] += 1
+        result.methods[method] += 1
         if not key:
             continue
-        quadrants[streets.blocks[key][0].split()[-1]] += 1
-        slot = day.weekday() * 24 + hour
-        masks[key][slot] |= 1 << ((end - day).days // 7)
-        categories[key][BY_CODE.get(a["VIOLATION_CODE"], len(CATEGORIES) - 1)] += 1
-        if a["FINE_AMOUNT"] is not None:
-            fines[key] += float(a["FINE_AMOUNT"])
-            fine_counts[key] += 1
-    if not masks:
+        result.mapped[streets.blocks[key][0].split()[-1]] += 1
+        result.add(
+            key, day, hour, BY_CODE.get(a["VIOLATION_CODE"], len(CATEGORIES) - 1), a["FINE_AMOUNT"]
+        )
+    return result
+
+
+def build(streets, features, start, end, report=None):
+    totals = (
+        features if isinstance(features, Activity) else summarize(streets, features, start, end)
+    )
+    if not totals.blocks:
         raise ValueError("No DC parking activity matched")
     result = defaultdict(list)
     for key, (name, details) in streets.blocks.items():
         block = details.copy()
-        if key in masks:
-            block.update(
-                tickets=categories[key].total(),
-                cats=categories[key].most_common(),
-                slots=sorted(masks[key].items()),
-                fine=round(fines[key] / fine_counts[key]) if fine_counts[key] else None,
-            )
+        totals.apply(key, block)
         result[name].append(block)
     if report is not None:
         report.update(
-            methods=dict(methods),
-            quadrants=dict(quadrants),
-            mapped=quadrants.total(),
+            methods=dict(totals.methods),
+            quadrants=dict(totals.mapped),
+            mapped=totals.mapped.total(),
             collisions=streets.collisions,
             blocks=len(streets.blocks),
         )

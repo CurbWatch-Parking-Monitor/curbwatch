@@ -1,0 +1,278 @@
+"""Incremental public imports. All municipal inputs are synthetic."""
+
+import uuid
+from datetime import date, timedelta
+from unittest.mock import Mock, patch
+
+from django.test import SimpleTestCase, TestCase
+
+from core.archive import synchronize
+from core.models import ActivitySlice, City, PublicViolation
+from core.providers import dc_source, nyc_source, syracuse
+from core.providers import new_york_city as nyc
+from core.providers import washington_dc as dc
+from core.providers.rollups import Activity
+from core.snapshots import prepare, publish
+
+from .test_api import CODE, fixture
+from .test_archive import feature, mock_feed, records
+from .test_dc import MONTH, streets, ticket
+from .test_nyc import END, ISSUE, ROAD, START
+
+DAY = timedelta(days=1)
+
+
+class Rollups(SimpleTestCase):
+    def test_every_weekday_matches_direct_masks_counts_and_weighted_fines(self):
+        for offset in range(7):
+            end = END + offset * DAY
+            first = end - 363 * DAY
+            merged = Activity(end)
+            direct = Activity(end)
+            while first <= end:
+                last = min(dc_source.month_end(first), end)
+                piece = Activity(last)
+                for i in range((last - first).days + 1):
+                    day = first + i * DAY
+                    for result in (piece, direct):
+                        result.add(1, day, i % 24, i % 3, i if i % 2 else None)
+                        result.add(1, day, i % 24, 1, 50)
+                merged.include(piece.encode())
+                first = last + DAY
+            self.assertEqual(merged.blocks, direct.blocks)
+
+    def test_syracuse_filters_both_count_and_membership(self):
+        row = feature(8, "2026-02-02", "Paid")
+        with patch.object(
+            syracuse,
+            "request",
+            side_effect=[
+                {"count": 1},
+                {"objectIds": [8]},
+                {"features": [row]},
+                {"editingInfo": {"dataLastEditDate": 5}},
+            ],
+        ) as request:
+            self.assertEqual(list(syracuse.fetch_tickets(date(2026, 1, 27), 5)), [row])
+            for call in request.call_args_list[:2]:
+                self.assertEqual(
+                    call.kwargs["where"],
+                    "issued_date >= TIMESTAMP '2026-01-27 00:00:00' OR issued_date IS NULL",
+                )
+
+    def test_nyc_rejects_wrong_dates_even_when_total_matches(self):
+        path = Mock()
+        with (
+            patch.object(nyc_source, "extract", return_value=path),
+            patch.object(nyc_source, "verified_rows", return_value=[ISSUE]),
+            self.assertRaisesRegex(ValueError, "daily inventory"),
+        ):
+            list(nyc_source.read_issues("a", 1, START, END, {str(END - DAY): 1}))
+        path.unlink.assert_called_once()
+
+
+class SyracuseIncremental(TestCase):
+    def setUp(self):
+        publish(CODE, prepare(CODE, fixture()))
+        with mock_feed():
+            synchronize(CODE)
+
+    def test_noop_does_not_fetch_or_rebuild(self):
+        city = City.objects.get()
+        with mock_feed():
+            self.assertEqual(synchronize(CODE), city.summary)
+            syracuse.fetch_tickets.assert_not_called()
+            syracuse.fetch_streets.assert_not_called()
+        self.assertEqual(City.objects.get().revision, city.revision)
+
+    def test_catchup_withdrawal_and_cross_month_move(self):
+        old = PublicViolation.objects.get(ticket_number="TEST-2")
+        untouched = PublicViolation.objects.get(ticket_number="TEST-1")
+        # TEST-8 disappears within the overlap. TEST-2 moves into it from an older day.
+        rows = [
+            feature(2, "2026-02-02", "Paid"),
+            feature(10, "2026-02-04", "Issued"),
+            records()[-1],
+        ]
+        with (
+            mock_feed(rows, version=2),
+            patch.object(syracuse, "summarize", wraps=syracuse.summarize) as roll,
+        ):
+            result = synchronize(CODE)
+            syracuse.fetch_tickets.assert_called_once_with(date(2026, 1, 27), 2, corrections=[])
+            self.assertLessEqual(roll.call_count, 3)
+        old.refresh_from_db()
+        self.assertEqual(str(old.issued_on), "2026-02-02")
+        self.assertEqual(old.status, "Paid")
+        self.assertEqual(
+            PublicViolation.objects.get(pk=untouched.pk).updated_at, untouched.updated_at
+        )
+        self.assertFalse(PublicViolation.objects.get(ticket_number="TEST-8").in_feed)
+        self.assertEqual(result["history"]["retained"], 10)
+        self.assertEqual(result["history"]["published"], 9)
+        self.assertEqual(result["tickets"], 5)
+        self.assertEqual(City.objects.get().archive_state["through"], "2026-02-04")
+
+    def test_older_count_change_refetches_only_that_month_and_the_tail(self):
+        rows = [records()[0], feature(11, "2023-01-15", "Paid"), *records()[7:]]
+        with mock_feed(rows, version=2):
+            syracuse.older_counts.return_value[date(2023, 1, 1)] = 2
+            result = synchronize(CODE)
+            self.assertEqual(
+                syracuse.fetch_tickets.call_args.kwargs["corrections"],
+                [(date(2023, 1, 1), date(2023, 1, 31))],
+            )
+        self.assertEqual(result["history"]["published"], 10)
+        self.assertEqual(result["tickets"], 5)
+
+    def test_interrupted_download_does_not_advance_and_retries_from_same_day(self):
+        def interrupted():
+            yield records()[7]
+            raise RuntimeError("Source changed during download")
+
+        state = City.objects.get().archive_state
+        with mock_feed(interrupted(), version=2), self.assertRaisesRegex(RuntimeError, "changed"):
+            synchronize(CODE)
+        self.assertEqual(City.objects.get().archive_state, state)
+        with mock_feed(records()[7:], version=2):
+            synchronize(CODE)
+            syracuse.fetch_tickets.assert_called_once_with(date(2026, 1, 27), 2, corrections=[])
+        self.assertEqual(City.objects.get().archive_state["version"], 2)
+
+    def test_bad_scope_cannot_advance_progress_or_discard_the_archive(self):
+        state = City.objects.get().archive_state
+        with mock_feed([records()[0]], version=2), self.assertRaisesRegex(ValueError, "outside"):
+            synchronize(CODE)
+        self.assertEqual(City.objects.get().archive_state, state)
+        self.assertEqual(PublicViolation.objects.filter(in_feed=True).count(), 9)
+
+    def test_withdrawal_outside_the_overlap_requires_full_reconciliation(self):
+        with mock_feed(records()[7:], version=2):
+            synchronize(CODE)
+        self.assertTrue(PublicViolation.objects.get(ticket_number="TEST-3").in_feed)
+        with mock_feed([r for i, r in enumerate(records()) if i != 2], version=2):
+            synchronize(CODE, full=True)
+        self.assertFalse(PublicViolation.objects.get(ticket_number="TEST-3").in_feed)
+
+
+class DCIncremental(TestCase):
+    def test_changed_month_only_and_archive_survives_window_advance(self):
+        publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
+        old = date(2025, 10, 1)
+        layers = {MONTH: ("october", 4), old: ("old", 1)}
+        with (
+            patch.object(dc_source, "months", return_value=layers),
+            patch.object(dc, "fetch_streets", side_effect=streets) as roads,
+            patch.object(
+                dc,
+                "fetch_tickets",
+                return_value=[ticket(i) for i in dc.QUADRANTS]
+                + [ticket(1, old, TICKET_NUMBER="old")],
+            ) as fetch,
+        ):
+            synchronize(dc.CODE)
+            synchronize(dc.CODE)
+            self.assertEqual((fetch.call_count, roads.call_count), (1, 1))
+            november = date(2026, 11, 1)
+            layers[november] = ("november", 1)
+            fetch.return_value = [ticket(1, november, TICKET_NUMBER="new")]
+            result = synchronize(dc.CODE)
+            fetch.assert_called_with({november: ("november", 1)}, fresh=True)
+            self.assertTrue(PublicViolation.objects.get(ticket_number="old").in_feed)
+            self.assertEqual(result["history"]["retained"], 6)
+            self.assertEqual(result["tickets"], 5)
+            layers[november] = ("november", 2)
+            fetch.return_value = [ticket(1, november, TICKET_NUMBER=k) for k in ("new", "late")]
+            self.assertEqual(synchronize(dc.CODE)["tickets"], 6)
+            fetch.assert_called_with({november: ("november", 2)}, fresh=True)
+
+
+class NYCIncremental(TestCase):
+    def setUp(self):
+        publish(nyc.CODE, prepare(nyc.CODE, fixture() | {"city": "New York City, NY"}))
+        self.versions = {nyc_source.STREETS: 1, "issues": 1, "next": 1}
+        self.counts = {"issues": {str(START + i * DAY): 5000 for i in range(364)}, "next": {}}
+        self.enterContext(
+            patch.object(
+                nyc_source, "release", side_effect=lambda today: (START, END, self.versions.copy())
+            )
+        )
+        self.enterContext(
+            patch.object(nyc_source, "versions", side_effect=lambda ds: self.versions.copy())
+        )
+        self.enterContext(patch.object(nyc_source, "fiscal_file", return_value="issues"))
+        self.inventory = self.enterContext(
+            patch.object(
+                nyc_source, "inventory", side_effect=lambda ds, *args: self.counts[ds].copy()
+            )
+        )
+        self.enterContext(patch.object(nyc_source, "extract", return_value="roads"))
+        self.enterContext(patch.object(nyc_source, "count", return_value=1))
+        self.enterContext(patch.object(nyc_source, "verified_rows", return_value=[ROAD]))
+        self.enterContext(patch.object(nyc, "validate_release"))
+        self.read = self.enterContext(
+            patch.object(nyc_source, "read_issues", side_effect=self.issues)
+        )
+
+    def issues(self, dataset, version, start, end, counts):
+        for key in counts:
+            day = date.fromisoformat(key)
+            if start <= day <= end:
+                yield ("1" + key.replace("-", "") + str(int(dataset == "next")), key, *ISSUE[2:])
+                yield ("2" + key.replace("-", ""), key, "36", *ISSUE[3:])
+
+    def test_resume_and_late_fiscal_posting(self):
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        seed = City.objects.get().revision
+        self.assertTrue(synchronize(nyc.CODE, claim=claim)["pending"])
+        self.assertEqual(City.objects.get().revision, seed)
+        self.assertEqual(ActivitySlice.objects.count(), 1)
+        self.assertIsNone(City.objects.get().last_success)
+        count = PublicViolation.objects.count()
+        self.assertGreater(count, 0)
+        self.assertLess(count, 32)
+        self.read.reset_mock()
+        first = synchronize(nyc.CODE)
+        self.assertGreater(self.read.call_args_list[0].args[2], START)
+        self.assertEqual(self.inventory.call_count, 2)
+        self.assertEqual(first["tickets"], 364)
+        self.assertEqual(PublicViolation.objects.count(), 364)
+        self.assertEqual(ActivitySlice.objects.count(), 12)
+        self.assertNotIn(b"1200P", bytes(City.objects.get().snapshot))
+        self.read.reset_mock()
+        self.assertEqual(synchronize(nyc.CODE), first)
+        self.read.assert_not_called()
+        late = START + 45 * DAY
+        self.counts["next"][str(late)] = 1
+        self.versions["next"] += 1
+        with patch.object(nyc, "summarize", wraps=nyc.summarize) as roll:
+            result = synchronize(nyc.CODE)
+            self.assertEqual(roll.call_count, 1)
+        self.assertEqual(result["tickets"], 365)
+        self.assertEqual(result["history"]["retained"], 365)
+        self.assertEqual({c.args[2:4] for c in self.read.call_args_list}, {(late, late)})
+        self.assertEqual({c.args[0] for c in self.read.call_args_list}, {"issues", "next"})
+        self.assertEqual(PublicViolation.objects.filter(in_feed=True).count(), 365)
+
+    def test_historic_backfill_retains_the_published_map(self):
+        synchronize(nyc.CODE)
+        first = City.objects.get()
+        earlier = date(2025, 9, 1)
+        self.counts["issues"][str(earlier)] = 1
+        with patch.object(nyc, "summarize", wraps=nyc.summarize) as roll:
+            summary = synchronize(nyc.CODE, since=earlier)
+            roll.assert_not_called()
+        current = City.objects.get()
+        self.assertEqual(current.revision, first.revision)
+        self.assertEqual(current.summary, summary)
+        self.assertEqual(summary["tickets"], 364)
+        self.assertEqual(summary["history"]["retained"], 365)
+        self.assertTrue(PublicViolation.objects.filter(issued_on=earlier).exists())
+
+    def test_failed_batch_will_be_retried_and_previous_coverage_survives(self):
+        self.read.side_effect = ValueError("broken export")
+        with self.assertRaisesRegex(ValueError, "broken export"):
+            synchronize(nyc.CODE)
+        self.assertFalse(City.objects.get().archive_state)
+        self.assertFalse(PublicViolation.objects.exists())

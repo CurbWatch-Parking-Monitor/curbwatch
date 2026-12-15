@@ -133,8 +133,10 @@ def refresh(self, queue, pk, claim):
                 self.outcome(State.SKIPPED, "Outside the nightly import window")
                 query.update(lease=None, next_check=next_night(now, target.timezone))
                 return
-            if synchronize(pk, claim=claim) is not None:
-                self.outcome(State.SUCCESS, f"Imported {target.code}")
+            result = synchronize(pk, claim=claim)
+            if result is not None:
+                detail = "Saved archive batch for" if result.get("pending") else "Imported"
+                self.outcome(State.SUCCESS, f"{detail} {target.code}")
             return
         interval = timedelta(hours=1)
         release = None

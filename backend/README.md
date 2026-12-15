@@ -88,11 +88,27 @@ One Celery Beat scheduler queues a scan every minute. Due records have a claim I
 
 ### Full public history
 
-New installations serve three bundled maps immediately. The first scheduled public sync populates the Syracuse and DC ticket archives. NYC keeps an aggregate map. For an immediate one-time import, run `docker compose exec api python manage.py sync_city us-ny-syracuse` with the database initialized. The command can also be used with automatic syncing off.
+New installations serve three bundled maps immediately. The first public sync populates **Public violations** with individual parking tickets. Keep the city records, public archive and migration 0011's import state together when backing up. Private vehicle checks use a separate table and schedule.
 
-Syracuse reconciles the full [municipal feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) on every sync to catch corrections to older tickets. The archive stores each public feature, its geometry when supplied, issue day, status and stable municipal ticket number. That number is unique per city. Updates replace the latest feature in place. If the source withdraws a record, it stays in the archive with in_feed=false and drops out of future maps. No retention timer applies. The archive is independent of account-linked ticket lookups.
+| City | First load | Later nightly checks |
+| --- | --- | --- |
+| Syracuse | Entire [municipal feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0), including undated records | On a new revision, fetch dates starting six days before the latest saved issue date, undated records and any earlier months with changed counts. The most recent issue day is excluded from the map because it can still be incomplete. |
+| Washington, DC | Latest 13 complete monthly files | Check table counts and URLs through the oldest imported month. Download new or changed months. |
+| New York City | From the first day of the month containing the start of the 52-week map through the last complete month | Check fiscal file revisions, then compare daily source counts by file. For each affected date, read all overlapping files before reconciling. |
 
-Every status counts toward issuance activity, including dismissals, voids and approved appeals. The map uses the most recent 52 weeks ending the day before the newest reported issue date. Older tickets, unplaced locations, undated rows and partial-day data remain available in PostgreSQL. The API publishes only aggregate totals for this dataset. Check summary.history in the city response for coverage. Downloads complete before database locks are taken. A partial page, changed source revision, duplicate ticket number or rejected map rolls back the refresh.
+Run these commands after migrations to start immediately, even with scheduled downloads disabled. Use the imports worker with access to the municipal endpoints, writable temporary and cache directories, enough space for the database, staging and WAL, and sufficient memory for the street index and map. Check those requirements before enabling scheduled imports in a restricted deployment.
+
+~~~sh
+docker compose exec imports python manage.py sync_city us-ny-syracuse
+docker compose exec imports python manage.py sync_city us-dc-washington
+docker compose exec imports python manage.py sync_city us-ny-new-york-city
+~~~
+
+Use `--since YYYY-MM-01` on DC or NYC to extend history to an earlier published month. These dates set the archive floor without extending the map. Imported tickets remain available after the map rolls forward. The earliest available date and compatible schema depend on the city. The default first load does not request all prior fiscal years. An older edit can leave source counts unchanged. Use `--full` to reconcile every covered date for corrections or to rebuild the cached activity totals. A full reconciliation can be large.
+
+NYC's initial import checkpoints one verified month at a time. The management command continues through the batches. A scheduled task saves one batch and becomes due for another pass during the import window. If interrupted, repeat the normal command to resume. The previous map stays live until validation succeeds. Check **Celery runs**, **Cities** and `summary.history` in the city response for status. A bundled map's generation date is never treated as a ticket import checkpoint.
+
+A ticket number is unique within its city. Corrections keep the same internal ID. Withdrawn rows remain stored with `in_feed=false`. Only a range fully read from the source can retire missing tickets. Public maps contain no ticket numbers. All dispositions count toward issuance activity. Tickets without a usable location remain in the archive. PostgreSQL caches monthly counts, category totals, sums and counts of known fines, and weekday-hour masks. Changed dates, moved tickets, clipped boundary months and street network changes invalidate the relevant totals. Unchanged feeds skip ticket downloads and map builds.
 
 ### Querying monthly partitions
 
@@ -125,7 +141,7 @@ SELECT count(*) AS misplaced FROM core_publicviolation_default WHERE issued_on I
 
 The default map covers all five boroughs under `us-ny-new-york-city`. See the [placement report](../docs/new-york-city-plan.md#implementation-results) for coverage and limitations. For an independent check, run `docker compose run --rm imports python manage.py audit_nyc`. Supply `--write-seed /output/new-york-city.json.gz` with a mounted output directory to save a candidate. The command reads public inputs and writes no database records. Run `docker compose run --rm imports python manage.py sync_city us-ny-new-york-city` to check for an update manually.
 
-With `SYNC_PUBLIC=true`, the importer checks issuance release timestamps nightly. It rebuilds a 52-week aggregate across overlapping fiscal files through a complete month. It keeps the previous map if validation fails. NYC skips the per-ticket archive. The worker caches compressed exports without vehicle identifiers for retries and removes older exports on subsequent builds. Allow space for about 220 MiB per cached release and additional memory for geometry and database import. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
+With `SYNC_PUBLIC=true`, NYC archives parking summonses from the issuance files even when no matching block is found. The archive uses the ten public issuance fields selected in `nyc_source.ISSUE_COLUMNS`, excluding vehicle identifiers. Camera and other unsupported codes are excluded. No payment status is inferred from issuance. The imports worker caches compressed exports for retries. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
 
 NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
 
@@ -165,7 +181,7 @@ Signup, login, password reset and successful password change generate email when
 
 The backend includes DC by default. For an existing installation, the usual `docker compose up --build -d --wait` adds the map automatically. The seed contains only block aggregates and street geometry. The iPhone uses it through Nearby Streets.
 
-For an optional manual check, run `audit_dc` to verify the latest 13 published months without changing the database. Use `sync_city` to populate or refresh the archive immediately. Running both in the same imports container reuses the downloads.
+For an optional manual check, run `audit_dc` to verify the latest 13 published months without changing the database. Use `sync_city` to populate or refresh the archive immediately. The audit can reuse cached ticket files. A sync fetches fresh copies of the selected months.
 
 ```sh
 docker compose exec imports python manage.py audit_dc
@@ -176,7 +192,7 @@ To update the bundled file for a future build, run `docker compose exec imports 
 
 Check `GET /api/v1/cities/` for `us-dc-washington`, the actual coverage dates and the `ticket_checks` capability. See [Private ticket checks](#private-ticket-checks) for the DC worker requirements. Test `POST /api/v1/streets/nearby/` with `{"latitude":38.898,"longitude":-77.026}`. Nearby uses distance to streets, so results can include DC blocks across a jurisdiction boundary. The map includes 52 weeks through the last accepted month in Eastern time. Official DMV lookup and alert-enrollment links remain available.
 
-With `SYNC_PUBLIC=true`, the existing worker refreshes registered cities nightly. DC verifies table counts and reconciles all months back to the first retained issue date, including rows outside the map window. Never pass one month alone to the archive merge. The imports container caches compressed layers under `~/.cache/curbwatch-dc` (override with `DC_CACHE_DIR`). The newest two months expire after 12 hours, older months after 30 days and street data after one day. Recreating the container clears its local cache and leaves the archive intact.
+DC validates the membership, content, counts and local issue dates of each selected monthly table. The imports container caches compressed layers under `~/.cache/curbwatch-dc` (override with `DC_CACHE_DIR`). Street data expires after one day. Recreating the container clears its local cache and leaves the archive intact.
 
 Allow several GB of free space for the database, temporary files and PostgreSQL write-ahead logs. See the [DC audit](../docs/washington-dc-plan.md#pilot-audit) for measured storage, coverage and matching limits. If validation fails, the prior map stays live. Inspect the imports log and rerun the audit before retrying. To pause DC alone, set that city's `next_check` to a future time and clear its lease. Resume with the same sync command. Keep city records in place to preserve saved parking.
 

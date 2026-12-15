@@ -12,6 +12,7 @@ from django.urls import reverse
 from core.models import (
     AbuseReport,
     ContactInquiry,
+    GarageCar,
     Notification,
     PlateReview,
     Stay,
@@ -85,6 +86,33 @@ class AdminDashboard(TestCase):
         self.assertEqual(len(response.context["recent_actions"]), 1)
         for term in ("HUSH", "PRIVATE", "Abuse reports", "Parking stays", "Plate reviews", "Users"):
             self.assertNotContains(response, term)
+
+    def test_monitored_vehicle_total_counts_registrations_across_cities_and_accounts(self):
+        self.grant("view_vehicle")
+        nyc = "us-ny-new-york-city"
+        publish(nyc, prepare(nyc, fixture() | {"city": "New York City, NY"}))
+        Vehicle.objects.create(
+            user=self.staff, city_id=nyc, state="NY", plate="HUSH", license_type="PAS"
+        )
+        Vehicle.objects.create(user=self.admin, city_id=CODE, state="NY", plate="HUSH")
+        Vehicle.objects.create(
+            user=self.admin, city_id=CODE, state="PA", plate="HUSH", notifications_enabled=False
+        )
+        GarageCar.objects.create(user=self.staff, state="NY", plate="SAVED")
+
+        response = self.client.get(self.index)
+        (total,) = response.context["totals"]
+        self.assertEqual(total["model"], Vehicle)
+        self.assertEqual(total["count"], 2)
+        self.assertContains(response, "Monitored vehicles<strong>2</strong>")
+        self.assertNotContains(response, "HUSH")
+        self.assertEqual(total["admin_url"], reverse("admin:core_vehicle_changelist"))
+        listing = self.client.get(total["admin_url"])
+        self.assertEqual(listing.context["cl"].result_count, 4)
+
+        User.objects.filter(pk=self.admin.pk).update(is_active=False)
+        response = self.client.get(self.index)
+        self.assertEqual(response.context["totals"][0]["count"], 1)
 
     def test_activity_utc_boundaries_zero_days_and_totals(self):
         self.client.force_login(self.admin)

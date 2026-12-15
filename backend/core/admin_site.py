@@ -29,6 +29,7 @@ from .models import (
     User,
     Vehicle,
 )
+from .providers import CHECKERS
 
 NAVIGATION = {
     "Accounts": (User, Group, DriverSettings, GarageCar, Vehicle, Stay, Ticket),
@@ -82,7 +83,7 @@ class CurbWatchAdminSite(AdminSite):
         now = utc_now()
         days = next((n for n in PERIODS if str(n) == request.GET.get("days")), 14)
         context["totals"] = [
-            {**visible[model], "count": records[model].count()}
+            {**visible[model], "count": overview_count(records[model])}
             for model in TOTALS
             if model in visible
         ]
@@ -113,6 +114,17 @@ class CurbWatchAdminSite(AdminSite):
             if entry.content_type and entry.content_type.model_class() in visible
         ]
         return response
+
+
+def overview_count(records):
+    if records.model is Vehicle:
+        # Enrollment normalizes plates. Multiple cities and accounts can monitor one registration.
+        records = (
+            records.filter(user__is_active=True, city_id__in=CHECKERS)
+            .values("state", "plate")
+            .distinct()
+        )
+    return records.count()
 
 
 def chart_ticks(peak):

@@ -27,17 +27,26 @@ def activity(block, when, hours=None):
     )
     if not block.tickets or city.weeks < 4:
         return result
-    end = city.coverage_end.weekday()
-    mask = 0
+    days, chance, level = window_activity(
+        block.slots, city.weeks, city.coverage_end.weekday(), weekday, first, count
+    )
+    result.update(ticketed_days=days, chance=chance, level=level)
+    return result
+
+
+def window_slots(end, weekday, first, count):
+    """Align each hourly mask to the weekday on which the window starts."""
     for hour in range(first, first + count):
         later = (weekday + hour // 24) % 7
         shift = ((end - later) % 7 - (end - weekday) % 7 + hour // 24) // 7
-        mask |= block.slots.get(str(later * 24 + hour % 24), 0) << shift
-    days = (mask & ((1 << city.weeks) - 1)).bit_count()
-    chance = days / city.weeks
-    result.update(
-        ticketed_days=days,
-        chance=chance,
-        level="high" if chance >= 0.6 else "moderate" if chance >= 0.25 else "low",
-    )
-    return result
+        yield str(later * 24 + hour % 24), shift
+
+
+def window_activity(slots, weeks, end, weekday, first, count):
+    """Count distinct ticketed dates in a block's local time window."""
+    mask = 0
+    for key, shift in window_slots(end, weekday, first, count):
+        mask |= slots.get(key, 0) << shift
+    days = (mask & ((1 << weeks) - 1)).bit_count()
+    chance = days / weeks
+    return days, chance, "high" if chance >= 0.6 else "moderate" if chance >= 0.25 else "low"

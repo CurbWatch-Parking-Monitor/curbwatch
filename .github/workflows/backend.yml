@@ -3,11 +3,23 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose*.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json', 'ios/Tools/build_street_index.py']
+    paths: &inputs
+      - 'backend/**'
+      - '!backend/*.md'
+      - 'landing/**'
+      - 'tests/landing-monitoring.test.cjs'
+      - 'compose*.yaml'
+      - '.github/workflows/backend.yml'
+      - 'ios/CurbWatch/Resources/syracuse-risk.json'
+      - 'ios/Tools/build_street_index.py'
   pull_request:
-    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose*.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json', 'ios/Tools/build_street_index.py']
+    paths: *inputs
 permissions:
   contents: read
+concurrency:
+  # Supersede older commits on the same PR. Keep pushes and manual runs independent.
+  group: backend-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   integration:
     runs-on: ubuntu-latest

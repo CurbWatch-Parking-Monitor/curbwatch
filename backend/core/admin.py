@@ -25,6 +25,8 @@ from .models import (
 )
 from .monitoring import inspect_workers
 
+admin.site.index_template = "admin/core/index.html"
+
 
 class RelatedRecords:
     related_records = ()

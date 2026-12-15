@@ -16,6 +16,12 @@ The one-shot extensions service installs pg_partman into the database using the 
 
 The [public API and MCP guide](DEVELOPERS.md) covers web-only access management, the developer OpenAPI contract, plan limits, reverse proxy routes and webhooks.
 
+## Friends
+
+Apply migrations `0017_friends`, `0018_social` and `0019_social_push` before starting the updated API and workers. The Compose init service handles migrations. Friends works with the existing app sessions and queues. No activation step is required. Use the same release for API, scheduler, checks and delivery workers. The checks worker records coverage from successful lookups, the hourly social task checks milestones, and normal dispatch expires invitations and buddy timers.
+
+The [client guide](FRIENDS.md) covers both transports. The web client must consume `/#settings/friends/<token>` on the configured `WEB_ORIGIN` to open invitations. Keep fragments, request bodies and private responses out of logs and client caches. Friends is excluded from the developer API, MCP and webhooks.
+
 ## Public website
 
 WhiteNoise serves the public landing page at `/`, the privacy policy at `/privacy/` and the terms at `/terms/` without a sign-in or database query. After starting Compose, open [the local site](http://127.0.0.1:8086/). Only put public assets in `landing/`. When adding a file, include it in `backend/Dockerfile.dockerignore` and rebuild the image.

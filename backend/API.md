@@ -14,6 +14,10 @@ The Angular client uses the separate same-origin `/api/v1/web/` namespace. The n
 * `PUT web/push/` takes a browser PushSubscription JSON object for ticket alerts. `DELETE web/push/` disables ticket push for that session. The existing device endpoints continue to handle native platforms.
 * `PUT web/reminders/` replaces the parking schedule for this browser subscription. Send `subscription` and an `events` object mapping `rise`, `ending` or `ended` to future ISO timestamps with offsets within 25 hours. An empty object cancels the schedule. The worker discards stale reminders.
 
+## Friends
+
+The [Friends API guide](FRIENDS.md) covers invitations, sharing, comparisons, awards, activity, groups, Parking Buddy and Wrapped. Use `/api/v1/friends/` for bearer sessions and `/api/v1/web/friends/` for browser sessions. Every browser Friends request requires `X-CurbWatch-Owner`. Friends never receive each other's ticket rows, plates, coordinates or account IDs. The owner's private ticket list now includes `public_id`, an opaque UUID for excluding incorrect matches.
+
 ## Accounts
 
 **POST auth/signup/** creates an account and signs the user in. All four fields are required. The server trims names, normalizes email to lowercase, rejects duplicate email regardless of capitalization and preserves password whitespace. Passwords need at least eight characters and must pass Django's common, numeric and similarity checks.

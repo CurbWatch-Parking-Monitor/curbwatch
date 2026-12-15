@@ -8,6 +8,7 @@ from django.views.generic import TemplateView
 from core import accounts, contact, devices, nearby, private, public, recovery, site, staff_docs
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
+from core.friends import views as friends
 
 handler404 = site.page_not_found
 
@@ -19,6 +20,8 @@ def health(request):
 
 
 api = [
+    path("friends/", include(friends.routes(friends.Friends))),
+    path("web/friends/", include(friends.routes(friends.BrowserFriends))),
     path("web/", include("core.web")),
     path("auth/password-change/", recovery.ChangePassword.as_view()),
     path("auth/password-reset/", recovery.RequestReset.as_view()),

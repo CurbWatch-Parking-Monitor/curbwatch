@@ -23,7 +23,7 @@ PATH = ROOT + "feed/push/"
 DEVICE = API + "devices/current/"
 
 
-@override_settings(CACHES=CACHE, MAIL_ENABLED=True, PUSH_PLATFORMS=["android", "web"])
+@override_settings(CACHES=CACHE, DELIVERY_PROVIDERS={"mail"}, PUSH_PLATFORMS=["android", "web"])
 class ActivityPushTests(APITestCase):
     def setUp(self):
         cache.clear()

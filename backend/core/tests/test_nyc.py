@@ -162,7 +162,7 @@ class FinanceTests(SimpleTestCase):
             self.lookup([dict(n=1)], [ROW], count)
 
 
-@override_settings(CACHES=CACHE, ENABLE_CHECKS=True, ENABLE_NYC_CHECKS=True)
+@override_settings(CACHES=CACHE)
 class NYCTests(APITestCase):
     def setUp(self):
         cache.clear()
@@ -177,9 +177,7 @@ class NYCTests(APITestCase):
         return self.client.post(self.url, data | changes, format="json").status_code
 
     def test_enrollment(self):
-        with self.settings(ENABLE_NYC_CHECKS=False):
-            self.assertEqual(self.enroll(), 400)
-            self.assertFalse(self.client.get(API + "cities/").json()["results"][0]["ticket_checks"])
+        self.assertTrue(self.client.get(API + "cities/").json()["results"][0]["ticket_checks"])
         for kwargs in (
             dict(confirmed=False),
             dict(license_type=""),

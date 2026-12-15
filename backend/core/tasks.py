@@ -6,7 +6,6 @@ import uuid
 from datetime import timedelta
 
 from celery import shared_task
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
@@ -30,7 +29,6 @@ from .providers import (
     CHECKERS,
     IMPORTERS,
     buffalo,
-    enabled_checkers,
     montgomery,
     new_york_city,
     nyc_finance,
@@ -79,20 +77,15 @@ def dispatch(self):
     prune_events(now)
     buddy.expire(now)
     manual.maintain(now)
-    imports = checks = 0
-    if settings.SYNC_PUBLIC:
-        imports = enqueue_imports(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now))
-    if settings.ENABLE_CHECKS:
-        extend_monitoring(monitoring_cities(), now)
-        claims = claim_due(
-            Vehicle.objects.filter(
-                city_id__in=enabled_checkers(), next_check__lte=now, user__is_active=True
-            ),
-            now,
-        )
-        for pk, lease in claims:
-            refresh.apply_async(args=["checks", str(pk), str(lease)], queue="checks")
-        checks = len(claims)
+    imports = enqueue_imports(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now))
+    extend_monitoring(monitoring_cities(), now)
+    claims = claim_due(
+        Vehicle.objects.filter(city_id__in=CHECKERS, next_check__lte=now, user__is_active=True),
+        now,
+    )
+    for pk, lease in claims:
+        refresh.apply_async(args=["checks", str(pk), str(lease)], queue="checks")
+    checks = len(claims)
     self.outcome(State.SUCCESS, f"Queued {imports} imports and {checks} checks")
 
 
@@ -191,8 +184,6 @@ def retry_later(task, query, target, exc):
 
 
 def refresh_import(task, pk, claim):
-    if not settings.SYNC_PUBLIC:
-        return
     query = City.objects.filter(pk=pk, lease=claim)
     target = query.only("timezone", "admin_requested_at", "failures").first()
     if not target:
@@ -330,12 +321,10 @@ def refresh_group(task, lookup, matches, claim, requested):
 
 @shared_task(base=MonitoredTask, bind=True)
 def refresh(self, queue, pk, claim):
-    self.outcome(State.SKIPPED, "Disabled, inactive or superseded")
+    self.outcome(State.SKIPPED, "Inactive or superseded")
     if queue == "imports":
         return refresh_import(self, pk, claim)
-    if not settings.ENABLE_CHECKS:
-        return
-    active = Vehicle.objects.filter(user__is_active=True, city_id__in=enabled_checkers())
+    active = Vehicle.objects.filter(user__is_active=True, city_id__in=CHECKERS)
     # A scheduled job survives deletion of its representative subscription.
     candidates = active.filter(lease=claim)
     if queue == "developer":

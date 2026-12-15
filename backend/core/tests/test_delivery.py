@@ -6,10 +6,12 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.core import mail
 from django.core.cache import cache
-from django.test import override_settings
+from django.core.exceptions import ImproperlyConfigured
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from config.delivery import delivery_providers
 from core.delivery import flush_deliveries, reset_code
 from core.models import City, Delivery, PasswordChallenge, PushDevice, Session, User, Vehicle
 from core.schedule import next_night, nightly_window
@@ -24,9 +26,26 @@ CHANGE = AUTH + "password-change/"
 RESET = AUTH + "password-reset/"
 
 
+class CredentialTests(SimpleTestCase):
+    def test_only_complete_credentials_select_a_channel(self):
+        firebase = dict(
+            private_key="key", project_id="project", client_email="email", token_uri="uri"
+        )
+        with patch("config.delivery.Path.is_file", return_value=False):
+            self.assertEqual(delivery_providers("", "", "", "", "", None), set())
+            self.assertEqual(delivery_providers("login", "", "team", "id", "", None), set())
+            self.assertEqual(delivery_providers("", "key", "", "id", "pem", None), set())
+            self.assertEqual(delivery_providers("login", "key", "team", "", "pem", None), {"mail"})
+            self.assertEqual(delivery_providers("", "", "team", "id", "pem", None), {"ios"})
+            self.assertEqual(delivery_providers("", "", "", "", "", firebase), {"android"})
+            for incomplete in ({}, {"project_id": "project"}, firebase | {"private_key": " "}):
+                with self.assertRaises(ImproperlyConfigured):
+                    delivery_providers("", "", "", "", "", incomplete)
+
+
 @override_settings(
     CACHES=CACHE,
-    MAIL_ENABLED=True,
+    DELIVERY_PROVIDERS={"mail"},
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     PUSH_PLATFORMS=["ios", "android"],
     APNS_SANDBOX=True,
@@ -96,7 +115,7 @@ class DeliveryTests(APITestCase):
         self.client.credentials()
         self.assertEqual(self.client.post(CHANGE, form, format="json").status_code, 401)
 
-    @override_settings(MAIL_ENABLED=False)
+    @override_settings(DELIVERY_PROVIDERS=frozenset())
     def test_change_password_only_affects_caller_without_mail(self):
         self.register()
         self.signin("signup/", dict(PROFILE, email="another@example.invalid"))
@@ -154,19 +173,23 @@ class DeliveryTests(APITestCase):
         flush_deliveries()
         self.assertEqual(Delivery.objects.get(event="reset").state, "cancelled")
 
-    @override_settings(MAIL_ENABLED=False)
-    def test_disabled_reset(self):
+    @override_settings(DELIVERY_PROVIDERS=frozenset())
+    def test_reset_requires_smtp_credentials(self):
         self.assertEqual(
             self.client.post(RESET, dict(email=self.user.email), format="json").status_code, 503
         )
+
+    @override_settings(PUSH_PLATFORMS=["ios"])
+    def test_android_registration_requires_firebase_credentials(self):
+        data = dict(platform="android", token="x" * 32)
+        self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 503)
+        self.assertFalse(PushDevice.objects.exists())
 
     def test_ios_registration_requires_working_channel_and_matching_environment(self):
         data = dict(platform="ios", token="AB" * 32, apns_environment="production")
         with self.settings(PUSH_PLATFORMS=[]):
             self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 503)
             self.assertEqual(self.client.post(TEST_PUSH).status_code, 503)
-        with self.settings(ENABLE_CHECKS=False):
-            self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 503)
         self.assertEqual(self.client.put(DEVICE, data, format="json").status_code, 409)
         self.assertFalse(PushDevice.objects.exists())
         with self.settings(APNS_SANDBOX=False):
@@ -292,7 +315,6 @@ class DeliveryTests(APITestCase):
         flush_deliveries()
         self.assertEqual(len(mail.outbox), 3)
 
-    @override_settings(SYNC_PUBLIC=True, ENABLE_CHECKS=False)
     def test_nightly(self):
         zone = "America/New_York"
         start = datetime(2026, 3, 8, 4, tzinfo=UTC)

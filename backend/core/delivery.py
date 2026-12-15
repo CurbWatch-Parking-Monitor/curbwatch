@@ -57,7 +57,7 @@ def verification_code(challenge):
 
 
 def queue_event(user, event, *, notification=None, challenge=None, verification=None):
-    if settings.MAIL_ENABLED:
+    if "mail" in settings.DELIVERY_PROVIDERS:
         Delivery.objects.create(
             user=user,
             event=event,
@@ -214,7 +214,7 @@ def transmit(item):
         ):
             return "cancelled"
         push(device, title, body, item.id, preview=preview)
-    elif settings.MAIL_ENABLED:
+    elif "mail" in settings.DELIVERY_PROVIDERS:
         if send_mail(title, body, settings.DEFAULT_FROM_EMAIL, [user.email]) != 1:
             raise RuntimeError("Email not accepted")
     else:

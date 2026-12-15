@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 
 import urllib3
 from cryptography.fernet import Fernet
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -47,8 +46,6 @@ def rotate(hook):
 
 
 def emit(vehicle, event, resource):
-    if not settings.DEVELOPER_HOOKS:
-        return
     hooks = Webhook.objects.filter(
         key__user_id=vehicle.user_id,
         key__revoked=None,
@@ -170,8 +167,6 @@ def transmit(item):
 
 
 def flush():
-    if not settings.DEVELOPER_HOOKS:
-        return
     HookDelivery.objects.filter(created__lt=timezone.now() - timedelta(days=7)).delete()
     for _ in range(10):
         with transaction.atomic():

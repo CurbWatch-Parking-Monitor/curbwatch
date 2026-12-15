@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
+from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.cache import cache
@@ -21,16 +22,9 @@ from .test_garage import DATA, URL
 
 Kind = PlateActivity.Kind
 Reason = PlateReview.Reason
-CHECKS = dict(
-    CACHES=CACHE,
-    SYNC_PUBLIC=False,
-    ENABLE_CHECKS=True,
-    ENABLE_NYC_CHECKS=True,
-    ENABLE_DC_CHECKS=True,
-)
 
 
-@override_settings(**CHECKS)
+@override_settings(CACHES=CACHE)
 class PlateLimits(APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -178,7 +172,7 @@ class PlateLimits(APITestCase):
         self.assertTrue(all(len(row.digest) == 64 for row in PlateActivity.objects.all()))
         old = timezone.now() - timedelta(days=1)
         PlateActivity.objects.update(occurred_at=old)
-        with self.settings(ENABLE_CHECKS=False):
+        with patch("core.tasks.refresh.apply_async"):
             dispatch()
         self.assertFalse(PlateActivity.objects.exists())
         self.assertTrue(PlateReview.objects.exists())
@@ -211,7 +205,7 @@ class PlateLimits(APITestCase):
         self.assertTrue(User.objects.get(pk=self.user.pk).is_active)
 
 
-@override_settings(**CHECKS)
+@override_settings(CACHES=CACHE)
 class ConcurrentPlateLimits(TransactionTestCase):
     available_apps = ["core"]
 

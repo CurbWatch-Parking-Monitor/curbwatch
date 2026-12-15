@@ -36,9 +36,9 @@ class Device(APIView):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         environment = data.pop("apns_environment", None)
+        if data["platform"] not in settings.PUSH_PLATFORMS:
+            return Response(status=503)
         if data["platform"] == "ios":
-            if "ios" not in settings.PUSH_PLATFORMS or not settings.ENABLE_CHECKS:
-                return Response(status=503)
             expected = "development" if settings.APNS_SANDBOX else "production"
             if environment and environment != expected:
                 return Response(status=409)
@@ -61,7 +61,7 @@ class TestPush(APIView):
     @extend_schema(request=None, responses={202: None, 409: None, 503: None})
     @transaction.atomic
     def post(self, request):
-        if "ios" not in settings.PUSH_PLATFORMS or not settings.ENABLE_CHECKS:
+        if "ios" not in settings.PUSH_PLATFORMS:
             return Response(status=503)
         device = (
             PushDevice.objects.select_for_update()

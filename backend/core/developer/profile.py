@@ -120,11 +120,8 @@ class Change(serializers.Serializer):
 def update_hook(key, data, vehicles):
     action = data["action"]
     if action == "subscribe":
-        if (
-            not settings.DEVELOPER_HOOKS
-            or key.webhook_set.count() >= plan_for(key.user_id).webhook_destinations
-        ):
-            raise ValidationError("Webhook limit reached or delivery disabled.")
+        if key.webhook_set.count() >= plan_for(key.user_id).webhook_destinations:
+            raise ValidationError("Webhook limit reached.")
         events = data["events"]
         if not vehicles or not events:
             raise ValidationError("Select vehicles and events.")

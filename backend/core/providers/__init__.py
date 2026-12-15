@@ -1,8 +1,6 @@
-"""Trusted connectors are optional. Any city can import a local snapshot."""
+"""Public imports and supported vehicle providers."""
 
 from functools import partial
-
-from django.conf import settings
 
 from . import (
     baltimore,
@@ -38,15 +36,3 @@ CHECKERS = {
     washington_dc.CODE: dc_portal.check,
     new_york_city.CODE: nyc_finance.check,
 }
-
-
-def enabled_checkers():
-    return {
-        code: checker
-        for code, checker in CHECKERS.items()
-        if (code not in PASSPORT or code in settings.PASSPORT_ENABLED_CITIES)
-        and (code != BALTIMORE or settings.ENABLE_BALTIMORE_CHECKS)
-        and (code != montgomery.CODE or settings.ENABLE_MONTGOMERY_CHECKS)
-        and (code != washington_dc.CODE or settings.ENABLE_DC_CHECKS)
-        and (code != new_york_city.CODE or settings.ENABLE_NYC_CHECKS)
-    }

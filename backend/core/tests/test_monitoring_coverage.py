@@ -25,14 +25,7 @@ def install(code, name):
     publish(code, prepare(code, dict(fixture(), city=name)))
 
 
-@override_settings(
-    CACHES=CACHE,
-    SYNC_PUBLIC=False,
-    ENABLE_CHECKS=True,
-    ENABLE_DC_CHECKS=True,
-    ENABLE_NYC_CHECKS=True,
-    ENABLE_MONTGOMERY_CHECKS=True,
-)
+@override_settings(CACHES=CACHE)
 class MonitoringCoverage(APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -95,7 +88,6 @@ class MonitoringCoverage(APITestCase):
         self.assertEqual((monitor.plate, monitor.license_type), ("00TEST", "MOT"))
         self.assertFalse(Vehicle.objects.filter(plate="GARAGE").exists())
 
-    @override_settings(ENABLE_BALTIMORE_CHECKS=True, PASSPORT_ENABLED_CITIES={"us-md-frederick"})
     def test_individual_agency_consent_is_separate_from_automatic_expansion(self):
         self.save()
         call_command("install_ticket_agencies", verbosity=0)
@@ -192,10 +184,6 @@ class MonitoringCoverage(APITestCase):
         User.objects.filter(pk=self.other.pk).update(is_active=False)
         Vehicle.objects.update(next_check=timezone.now() + timedelta(days=1))
         install(montgomery.CODE, "Montgomery County, MD")
-        with self.settings(ENABLE_CHECKS=False):
-            self.assertEqual(queued(), [])
-        with self.settings(ENABLE_MONTGOMERY_CHECKS=False):
-            self.assertEqual(queued(), [])
         self.assertFalse(Vehicle.objects.filter(city_id=montgomery.CODE).exists())
         self.assertEqual(len(queued()), 1)
         car = Vehicle.objects.get(city_id=montgomery.CODE)

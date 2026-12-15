@@ -43,16 +43,7 @@ PROFILE_URL = API + "web/profile/api-key/"
 POINT = {"latitude": 43.005, "longitude": -76.1, "start": "2026-01-05T00:00:00-05:00", "hours": 1}
 
 
-@override_settings(
-    CACHES=CACHE,
-    ENABLE_CHECKS=True,
-    DEVELOPER_CHECKS=True,
-    DEVELOPER_CHECK_CITIES=["*"],
-    DEVELOPER_HOOKS=True,
-    DEVELOPER_API=True,
-    DEVELOPER_MCP=True,
-    DEVELOPER_DAILY_CHECKS=100,
-)
+@override_settings(CACHES=CACHE)
 class Developer(APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -222,16 +213,13 @@ class Developer(APITestCase):
         self.assertFalse(RequestedCheck.objects.exists())
         self.assertIsNone(Vehicle.objects.get(pk=self.vehicle.pk).lease)
 
-    def test_city_pause_preserves_pending_work(self):
-        with self.settings(DEVELOPER_CHECK_CITIES=[]):
-            self.assertEqual(self.request_check().status_code, 503)
-            self.assertFalse(self.get("cities/")["results"][0]["ticket_checks"])
+    def test_checks_are_available_and_retries_are_idempotent(self):
+        self.assertTrue(self.get("cities/")["results"][0]["ticket_checks"])
         job = self.request_check().json()["id"]
-        with self.settings(DEVELOPER_CHECKS=False):
-            self.assertTrue(checks.begin(job))
-            self.assertEqual(self.get(f"checks/{job}/")["state"], "running")
-            checks.finish(job, "failed")
-            self.assertEqual(self.request_check().json()["id"], job)
+        self.assertTrue(checks.begin(job))
+        self.assertEqual(self.get(f"checks/{job}/")["state"], "running")
+        checks.finish(job, "failed")
+        self.assertEqual(self.request_check().json()["id"], job)
 
     def test_agent_rate_and_grants(self):
 
@@ -442,7 +430,7 @@ class Developer(APITestCase):
         self.assertEqual(self.request_check().json()["code"], "check_in_progress")
         self.assertEqual(self.get("usage/")["checks"]["pending"], 0)
         Vehicle.objects.filter(pk=self.vehicle.pk).update(lease=None)
-        with self.settings(DEVELOPER_DAILY_CHECKS=0):
+        with patch.object(checks, "DAILY_PROVIDER_BUDGET", 0):
             self.assertEqual(self.request_check().json()["code"], "checks_paused")
         job = self.request_check().json()["id"]
         checks.maintain(timezone.now() + checks.LEASE)
@@ -470,7 +458,6 @@ class Developer(APITestCase):
         self.assertEqual(self.get("usage/")["checks"]["pending"], 0)
         self.assertEqual(self.get("checks/" + job["id"] + "/")["state"], "cancelled")
 
-    @override_settings(ENABLE_NYC_CHECKS=True)
     def test_no_charge_for_unchanged_nyc(self):
         from core.providers import new_york_city as nyc
 
@@ -483,7 +470,6 @@ class Developer(APITestCase):
         self.assertEqual(self.get(f"checks/{job}/")["state"], "unchanged")
         self.assertEqual(self.get("usage/")["checks"]["remaining"], 5)
 
-    @override_settings(ENABLE_DC_CHECKS=True)
     @patch("core.tasks.time.sleep")
     def test_dc_partial_result(self, sleep):
         from core.providers import washington_dc as dc

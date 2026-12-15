@@ -27,7 +27,7 @@ def city_run(action, code=CODE):
     return reverse("admin:core_city_run", args=[code, action])
 
 
-@override_settings(CACHES=CACHE, SYNC_PUBLIC=True, ENABLE_CHECKS=True, ENABLE_NYC_CHECKS=True)
+@override_settings(CACHES=CACHE)
 class AdminRuns(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -89,11 +89,6 @@ class AdminRuns(TestCase):
         self.assertEqual(LogEntry.objects.get().user, self.owner)
 
     def test_respects_provider_availability_and_supported_operations(self):
-        with self.settings(ENABLE_CHECKS=False, SYNC_PUBLIC=False):
-            for action in [city_run("full"), city_run("plates"), self.single]:
-                self.assertEqual(self.client.post(action, self.confirm).status_code, 403)
-        with self.settings(ENABLE_NYC_CHECKS=False):
-            self.assertEqual(self.client.post(city_run("plates", nyc.CODE)).status_code, 403)
         publish("us-ny-example", prepare("us-ny-example", fixture()))
         for action in ("full", "plates", "unknown"):
             self.assertEqual(self.client.post(city_run(action, "us-ny-example")).status_code, 403)

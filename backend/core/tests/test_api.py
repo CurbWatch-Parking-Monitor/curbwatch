@@ -134,7 +134,7 @@ class Accounts(APITestCase):
         self.assertEqual(self.client.post(AUTH + "login/", {}, format="json").status_code, 429)
 
 
-@override_settings(CACHES=CACHE, ENABLE_CHECKS=False, SYNC_PUBLIC=False)
+@override_settings(CACHES=CACHE)
 class CityTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -277,14 +277,14 @@ class CityTests(APITestCase):
         )
         self.assertEqual(self.client.post(url, data, format="json").status_code, 200)
         self.assertEqual(self.client.post(url, dict(data, hours=2), format="json").status_code, 409)
-        dispatch()
+        with patch("core.tasks.nightly_window", return_value=False):
+            dispatch()
         self.assertIsNotNone(Stay.objects.get().left_at)
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.get(url).json()["count"], 0)
         self.assertEqual(self.client.post(url, data, format="json").status_code, 201)
         self.assertEqual(Stay.objects.count(), 2)
 
-    @override_settings(ENABLE_CHECKS=True)
     @patch("core.tasks.time.sleep")
     def test_private_reconciliation_and_ownership(self, sleep):
         self.client.force_authenticate(self.user)
@@ -299,7 +299,10 @@ class CityTests(APITestCase):
         vehicle = Vehicle.objects.get()
         for amount in [30, 30, 0]:
             Vehicle.objects.update(next_check=timezone.now())
-            with patch("core.tasks.refresh.apply_async") as send:
+            with (
+                patch("core.tasks.nightly_window", return_value=False),
+                patch("core.tasks.refresh.apply_async") as send,
+            ):
                 dispatch()
                 dispatch()
                 send.assert_called_once()

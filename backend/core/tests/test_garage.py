@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from core.models import Delivery, Notification, PushDevice, Session, Ticket, User, Vehicle
-from core.providers import buffalo, new_york_city, washington_dc
+from core.providers import buffalo, montgomery, new_york_city, washington_dc
 from core.snapshots import prepare, publish
 from core.tasks import dispatch, reconcile
 
@@ -18,14 +18,7 @@ URL = API + "vehicles/garage/"
 DATA = {"plate": "00-test", "state": "NY", "license_type": "COM", "confirmed": True}
 
 
-@override_settings(
-    CACHES=CACHE,
-    SYNC_PUBLIC=False,
-    ENABLE_CHECKS=True,
-    ENABLE_DC_CHECKS=True,
-    ENABLE_MONTGOMERY_CHECKS=False,
-    ENABLE_NYC_CHECKS=True,
-)
+@override_settings(CACHES=CACHE)
 class GarageTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -33,6 +26,7 @@ class GarageTests(APITestCase):
         for code, name in [
             (CODE, "Syracuse, NY"),
             (buffalo.CODE, "Buffalo, NY"),
+            (montgomery.CODE, "Montgomery County, MD"),
             (washington_dc.CODE, "Washington, DC"),
             (new_york_city.CODE, "New York City, NY"),
         ]:
@@ -93,15 +87,24 @@ class GarageTests(APITestCase):
         self.assertTrue(all(r["notifications_enabled"] for r in first.json()))
         self.assertEqual(
             {r["city"]: r["license_type"] for r in first.json()},
-            {CODE: "", buffalo.CODE: "", washington_dc.CODE: "", new_york_city.CODE: "COM"},
+            {
+                CODE: "",
+                buffalo.CODE: "",
+                montgomery.CODE: "",
+                washington_dc.CODE: "",
+                new_york_city.CODE: "COM",
+            },
         )
         self.assertEqual(self.client.post(URL, DATA, format="json").json(), first.json())
-        self.assertEqual(Vehicle.objects.count(), 4)
+        self.assertEqual(Vehicle.objects.count(), 5)
         self.assertEqual(Ticket.objects.get().id, ticket.id)
-        with patch("core.tasks.refresh.apply_async") as send:
+        with (
+            patch("core.tasks.nightly_window", return_value=False),
+            patch("core.tasks.refresh.apply_async") as send,
+        ):
             dispatch()
             dispatch()
-            self.assertEqual(send.call_count, 4)
+            self.assertEqual(send.call_count, 5)
         self.assertEqual(
             {c.kwargs["args"][1] for c in send.call_args_list}, {r["id"] for r in first.json()}
         )
@@ -114,13 +117,16 @@ class GarageTests(APITestCase):
             (self.user, "NY", "01TEST"),
         ]:
             Vehicle.objects.create(user=owner, city_id=CODE, plate=plate, state=state)
-        with self.settings(ENABLE_DC_CHECKS=False):
+        with patch(
+            "core.private.monitoring_cities",
+            return_value=[CODE, buffalo.CODE, new_york_city.CODE, montgomery.CODE],
+        ):
             response = self.client.post(URL, DATA | {"notifications_enabled": False}, format="json")
-        self.assertEqual(len(response.json()), 3)
+        self.assertEqual(len(response.json()), 4)
         self.assertFalse(any(v["notifications_enabled"] for v in response.json()))
-        # Older clients omit the flag. A newly enabled city inherits the same preference.
+        # Older clients omit the flag. A newly installed city inherits the same preference.
         vehicles = self.client.post(URL, DATA, format="json").json()
-        self.assertEqual(len(vehicles), 4)
+        self.assertEqual(len(vehicles), 5)
         self.assertFalse(any(v["notifications_enabled"] for v in vehicles))
         url = API + "vehicles/" + vehicles[0]["id"] + "/"
         self.assertEqual(self.client.patch(url, {}, format="json").status_code, 400)
@@ -132,7 +138,7 @@ class GarageTests(APITestCase):
         self.assertEqual(self.client.patch(url, enable, format="json").json(), enable)
         self.assertFalse(Vehicle.objects.filter(notifications_enabled=False).exists())
 
-    @override_settings(MAIL_ENABLED=True, PUSH_PLATFORMS=["ios"])
+    @override_settings(DELIVERY_PROVIDERS={"mail"}, PUSH_PLATFORMS=["ios"])
     def test_mute_cancels_queued_alerts_and_keeps_collecting_tickets(self):
         session = Session.objects.create(
             user=self.user, digest="test", expires_at=timezone.now() + timedelta(days=1)
@@ -183,16 +189,6 @@ class GarageTests(APITestCase):
         )
         self.assertFalse(Vehicle.objects.exists())
 
-    def test_respects_disabled_cities(self):
-        with self.settings(ENABLE_CHECKS=False):
-            self.assertEqual(self.client.post(URL, DATA, format="json").status_code, 400)
-            self.assertFalse(Vehicle.objects.exists())
-        with self.settings(ENABLE_NYC_CHECKS=False, ENABLE_DC_CHECKS=False):
-            self.assertEqual(self.client.post(URL, DATA, format="json").status_code, 200)
-            self.assertSetEqual(
-                set(Vehicle.objects.values_list("city_id", flat=True)), {CODE, buffalo.CODE}
-            )
-
     def test_document_versions_and_device_scope(self):
         client = APIClient()
         body = dict(PROFILE, privacy_version="2026-12-14", terms_version="2026-12-14")
@@ -234,7 +230,7 @@ class GarageTests(APITestCase):
         self.assertFalse(Vehicle.objects.exists())
         self.assertEqual(write("vehicles/garage/", DATA, other).status_code, 200)
         self.assertEqual(self.client.get(API + "vehicles/").json()["count"], 0)
-        self.assertEqual(Vehicle.objects.filter(user_id=other).count(), 4)
+        self.assertEqual(Vehicle.objects.filter(user_id=other).count(), 5)
         path = f"vehicles/{Vehicle.objects.first().pk}/"
         mute = {"notifications_enabled": False}
         self.assertEqual(write(path, mute, self.user.pk, client.patch).status_code, 403)
@@ -259,7 +255,7 @@ class GarageTests(APITestCase):
         for _ in range(2):
             assert self.client.post(URL, create, format="json").status_code == 200
         assert not Ticket.objects.exists()
-        assert Vehicle.objects.count() == 4
+        assert Vehicle.objects.count() == 5
         assert (
             self.client.put(url, {"avatar": "javascript:alert(1)"}, format="json").status_code
             == 400
@@ -277,7 +273,7 @@ class GarageTests(APITestCase):
         assert self.client.put(detail, edit, format="json").status_code == 409
         assert self.client.post(URL, create, format="json").status_code == 400
         assert self.client.post(URL, dict(DATA, state="CA"), format="json").status_code == 400
-        assert Vehicle.objects.count() == 4
+        assert Vehicle.objects.count() == 5
         self.client.force_authenticate(
             User.objects.create_user(**(PROFILE | {"email": "another@example.invalid"}))
         )
@@ -293,7 +289,7 @@ class GarageTests(APITestCase):
         assert self.client.delete(detail + "?revision=1").status_code == 409
         assert self.client.delete(detail + "?revision=2").status_code == 204
         assert self.client.get(url).json()["cars"] == []
-        assert Vehicle.objects.count() == 4
+        assert Vehicle.objects.count() == 5
 
     def test_current_stay_switch_and_departure(self):
         url = API + "parking/"

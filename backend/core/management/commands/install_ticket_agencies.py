@@ -2,15 +2,14 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core.models import City
-from core.providers import enabled_checkers
 from core.providers.ticket_agencies import PASSPORT, TICKET_ONLY
 
 
 class Command(BaseCommand):
-    help = "Register configured ticket issuers without publishing empty street maps."
+    help = "Register all supported ticket issuers without publishing empty street maps."
 
     def handle(self, **options):
-        for code in sorted(TICKET_ONLY.keys() & enabled_checkers().keys()):
+        for code in sorted(TICKET_ONLY):
             agency = PASSPORT.get(code)
             _, created = City.objects.get_or_create(
                 code=code,

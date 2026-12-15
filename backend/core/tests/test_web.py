@@ -115,7 +115,6 @@ class BrowserTests(APITestCase):
         locked()
         self.assertEqual(self.client.get(API + "cities/").status_code, 200)
 
-    @override_settings(ENABLE_CHECKS=True)
     def test_vehicle_operations_require_a_live_account(self):
         body = {"plate": "test01", "confirmed": True}
         native = APIClient()
@@ -191,7 +190,6 @@ class BrowserTests(APITestCase):
         for invalid in [{"east": -75}, {"day": 7}, {"start": -1}, {"count": 26}]:
             self.assertEqual(self.write("streets/overview/", body | invalid).status_code, 400)
 
-    @override_settings(ENABLE_CHECKS=True)
     @patch("core.providers.syracuse_portal.check")
     def test_no_unmonitored_plate_endpoint_for_either_client(self, check):
         self.write("auth/signup/", PROFILE)

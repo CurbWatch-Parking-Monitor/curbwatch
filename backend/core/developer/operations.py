@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from django.conf import settings
 from pydantic import BaseModel, ValidationError
 
 from . import checks
@@ -134,8 +133,6 @@ OPS = {
 
 
 def authorize(raw, *, agent=False):
-    if not (settings.DEVELOPER_MCP if agent else settings.DEVELOPER_API):
-        raise Problem(503, "unavailable", "This interface is paused.")
     access = authenticate(raw, agent)
     plan = plan_for(access.key.user_id)
     throttle(access.key.user_id, plan)

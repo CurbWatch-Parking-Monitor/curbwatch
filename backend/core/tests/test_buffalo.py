@@ -154,7 +154,7 @@ class BuffaloSource(SimpleTestCase):
             source.roads()
 
 
-@override_settings(CACHES=CACHE, ENABLE_CHECKS=True, SYNC_PUBLIC=False)
+@override_settings(CACHES=CACHE)
 class BuffaloIntegration(APITestCase):
     @classmethod
     def setUpTestData(cls):
@@ -254,24 +254,6 @@ class BuffaloIntegration(APITestCase):
             synchronize(city.CODE)
         self.assertEqual(City.objects.get().revision, original)
         self.assertEqual(PublicViolation.objects.get().issued_on, early)
-
-    @override_settings(ENABLE_CHECKS=False)
-    def test_global_monitoring_setting_applies_to_buffalo(self):
-        self.assertFalse(self.client.get(API + "cities/").json()["results"][0]["ticket_checks"])
-        self.assertFalse(queries.cities()["results"][0]["ticket_checks"])
-        with self.assertRaisesRegex(portal.PortalError, "disabled"):
-            portal.check("00TEST", "NY")
-        data = dict(plate="00-test", state="NY", confirmed=True)
-        self.assertEqual(
-            self.client.post(API + "vehicles/garage/", data, format="json").status_code, 400
-        )
-        self.assertEqual(
-            self.client.post(
-                API + "vehicles/", data | {"city": city.CODE}, format="json"
-            ).status_code,
-            400,
-        )
-        self.assertFalse(Vehicle.objects.exists())
 
     def test_availability_and_registration_validation(self):
         self.assertTrue(self.client.get(API + "cities/").json()["results"][0]["ticket_checks"])

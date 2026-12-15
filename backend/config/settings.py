@@ -3,6 +3,9 @@ import os
 from pathlib import Path
 from urllib.parse import quote
 
+from django.core.exceptions import ImproperlyConfigured
+
+from .delivery import delivery_providers
 from .monitoring import configure_sentry
 
 configure_sentry()
@@ -144,20 +147,8 @@ CELERY_BEAT_SCHEDULE = {
     },
     "dispatch": {"task": "core.tasks.dispatch", "schedule": 60.0, "options": {"expires": 55}},
 }
-SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "true").lower() == "true"
-ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "true").lower() == "true"
-ENABLE_NYC_CHECKS = os.getenv("ENABLE_NYC_CHECKS", "true").lower() == "true"
-ENABLE_DC_CHECKS = os.getenv("ENABLE_DC_CHECKS", "true").lower() == "true"
-ENABLE_MONTGOMERY_CHECKS = os.getenv("ENABLE_MONTGOMERY_CHECKS", "true").lower() == "true"
-
-ENABLE_BALTIMORE_CHECKS = os.getenv("ENABLE_BALTIMORE_CHECKS", "true").lower() == "true"
-# Only enable issuers whose agreement permits recurring Passport API access.
-PASSPORT_ENABLED_CITIES = frozenset(
-    code.strip() for code in os.getenv("PASSPORT_ENABLED_CITIES", "").split(",") if code.strip()
-)
 
 # Only the delivery worker receives the actual provider credentials.
-MAIL_ENABLED = os.getenv("MAIL_ENABLED", "false").lower() == "true"
 DEFAULT_FROM_EMAIL = "CurbWatch <notifications@curbwatch.io>"
 EMAIL_HOST = "smtp-relay.brevo.com"
 EMAIL_PORT = 587
@@ -165,17 +156,11 @@ EMAIL_USE_TLS = True
 EMAIL_TIMEOUT = 10
 EMAIL_HOST_USER = os.getenv("BREVO_SMTP_LOGIN", "")
 EMAIL_HOST_PASSWORD = os.getenv("BREVO_SMTP_KEY", "")
-APNS_BUNDLE_ID = os.getenv("APNS_BUNDLE_ID", "com.curbwatch.app")
+APNS_BUNDLE_ID = os.getenv("APNS_BUNDLE_ID") or "com.curbwatch.app"
 APNS_SANDBOX = os.getenv("APNS_SANDBOX", "true").lower() == "true"
 APNS_PRIVATE_KEY = os.getenv("APNS_PRIVATE_KEY", "").replace("\\n", "\n")
 APNS_KEY_ID = os.getenv("APNS_KEY_ID", "")
 APNS_TEAM_ID = os.getenv("APNS_TEAM_ID", "")
-FCM_CREDENTIALS = json.loads(os.getenv("FCM_SERVICE_ACCOUNT_JSON") or "{}")
-PUSH_PLATFORMS = [
-    name
-    for name, flag in [("ios", "APNS_ENABLED"), ("android", "FCM_ENABLED")]
-    if os.getenv(flag, "false").lower() == "true"
-]
 CELERY_BEAT_SCHEDULE["deliver"] = {
     "task": "core.tasks.deliver",
     "schedule": 5.0,
@@ -185,37 +170,30 @@ CELERY_BEAT_SCHEDULE["deliver"] = {
 WEB_PUSH_PUBLIC_KEY = os.getenv("WEB_PUSH_PUBLIC_KEY", "")
 WEB_PUSH_PRIVATE_KEY = os.getenv("WEB_PUSH_PRIVATE_KEY", "")
 WEB_PUSH_SUBJECT = os.getenv("WEB_PUSH_SUBJECT", "mailto:hello@curbwatch.io")
+FCM_CREDENTIALS = None
+if os.getenv("FCM_SERVICE_ACCOUNT_JSON"):
+    FCM_CREDENTIALS = json.loads(os.environ["FCM_SERVICE_ACCOUNT_JSON"])
+    if not isinstance(FCM_CREDENTIALS, dict):
+        raise ImproperlyConfigured("Expected a Firebase service account object.")
+DELIVERY_PROVIDERS = delivery_providers(
+    EMAIL_HOST_USER,
+    EMAIL_HOST_PASSWORD,
+    APNS_TEAM_ID,
+    APNS_KEY_ID,
+    APNS_PRIVATE_KEY,
+    FCM_CREDENTIALS,
+)
+PUSH_PLATFORMS = DELIVERY_PROVIDERS & {"ios", "android"}
 if WEB_PUSH_PUBLIC_KEY:
-    PUSH_PLATFORMS.append("web")
-
-if os.getenv("DELIVERY_WORKER") == "true":
-    from django.core.exceptions import ImproperlyConfigured
-
-    if WEB_PUSH_PUBLIC_KEY and not WEB_PUSH_PRIVATE_KEY:
+    PUSH_PLATFORMS = PUSH_PLATFORMS | {"web"}
+    if os.getenv("DELIVERY_WORKER") == "true" and not WEB_PUSH_PRIVATE_KEY:
         raise ImproperlyConfigured("Missing Web Push private key.")
-
-    if MAIL_ENABLED and not (EMAIL_HOST_USER and EMAIL_HOST_PASSWORD):
-        raise ImproperlyConfigured("Set BREVO_SMTP_LOGIN and BREVO_SMTP_KEY for mail.")
-    if "ios" in PUSH_PLATFORMS and not all(
-        (APNS_PRIVATE_KEY, APNS_TEAM_ID, APNS_KEY_ID, APNS_BUNDLE_ID)
-    ):
-        raise ImproperlyConfigured("Incomplete APNs credentials.")
-    if "android" in PUSH_PLATFORMS and not all(
-        FCM_CREDENTIALS.get(k) for k in ("private_key", "project_id", "client_email", "token_uri")
-    ):
-        raise ImproperlyConfigured("Incomplete FCM_SERVICE_ACCOUNT_JSON.")
 
 # Origins are fixed by the operator, never derived from forwarded headers.
 API_ORIGIN = os.getenv("API_ORIGIN", "https://api.curbwatch.io").rstrip("/")
 MCP_ORIGIN = os.getenv("MCP_ORIGIN", API_ORIGIN).rstrip("/")
 WEB_ORIGIN = os.getenv("WEB_ORIGIN", "https://app.curbwatch.io").rstrip("/")
 WEB_PORT = int(os.getenv("WEB_PORT", "8088"))
-DEVELOPER_API = os.getenv("DEVELOPER_API", "true").lower() == "true"
-DEVELOPER_MCP = os.getenv("DEVELOPER_MCP", "true").lower() == "true"
-DEVELOPER_HOOKS = os.getenv("DEVELOPER_HOOKS", "true").lower() == "true"
-DEVELOPER_CHECKS = os.getenv("DEVELOPER_CHECKS", "true").lower() == "true"
-DEVELOPER_CHECK_CITIES = os.getenv("DEVELOPER_CHECK_CITIES", "*").split(",")
-DEVELOPER_DAILY_CHECKS = int(os.getenv("DEVELOPER_DAILY_CHECKS", "100"))
 CELERY_BEAT_SCHEDULE["developer-delivery"] = {
     "task": "core.tasks.developer_delivery",
     "schedule": 5.0,

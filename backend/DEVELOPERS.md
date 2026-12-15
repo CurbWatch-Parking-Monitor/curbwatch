@@ -12,7 +12,7 @@ MCP_ORIGIN=http://localhost:8087
 WEB_ORIGIN=http://localhost:8088
 ~~~
 
-Run `docker compose --profile web up --build -d --wait` at the repository root. The init service applies migration 0008 and backfills public UUIDs for existing tickets. Run the API, MCP, scheduler and workers from the same image. The API image includes the pinned Scalar browser bundle and license.
+Run `docker compose up --build -d --wait` at the repository root. The init service applies migration 0008 and backfills public UUIDs for existing tickets. Run the API, MCP, scheduler and workers from the same image. The API image includes the pinned Scalar browser bundle and license.
 
 1. Sign in and open [Settings → API & MCP](http://localhost:8088/#settings/developer). Leave **Parking activity** selected for a read-only start. For private operations, select permissions and enrolled vehicles. Confirm your password and save the key when shown.
 2. Open [Scalar](http://localhost:8086/docs/) or download the [public OpenAPI file](http://localhost:8086/api/public/v1/openapi.json). Start with `GET usage/`. Scalar sends real requests and does not persist authentication. Keep the key in a secret store and send it only as `X-API-Key`.
@@ -60,19 +60,10 @@ Configure absolute HTTPS origins without paths, for example `API_ORIGIN=https://
 
 Preserve the external Host header. Replace forwarding headers at the trusted proxy, including X-Real-IP for web requests. Set `MCP_TRUSTED_PROXIES` to the proxy address as seen by Uvicorn. Limit request sizes, registration and unauthenticated traffic at the edge. Disable caching for authenticated and OAuth routes. Keep request and response bodies, query strings, credentials, cookies and webhook URLs out of logs. Limit webhook worker egress to public HTTPS and the required internal services.
 
-## Pilot controls
+## Checks and webhook delivery
 
-Set the same flags on all services. The four developer switches default to on. The existing provider switch `ENABLE_CHECKS` defaults to off and must also be enabled to run fresh checks. Review provider access, costs and disclosures before exposing new checks. For a read-only pilot, set `DEVELOPER_CHECKS=false` and `DEVELOPER_HOOKS=false`.
+REST, MCP, webhook subscriptions and on-demand checks are available after setup. Each request still requires the appropriate grant, and checks require a confirmed vehicle with a supported provider. The shared budget covers 100 accepted on-demand jobs per UTC day, including attempts later refunded. Provider charges can vary per job.
 
-| Setting | Effect |
-| --- | --- |
-| `DEVELOPER_API` | Enables developer REST operations independently of MCP and the app. |
-| `DEVELOPER_MCP` | Enables MCP and its OAuth endpoints. |
-| `DEVELOPER_HOOKS` | Enables subscriptions, event creation and asynchronous delivery. |
-| `DEVELOPER_CHECKS` | Accepts new on-demand checks. Previously accepted work and polling can continue when this is off. |
-| `DEVELOPER_CHECK_CITIES` | Comma-separated city IDs, such as `us-ny-syracuse`. The default `*` allows all enabled providers. The [provider switches](README.md#private-ticket-checks) still apply. |
-| `DEVELOPER_DAILY_CHECKS` | Global safety budget of 100 accepted on-demand jobs per UTC day by default, including attempts later refunded. This is a job count, not a monetary cap. |
-
-Celery beat triggers lease recovery and delivery. The `checks` worker runs scheduled and requested jobs with the same vehicle lease. The `webhooks` worker handles challenges and signed events on its own queue. Verify both workers and the scheduler are running before enabling integrations. Delivery can be duplicated or out of order. Receivers should deduplicate by event ID.
+Celery beat triggers lease recovery and delivery. The `checks` worker runs scheduled and requested jobs with the same vehicle lease. The `webhooks` worker handles challenges and signed events on its own queue. Verify both workers and the scheduler are running. Delivery can be duplicated or out of order. Receivers should deduplicate by event ID.
 
 Run `sh backend/test.sh` from the repository root for isolated Compose checks. The [developer tests](core/tests/test_developer.py) exercise account isolation, API and tool contracts, CSRF, OAuth, quota settlement, webhook signatures and mocked providers. Keep test accounts and traffic separate from real provider credentials.

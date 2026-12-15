@@ -7,8 +7,8 @@ from unittest.mock import Mock, patch
 
 import httpx
 
+from core.providers import CHECKERS
 from core.providers import buffalo_portal as buffalo
-from core.providers import enabled_checkers
 from core.providers.syracuse_portal import PortalError
 
 # The real response had zero citations. Row fields below are provisional.
@@ -34,12 +34,8 @@ def read(payload):
 
 
 class TicketParsing(TestCase):
-    def test_other_cities_settings_do_not_disable_buffalo(self):
-        with patch("core.providers.settings", Mock()) as config:
-            config.PASSPORT_ENABLED_CITIES = set()
-            config.ENABLE_DC_CHECKS = False
-            config.ENABLE_NYC_CHECKS = False
-            self.assertIs(enabled_checkers()[buffalo.CODE], buffalo.check)
+    def test_buffalo_checker_is_registered(self):
+        self.assertIs(CHECKERS[buffalo.CODE], buffalo.check)
 
     def test_empty_response_with_matching_lowercase_echo(self):
         with patch("core.providers.ticket_diagnostics._report") as report:
@@ -129,7 +125,6 @@ def guest(**fields):
 
 class BuffaloSearch(TestCase):
     def setUp(self):
-        self.enterContext(patch.object(buffalo, "settings", Mock(ENABLE_CHECKS=True)))
         self.respond = Mock()
         client = httpx.Client
 
@@ -179,13 +174,10 @@ class BuffaloSearch(TestCase):
                 {"variables": {"licensePlate": plate, "licenseState": state}},
             )
 
-    def test_invalid_registration_or_paused_checks_never_start_a_session(self):
+    def test_invalid_registrations_never_start_a_session(self):
         for plate, state in [("BAD PLATE", "NY"), ("00DEMO", "XX"), ("UNKNOWN", "NY")]:
             with self.subTest(plate=plate, state=state), self.assertRaises(PortalError):
                 buffalo.check(plate, state)
-        buffalo.settings.ENABLE_CHECKS = False
-        with self.assertRaises(PortalError):
-            buffalo.check("00DEMO", "NY")
         self.respond.assert_not_called()
 
     def test_invalid_or_expired_guest_never_submits_a_registration(self):

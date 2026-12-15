@@ -4,7 +4,7 @@ Pilot implementation, December 13, 2026 · Django/PostGIS backend and native iOS
 
 **Online coverage.** A driver in DC can open Nearby Streets, see historical ticket activity for the correct block and quadrant, plan a stay, save a parking location and open official DMV services. Use `us-dc-washington`, display “Washington, DC” and interpret time in `America/New_York`. Keep the existing Syracuse offline map and vehicle monitoring intact.
 
-**Vehicle alerts.** The [DC DMV lookup](https://prodpci.etimspayments.com/pbw/include/dc_parking/input.jsp?ticketType=P) requires state, plate and CAPTCHA. The public export supplies plate state alone. Optional account monitoring now uses CapSolver for the image CAPTCHA, with explicit driver consent and server-only environment credentials. Both check flags default to enabled. Configure the checks worker as described in the [operator guide](../backend/README.md#private-ticket-checks). Manual lookup and [DC Ticket Alert Service](https://dmv.dc.gov/service/registration-ticket-alert-service-tas) links remain available. Never treat a failed lookup as zero tickets.
+**Vehicle alerts.** The [DC DMV lookup](https://prodpci.etimspayments.com/pbw/include/dc_parking/input.jsp?ticketType=P) requires state, plate and CAPTCHA. The public export supplies plate state alone. Optional account monitoring now uses CapSolver for the image CAPTCHA, with explicit driver consent and server-only environment credentials. Configure the checks worker as described in the [operator guide](../backend/README.md#private-ticket-checks). Manual lookup and [DC Ticket Alert Service](https://dmv.dc.gov/service/registration-ticket-alert-service-tas) links remain available. Never treat a failed lookup as zero tickets.
 
 ## What the source checks established
 
@@ -18,7 +18,7 @@ Pilot implementation, December 13, 2026 · Django/PostGIS backend and native iOS
 
 On December 13, 2026, the importer checked 1,182,828 distinct ticket numbers across 396 days from October 2025 through October 2026. All days had records, with a minimum daily count of 18. There were no missing or duplicate ticket numbers and no invalid times in the map window. The November table was empty and a December placeholder had one record. The latest accepted day was October 31. A release passing these checks can still omit tickets.
 
-**Default coverage.** The backend loads the validated DC map alongside Syracuse on startup. Conflicting and ambiguous placements are excluded. The app displays the reporting dates. Automated DC plate checks default to enabled and can be paused separately from map imports.
+**Default coverage.** The backend loads the validated DC map alongside Syracuse on startup. Conflicting and ambiguous placements are excluded. The app displays the reporting dates. Confirmed DC registrations are checked independently of map imports.
 
 | 52-week map from November 2, 2025 through October 31, 2026 | Tickets |
 | --- | ---: |

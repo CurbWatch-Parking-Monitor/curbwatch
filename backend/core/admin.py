@@ -58,7 +58,7 @@ from .models import (
 )
 from .monitoring import inspect_workers
 from .private import registration_rows, set_notifications
-from .providers import enabled_checkers
+from .providers import CHECKERS
 from .providers.ticket_diagnostics import (
     AWAITING_VERIFICATION,
     CO_ADDED,
@@ -421,14 +421,11 @@ class TicketParserReview(admin.SimpleListFilter):
     parameter_name = "parser_review"
 
     def lookups(self, request, model_admin):
-        if not settings.ENABLE_CHECKS or not request.user.has_perms(
-            ("core.view_vehicle", "core.view_ticket")
-        ):
+        if not request.user.has_perms(("core.view_vehicle", "core.view_ticket")):
             return []
         choices = list(COLORADO_REVIEW.items())
-        enabled = enabled_checkers()
         for city, code in REVIEW_CITIES.items():
-            if city in AWAITING_VERIFICATION and code in enabled:
+            if city in AWAITING_VERIFICATION and code in CHECKERS:
                 choices.append((f"{city}_TICKET_PARSE_SUCCESS", f"{city} · First parsed result"))
                 choices.append((f"{city}_TICKET_PARSE_FAILED", f"{city} · Unverified result"))
                 if city == "NYC":

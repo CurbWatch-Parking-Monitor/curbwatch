@@ -2,7 +2,6 @@
 
 from datetime import timedelta
 
-from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F
@@ -10,28 +9,24 @@ from django.utils import timezone
 
 from core.auth import digest
 from core.models import Vehicle
-from core.providers import enabled_checkers
+from core.providers import CHECKERS
 
 from .access import Problem, missing, require_capacity
 from .hooks import emit
 from .models import RequestedCheck, Usage
 
+DAILY_PROVIDER_BUDGET = 100
 TTL = timedelta(hours=24)
 LEASE = timedelta(minutes=35)
 COOLDOWN = timedelta(minutes=10)
 
 
 def accepting(city):
-    return (
-        settings.DEVELOPER_CHECKS
-        and settings.ENABLE_CHECKS
-        and city in enabled_checkers()
-        and ("*" in settings.DEVELOPER_CHECK_CITIES or city in settings.DEVELOPER_CHECK_CITIES)
-    )
+    return city in CHECKERS
 
 
 def provider_status(city):
-    if not settings.ENABLE_CHECKS or city not in enabled_checkers():
+    if city not in CHECKERS:
         return {"provider": "disabled", "observed_at": None}
     return cache.get("developer-health:" + city) or {"provider": "unknown", "observed_at": None}
 
@@ -88,7 +83,7 @@ def request_check(access, args, plan, usage):
         return serialize(existing, access)
     vehicle = access.vehicle(args.id, lock=True)
     if not accepting(vehicle.city_id):
-        raise Problem(503, "checks_unavailable", "Checks are disabled for this city.")
+        raise Problem(503, "checks_unavailable", "This city has no supported ticket provider.")
     if job := jobs.filter(vehicle=vehicle, finished=None).first():
         return serialize(job, access)
     if vehicle.lease or vehicle.admin_requested_at:
@@ -105,7 +100,7 @@ def request_check(access, args, plan, usage):
         cursor.execute("SELECT pg_advisory_xact_lock(731015)")
     if (
         jobs.filter(created__gte=now.replace(hour=0, minute=0, second=0, microsecond=0)).count()
-        >= settings.DEVELOPER_DAILY_CHECKS
+        >= DAILY_PROVIDER_BUDGET
     ):
         raise Problem(503, "checks_paused", "Daily provider budget reached.")
     job = RequestedCheck.objects.create(
@@ -136,8 +131,7 @@ def send_job(job):
 def authorized(job):
     return bool(
         job.vehicle_id
-        and settings.ENABLE_CHECKS
-        and job.vehicle.city_id in enabled_checkers()
+        and job.vehicle.city_id in CHECKERS
         and job.key.active
         and "checks:run" in job.key.scopes
         and job.key.vehicles.filter(pk=job.vehicle_id, user_id=job.key.user_id).exists()

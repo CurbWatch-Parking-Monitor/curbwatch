@@ -1,6 +1,6 @@
 # Running CurbWatch on your server
 
-Use Docker Compose v2 or newer and Python 3 for one-time key generation. Keep this stack separate from the legacy edition.
+Use Docker Compose with support for inline config content and Python 3 for one-time key generation. Keep this stack separate from the legacy edition.
 
 ## Deploy from GHCR
 
@@ -27,7 +27,7 @@ mkdir -p backend
 docker run --rm "$api" cat bootstrap.py > backend/bootstrap.py
 python3 backend/bootstrap.py
 printf 'CURBWATCH_VERSION=%s\n' "$version" >> .env
-docker compose --profile web up -d --wait
+docker compose up -d --wait
 curl -fsS http://127.0.0.1:8086/health/
 ~~~
 
@@ -38,8 +38,8 @@ Follow [server setup](#server-setup) before serving traffic. The standalone depl
 Back up the database and `.env` first. Keep the same Compose project name, volumes and credentials when switching from a checkout. Set `CURBWATCH_VERSION` in `.env` to the desired release tag or keep `latest` for the newest stable build. Run these commands from the standalone deployment directory.
 
 ~~~sh
-docker compose --profile web pull
-docker compose --profile web up -d --pull never --wait
+docker compose pull
+docker compose up -d --pull never --wait
 ~~~
 
 If a release changes the service definitions, refresh `compose.yaml` from that release before updating. Use the first install's `version`, `api` and `docker pull` commands, then run `docker run --rm "$api" cat /compose.yaml > compose.yaml.new && mv compose.yaml.new compose.yaml`. Keep your existing `.env`. Pinning an older image does not undo database migrations.
@@ -206,19 +206,11 @@ Keep the same project name and volume. To restore a dump into a fresh test insta
 
 ## Scheduled jobs
 
-Nightly public imports and ticket monitoring for Buffalo, Montgomery County, Syracuse, Washington, DC and New York City default to on. A signed-in garage save enrolls the vehicle across enabled cities. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Explicit settings in an existing `.env` take precedence. After changing them, run `docker compose up --build -d --wait`. Setting `SYNC_PUBLIC=false` pauses scheduled downloads while all five bundled maps remain available.
+The scheduler starts public imports at 03:00 in each registered city’s time zone and allows retries until 06:00. A missed window waits for the next night. The last validated map stays available if a download or validation fails.
+
+A signed-in driver can confirm a garage registration for Buffalo, Montgomery County, Syracuse, Washington, DC and New York City. Checks run about hourly except in NYC, which follows publication updates. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Baltimore and the seven Maryland Passport agencies each require separate confirmation.
 
 One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
-
-| Setting | Effect when true |
-| --- | --- |
-| SYNC_PUBLIC | The imports worker fetches public records at 03:00 in each registered city’s time zone. Retries can start until 06:00. A missed window waits for the next night. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
-| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. Buffalo, Montgomery County, Syracuse and DC checks run about hourly. NYC uses publication updates. New and changed tickets produce private in-app notifications. |
-| ENABLE_BALTIMORE_CHECKS | Defaults to true. Allow enrollment and hourly checks against Baltimore City Finance when ENABLE_CHECKS is true. |
-| PASSPORT_ENABLED_CITIES | Empty by default. Comma-separated approved issuer codes from the [Maryland directory](../docs/maryland-coverage.csv). No wildcards. |
-| ENABLE_MONTGOMERY_CHECKS | Defaults to true. Allow [Montgomery County](#montgomery-county-maryland) checks and enrollment while ENABLE_CHECKS is true. |
-| ENABLE_DC_CHECKS | Allow DC enrollment and recurring checks when ENABLE_CHECKS is true. The checks worker needs its provider credential. |
-| ENABLE_NYC_CHECKS | Allow NYC enrollment and recurring checks when ENABLE_CHECKS is true. |
 
 ### Full public history
 
@@ -233,7 +225,7 @@ New installations serve eight bundled maps immediately. Boulder and Colorado Spr
 | Washington, DC | All published monthly tables from [January 2009](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2009/MapServer) through the latest complete month. | Check the latest 13 complete months and any gap since the last import. Download only missing months or those with changed counts or URLs. |
 | New York City | Every issuance file from [FY 2014](https://data.cityofnewyork.us/d/jt7v-77mi) onward. Include parking summonses dated through today, earlier postings and undated records. Exclude camera and other nonparking codes. | Check file revisions and compare daily counts. Reconcile changed dates across all overlapping files. |
 
-Run these commands after migrations to start immediately, even with scheduled downloads disabled. Use the imports worker with access to the municipal endpoints, writable temporary and cache directories, enough space for the database, staging and WAL, and sufficient memory for the street index and map. Check those requirements before enabling scheduled imports in a restricted deployment.
+Run these commands after migrations to start immediately, outside the nightly window. Use the imports worker with access to the municipal endpoints, writable temporary and cache directories, enough space for the database, staging and WAL, and sufficient memory for the street index and map.
 
 ~~~sh
 docker compose exec imports python manage.py sync_city us-ny-syracuse
@@ -242,7 +234,7 @@ docker compose exec imports python manage.py sync_city us-dc-washington
 docker compose exec imports python manage.py sync_city us-ny-new-york-city
 ~~~
 
-The normal command or first scheduled sync backfills missing history automatically, including upgrades from a shorter archive. No start date is required. The current activity map stays live during the backfill. The archive retains tickets as they age out of the map. Size storage for the entire collection, indexes, staging and database logs before enabling downloads.
+The normal command or first scheduled sync backfills missing history automatically, including upgrades from a shorter archive. No start date is required. The current activity map stays live during the backfill. The archive retains tickets as they age out of the map. Size storage for the entire collection, indexes, staging and database logs before the first import.
 
 Each batch saves verified tickets and its checkpoint in one transaction. The command continues until completion. A scheduled task saves one batch and becomes due again during the nightly window. Large backfills can span multiple nights. After an interruption, repeat the normal command or allow the next scheduled pass to resume. Check **Celery runs**, **Cities** and the published `summary.history` for progress. Only the final validated batch records a successful sync. A bundled map carries no ticket checkpoint.
 
@@ -328,9 +320,9 @@ SELECT count(*) AS misplaced FROM core_publicviolation_default WHERE issued_on I
 
 The default map covers all five boroughs under `us-ny-new-york-city`. See the [placement report](../docs/new-york-city-plan.md#implementation-results) for coverage and limitations. For an independent check, run `docker compose run --rm imports python manage.py audit_nyc`. Supply `--write-seed /output/new-york-city.json.gz` with a mounted output directory to save a candidate. The command reads public inputs and writes no database records. Run `docker compose run --rm imports python manage.py sync_city us-ny-new-york-city` to check for an update manually.
 
-With `SYNC_PUBLIC=true`, NYC archives parking summonses from the issuance files even when no matching block is found. The archive uses the public issuance fields selected in `nyc_source.ISSUE_COLUMNS`, excluding vehicle identifiers. Camera and other unsupported codes are excluded. No payment status is inferred from issuance. The imports worker caches compressed exports for retries. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
+NYC archives parking summonses from the issuance files even when no matching block is found. The archive uses the public issuance fields selected in `nyc_source.ISSUE_COLUMNS`, excluding vehicle identifiers. Camera and other unsupported codes are excluded. No payment status is inferred from issuance. The imports worker caches compressed exports for retries. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
 
-NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
+For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
 
 ### Ticket issuer identifiers
 
@@ -338,7 +330,7 @@ Both `core_publicviolation` and `core_ticket` have optional text columns for `ba
 
 Migration `0013` adds nullable columns without downloading data. To fill previously imported NYC rows, run `docker compose exec imports python manage.py sync_city us-ny-new-york-city --full` after migration. This can be a large download. The map, client responses and ticket alerts omit both identifiers. Identifier corrections alone do not trigger notifications.
 
-NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
+For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
 
 ### Private ticket checks
 
@@ -348,7 +340,7 @@ Earlier versions did not record individual stops. Migration `0024_monitoring_cov
 
 Run one checks worker with concurrency one for Syracuse request spacing. Syracuse searches by plate alone. The local state field cannot disambiguate matching plate numbers across states. The server does not verify vehicle ownership. The broker receives IDs and claim tokens only. External alerts require the configuration below.
 
-DC monitoring is enabled by default. Supply `CAPSOLVER_API_KEY` in the ignored root `.env` or deployment environment, then rebuild/recreate the application services. Pass both flags to the API, checks worker and scheduler. Compose passes the API key only to the checks worker; deployments using injected environment variables should do the same. The API advertises DC monitoring only when both flags are enabled. Keep the key out of source control, container builds and client apps.
+DC monitoring requires `CAPSOLVER_API_KEY` on the checks worker. Set it in the ignored root `.env` or deployment environment and recreate the services. Compose passes the key only to that worker. Keep it out of source control, container builds and client apps.
 
 DC searches by plate **and registration state**. The checks worker keeps the DMV session while fetching the image, calls CapSolver's synchronous [ImageToTextTask API](https://docs.capsolver.com/en/guide/recognition/ImageToTextTask/), then submits only the search form. CapSolver receives the CAPTCHA image and API key; it does not receive plates, DMV cookies or ticket details. Each check makes at most two paid solves, retrying only an explicit rejected-CAPTCHA response. Solver failures, unexpected pages, identity mismatches and inconsistent totals leave the previous successful check and tickets intact and use the normal worker backoff.
 
@@ -356,13 +348,13 @@ The DC portal lists tickets currently due, rather than a complete paid-ticket hi
 
 ## Email and mobile push
 
-Apollo Labs can inject environment variables at runtime in place of a local .env. Keep SECRET_KEY stable across API and workers. Pass the three enable flags to all application containers. Only the delivery worker needs provider credentials and DELIVERY_WORKER=true. Compose already scopes these values. Leave unused channels disabled. Avoid logging rendered Compose configuration.
+Add credentials in `.env` or the protected deployment environment. Compose gives the API and other producers a read-only list of configured channels. Only the delivery worker receives the SMTP and signing secrets. Keep `SECRET_KEY` stable across services and avoid logging rendered Compose configuration.
 
-| Channel | Flag (default false) | Delivery worker settings |
-| --- | --- | --- |
-| Brevo | MAIL_ENABLED | BREVO_SMTP_LOGIN and BREVO_SMTP_KEY. Use an SMTP key for smtp-relay.brevo.com on 587 with STARTTLS. Sender is CurbWatch <notifications@curbwatch.io>. |
-| Apple | APNS_ENABLED | APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY (complete .p8 PEM with newlines or literal \n), APNS_BUNDLE_ID (default com.curbwatch.app), APNS_SANDBOX (default true for development, false for TestFlight and production). |
-| Android | FCM_ENABLED | FCM_SERVICE_ACCOUNT_JSON as one JSON string for a service account authorized to send FCM HTTP v1 messages. |
+| Channel | Delivery worker settings |
+| --- | --- |
+| Brevo | BREVO_SMTP_LOGIN and BREVO_SMTP_KEY. Use an SMTP key for smtp-relay.brevo.com on 587 with STARTTLS. Sender is CurbWatch <notifications@curbwatch.io>. |
+| Apple | APNS_TEAM_ID, APNS_KEY_ID, APNS_PRIVATE_KEY (complete .p8 PEM with newlines or literal \n), APNS_BUNDLE_ID (default com.curbwatch.app), APNS_SANDBOX (default true for development, false for TestFlight and production). |
+| Android (Firebase Cloud Messaging) | FCM_SERVICE_ACCOUNT_JSON as one JSON string for a service account authorized to send FCM HTTP v1 messages. |
 
 Use separate development and production deployments and tokens. The delivery worker checks required settings at startup. Recreate services when updating credentials. Test signup, email verification, login, password reset, device registration, a synthetic ticket change and logout with a controlled mailbox and development device before launch. Verify acceptance in Brevo and on the device.
 
@@ -370,13 +362,13 @@ Migration `0025_email_verification` leaves existing addresses unverified and pre
 
 The worker derives the code from a random nonce and the shared secret. The database and broker never receive the plaintext code. The code lasts 15 minutes, allows five wrong guesses and belongs to the original account and email address. Replacing or consuming it removes its pending deliveries. The scheduler cleans up expired codes.
 
-Signup, login, password reset and successful password change generate email when enabled. The first plate check establishes a baseline. New tickets and status changes after that go to enabled email and active registered devices. External alerts omit plate numbers, locations and amounts. The durable outbox retries failures independently up to six attempts. A crash after provider acceptance can result in a duplicate.
+Signup, login, password reset and successful password change generate email when SMTP is configured. The first plate check establishes a baseline. New tickets and status changes after that go to the configured email address and active registered devices. External alerts omit plate numbers, locations and amounts. The durable outbox retries failures independently up to six attempts. A crash after provider acceptance can result in a duplicate.
 
 ### Apple push on Apollo Labs
 
-1. Deploy the API, checks worker, delivery worker and scheduler together. Set `ENABLE_CHECKS=true`, `APNS_ENABLED=true` and `APNS_SANDBOX=false` on all four for TestFlight and the App Store. The API and worker must agree on the [Apple push environment](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns). Keep development tokens on a separate sandbox deployment.
+1. Deploy the API, checks worker, delivery worker and scheduler together. Use `APNS_SANDBOX=false` on all four for TestFlight and the App Store. The API and worker must agree on the [Apple push environment](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns). Keep development tokens on a separate sandbox deployment.
 2. On the delivery worker only, set `DELIVERY_WORKER=true`, `APNS_TEAM_ID=YB7696R3VF` and `APNS_BUNDLE_ID=com.curbwatch.app` for the current CurbWatch signing team. Use the secret store for `APNS_KEY_ID` and `APNS_PRIVATE_KEY` from a production APNs signing key authorized for this bundle. An App Store Connect upload key serves a different purpose. Keep the private key out of the app, source control and logs.
-3. Restart the services with the updated environment. Verify [cities](https://api.curbwatch.io/api/v1/cities/) reports `ticket_checks: true` for each supported city. NYC and DC also have separate flags. Confirm the checks worker has the required provider credentials before enabling those cities. Check that the scheduler dispatches checks and deliveries and both workers consume their queues.
+3. Restart the services with the updated environment. Verify [cities](https://api.curbwatch.io/api/v1/cities/) reports `ticket_checks: true` for each supported city. Confirm the checks worker has the required provider credentials. Check that the scheduler dispatches checks and deliveries and both workers consume their queues.
 4. Use the updated TestFlight app on a physical iPhone. Sign in, turn on **Push alerts for monitored vehicles** in Settings, allow notifications and tap **Send test push**. Look for **CurbWatch test alert** on that phone. In Django admin, a `push_test` delivery marked `sent` means APNs accepted the request. Confirm actual receipt separately. A pending delivery with zero attempts suggests the scheduler or delivery worker needs attention.
 5. Enroll an authorized vehicle and verify its first successful check. Existing tickets form the baseline. Verify a later new ticket or status change reaches the phone and opens Vehicles. For a repeatable check without live plate data, run the delivery tests against the isolated test database.
 
@@ -424,13 +416,13 @@ With `SENTRY_DSN` configured, include `MONTGOMERY_TICKET_PARSE_SUCCESS` (info), 
 
 ## Additional Maryland ticket monitoring
 
-The init container runs `python manage.py install_ticket_agencies` after migrations. It registers configured issuers without calling them or creating maps. Recreate the Compose services, including init, when changing these settings. Turning an issuer off stops new enrollment and scheduled checks while preserving history. No existing garage plate is automatically added to these issuers. Each subscription requires separate authorization in Ticket monitoring.
+The init container runs `python manage.py install_ticket_agencies` after migrations. It registers Baltimore and all seven authorized Passport agencies without contacting any provider or creating maps. No existing garage plate is automatically added to these issuers. Each subscription requires separate authorization in Ticket monitoring.
 
 [Baltimore City Finance](https://services1.arcgis.com/UWYHeuuJISiGmgXx/arcgis/rest/services/Finance_Parking_Fines/FeatureServer/0) includes parking, traffic and automated enforcement. The connector filters supported parking codes on the server, uses an exact registration match and verifies the returned count and page order before saving. A successful hourly check reflects the published dataset. Upload delays and redactions are possible. Verify the balance on the [city portal](https://pay.baltimorecity.gov/parkingfines/).
 
 ### Passport RMC
 
-[Passport’s terms](https://www.passportinc.com/policies/terms-of-use/) restrict automated extraction. Enable an agency only under an agreement covering the integration and its frequency. For example, if both issuers have approved recurring access, the setting is `PASSPORT_ENABLED_CITIES=us-md-prince-georges-county,us-md-frederick`. The [issuer registry](core/providers/ticket_agencies.py) fixes each HTTPS origin. The connector verifies the operator against the captured ID where available, resolves the state on that tenant, and sends the enrolled plate only to that origin. It never reuses browser cookies.
+[Passport’s terms](https://www.passportinc.com/policies/terms-of-use/) restrict automated extraction. Recurring access requires agency authorization. The [issuer registry](core/providers/ticket_agencies.py) fixes each HTTPS origin. The connector verifies the operator against the captured ID where available, resolves the state on that tenant, and sends the enrolled plate only to that origin. It never reuses browser cookies.
 
 The supplied captures show only a specific no-match envelope inside HTTP 200. Operator and state discovery need validation against an approved session. The positive parser is provisional. Its synthetic tests require matching registration and operator, an independent count, unique numbers, dates and explicit cent amounts. An unfamiliar positive, partial list, redirect or ambiguous empty response fails the check. History and last success are preserved. Do not infer payment from a missing record.
 
@@ -486,7 +478,7 @@ docker compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api pytho
 
 ## Development
 
-Run `sh backend/test.sh` with .env present. It builds a random isolated Compose project, checks migrations and OpenAPI, verifies that all five jurisdictions advertise ticket monitoring by default and return nearby activity with downloads disabled, runs Django tests on a temporary database and removes the test project's volumes. Its test override uses the database administrator only to provision the disposable test database. Never use the test override to serve the API. Public downloads are disabled during tests. Plate searches use synthetic fixtures.
+Run `sh backend/test.sh` with .env present. It builds a random isolated Compose project, checks migrations and OpenAPI, verifies all 13 monitoring jurisdictions and the seeded maps, runs Django tests on a temporary database and removes the test project's volumes. Its test override uses the database administrator only to provision the disposable test database. Never use the test override to serve the API. The test stack omits Beat to avoid contacting municipal servers. Plate searches use synthetic fixtures.
 
 Python dependencies are locked in requirements.txt. Change requirements.in and run the uv compile command in the lockfile header to refresh it. Lint and format with `ruff check backend` and `ruff format --check backend`. Keep Rust optional until profiling identifies a CPU bottleneck.
 
@@ -531,7 +523,7 @@ final validation, and `unknown` counts unclassified NYC rows. Confirmed empty lo
 camera-only results are silent. A failed check preserves ticket history and sends no driver alert.
 The event excludes registrations, account and vehicle IDs, ticket details, URLs and page contents.
 
-For enabled cities, staff with both vehicle and ticket view permissions can open **Monitored vehicles →
+For supported cities, staff with both vehicle and ticket view permissions can open **Monitored vehicles →
 Ticket parser review (24 hours)**. The filter keeps the first matching candidate for each signal
 in the local cache using the vehicle ID and enrollment timestamp. A mismatch, expired cache entry,
 removed or replaced registration, or inactive account cannot identify a candidate for that check.

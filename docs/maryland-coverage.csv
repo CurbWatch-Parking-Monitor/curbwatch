@@ -2,7 +2,7 @@ Jurisdiction,Type,County or equivalent,Monitoring,CurbWatch code,Portal or parki
 Aberdeen,Municipality,Harford County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/aberdeen/html/a.html
 Accident,Municipality,Garrett County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/accident/html/a.html
 Allegany County,County,Allegany County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/36loc/al/html/al.html
-Annapolis,Municipality,Anne Arundel County,"Passport off, tenant unverified",us-md-annapolis,https://annapolisparking.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/annapolis/html/a.html
+Annapolis,Municipality,Anne Arundel County,"Passport, tenant unverified",us-md-annapolis,https://annapolisparking.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/annapolis/html/a.html
 Anne Arundel County,County,Anne Arundel County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/36loc/an/html/an.html
 Baltimore City,Independent city,Baltimore City,"Hourly by default, city open data",us-md-baltimore-city,https://pay.baltimorecity.gov/parkingfines/,https://www.msa.maryland.gov/msa/mdmanual/36loc/bcity/html/bcity.html
 Baltimore County,County,Baltimore County,Manual information only,,https://www.baltimorecountymd.gov/go/citations,https://www.msa.maryland.gov/msa/mdmanual/36loc/bco/html/bco.html
@@ -63,7 +63,7 @@ Emmitsburg,Municipality,Frederick County,Manual information only,,https://www.to
 Fairmount Heights,Municipality,Prince George's County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/fairmount/html/f.html
 Federalsburg,Municipality,Caroline County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/federalsburg/html/f.html
 Forest Heights,Municipality,Prince George's County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/forest/html/f.html
-Frederick,Municipality,Frederick County,"Passport off, search captured",us-md-frederick,https://frederickmd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/frederick/html/f.html
+Frederick,Municipality,Frederick County,"Passport, search captured",us-md-frederick,https://frederickmd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/frederick/html/f.html
 Frederick County,County,Frederick County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/36loc/fr/html/fr.html
 Friendsville,Municipality,Garrett County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/friendsville/html/f.html
 Frostburg,Municipality,Allegany County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/frostburg/html/f.html
@@ -78,7 +78,7 @@ Glen Echo,Municipality,Montgomery County,No verified feed,,,https://www.msa.mary
 Glenarden,Municipality,Prince George's County,Manual information only,,https://www.cityofglenarden.org/government/departments/code_enforcement/parking_ordinance_enforcement.php,https://www.msa.maryland.gov/msa/mdmanual/37mun/glenarden/html/g.html
 Goldsboro,Municipality,Caroline County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/goldsboro/html/g.html
 Grantsville,Municipality,Garrett County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/grantsville/html/g.html
-Greenbelt,Municipality,Prince George's County,"Passport off, tenant unverified",us-md-greenbelt,https://greenbeltmd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/greenbelt/html/g.html
+Greenbelt,Municipality,Prince George's County,"Passport, tenant unverified",us-md-greenbelt,https://greenbeltmd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/greenbelt/html/g.html
 Greensboro,Municipality,Caroline County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/greensboro/html/g.html
 Hagerstown,Municipality,Washington County,Manual information only,,https://www.hagerstownmd.org/286/Citations-Fees,https://www.msa.maryland.gov/msa/mdmanual/37mun/hagerstown/html/h.html
 Hampstead,Municipality,Carroll County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/hampstead/html/h.html
@@ -89,9 +89,9 @@ Hebron,Municipality,Wicomico County,No verified feed,,,https://www.msa.maryland.
 Henderson,Municipality,Caroline County,No website in directory,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/henderson/html/h.html
 Highland Beach,Municipality,Anne Arundel County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/highland/html/h.html
 Hillsboro,Municipality,Caroline County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/hillsboro/html/h.html
-Howard County,County,Howard County,"Passport off, tenant unverified",us-md-howard-county,https://howardcountymd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/36loc/how/html/how.html
+Howard County,County,Howard County,"Passport, tenant unverified",us-md-howard-county,https://howardcountymd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/36loc/how/html/how.html
 Hurlock,Municipality,Dorchester County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/hurlock/html/h.html
-Hyattsville,Municipality,Prince George's County,"Passport off, tenant unverified",us-md-hyattsville,https://hyattsville.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/hyattsville/html/h.html
+Hyattsville,Municipality,Prince George's County,"Passport, tenant unverified",us-md-hyattsville,https://hyattsville.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/hyattsville/html/h.html
 Indian Head,Municipality,Charles County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/indian/html/i.html
 Keedysville,Municipality,Washington County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/keedysville/html/k.html
 Kensington,Municipality,Montgomery County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/kensington/html/k.html
@@ -99,7 +99,7 @@ Kent County,County,Kent County,No verified feed,,,https://www.msa.maryland.gov/m
 Kitzmiller,Municipality,Garrett County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/kitzmiller/html/k.html
 La Plata,Municipality,Charles County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/laplata/html/l.html
 Landover Hills,Municipality,Prince George's County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/landover/html/l.html
-Laurel,Municipality,Prince George's County,"Passport off, tenant unverified",us-md-laurel,https://laurelmd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/laurel/html/l.html
+Laurel,Municipality,Prince George's County,"Passport, tenant unverified",us-md-laurel,https://laurelmd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/37mun/laurel/html/l.html
 Laytonsville,Municipality,Montgomery County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/laytonsville/html/l.html
 Leonardtown,Municipality,St. Mary's County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/leonard/html/l.html
 Loch Lynn Heights,Municipality,Garrett County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/lochlynn/html/l.html
@@ -135,7 +135,7 @@ Poolesville,Municipality,Montgomery County,No verified feed,,,https://www.msa.ma
 Port Deposit,Municipality,Cecil County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/portdeposit/html/p.html
 Port Tobacco,Municipality,Charles County,No website in directory,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/porttobacco/html/p.html
 Preston,Municipality,Caroline County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/preston/html/p.html
-Prince George's County,County,Prince George's County,"Passport off, search captured",us-md-prince-georges-county,https://princegeorgescountymd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/36loc/pg/html/pg.html
+Prince George's County,County,Prince George's County,"Passport, search captured",us-md-prince-georges-county,https://princegeorgescountymd.rmcpay.com/,https://www.msa.maryland.gov/msa/mdmanual/36loc/pg/html/pg.html
 Princess Anne,Municipality,Somerset County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/princess/html/p.html
 Queen Anne,Municipality,"Queen Anne's County, Talbot County",No website in directory,,,https://www.msa.maryland.gov/msa/mdmanual/37mun/queen/html/q.html
 Queen Anne's County,County,Queen Anne's County,No verified feed,,,https://www.msa.maryland.gov/msa/mdmanual/36loc/qa/html/qa.html

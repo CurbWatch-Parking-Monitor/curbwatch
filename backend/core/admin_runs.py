@@ -1,6 +1,5 @@
 """One-off work for the regular dispatcher. No provider or broker I/O in admin."""
 
-from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
@@ -17,7 +16,7 @@ from django.utils.html import format_html_join
 from django.views.decorators.http import require_http_methods
 
 from .models import City, User, Vehicle
-from .providers import IMPORTERS, enabled_checkers, washington_dc
+from .providers import CHECKERS, IMPORTERS, washington_dc
 
 
 class RunActions:
@@ -40,18 +39,13 @@ class RunActions:
         choices = {}
         if (
             self.model is City
-            and settings.SYNC_PUBLIC
             and obj.pk in IMPORTERS
             and self.can_replace(request)
             and request.user.has_perms(("core.add_publicviolation", "core.change_publicviolation"))
         ):
             choices["full"] = "Run full import"
         code = obj.pk if self.model is City else obj.city_id
-        if (
-            settings.ENABLE_CHECKS
-            and code in enabled_checkers()
-            and request.user.has_perm("core.change_vehicle")
-        ):
+        if code in CHECKERS and request.user.has_perm("core.change_vehicle"):
             choices["plates"] = "Check all plates" if self.model is City else "Check plate"
         return choices
 

@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
 from django.db import IntegrityError, connection
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.utils import timezone
 
 from core.archive import synchronize
@@ -114,7 +114,6 @@ class FullHistory(TestCase):
         self.assertEqual(PublicViolation.objects.filter(in_feed=True).count(), 9)
         self.assertEqual(City.objects.get().revision, version)
 
-    @override_settings(SYNC_PUBLIC=True)
     @patch("core.tasks.nightly_window", return_value=True)
     def test_retry_and_recovery(self, window):
         with patch("core.tasks.refresh.apply_async") as send:

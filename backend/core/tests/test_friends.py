@@ -225,7 +225,6 @@ class FriendsTests(APITestCase):
         self.assertFalse(Friendship.objects.exists())
         self.assertEqual(self.preview(self.b, new["token"]).status_code, 404)
 
-    @override_settings(ENABLE_CHECKS=False, SYNC_PUBLIC=False)
     def test_expiry_enforced_before_dispatch_and_cleanup_spares_friends(self):
         link = self.create_link(self.a)
         request_id = send(self.b, token=link["token"]).json()["id"]

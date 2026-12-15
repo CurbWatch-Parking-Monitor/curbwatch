@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
+from . import plate_limits
 from .archive import synchronize
 from .delivery import flush_deliveries, queue_event
 from .developer import checks as manual
@@ -56,6 +57,7 @@ def enqueue_imports(queryset):
 def dispatch(self):
     now = timezone.now()
     expire_runs(now)
+    plate_limits.expire(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
     manual.maintain(now)

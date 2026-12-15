@@ -26,6 +26,21 @@ The iPhone app opens both documents on the same HTTPS origin as the mobile API. 
 
 The included text describes the CurbWatch service. Before publication, review it against the operator’s identity, contact address, enabled providers, retention practices and deletion process. Update it for any independently operated service.
 
+### Contact inquiries and abuse reports
+
+Deploy the landing assets and Django routes together. Apply migration `0016_contact_inboxes` before accepting submissions. WhiteNoise serves `/contact/` and the direct link `/contact/#report-abuse`. With a separate static host, forward **GET** and **POST** at `/contact/submit/` to Django on the same HTTPS origin. Preserve Host, Origin, cookies and the CSRF header. Disable caching for this endpoint. Keep the client address forwarding settings described below.
+
+Neither form needs sign-in. The browser gets a fresh CSRF token, then posts the selected form. A successful write returns HTTP 201 and a random reference number. There is no public report lookup. Each form allows five requests per hour per source IP using a keyed digest in the cache. The contact page omits analytics. The database stores the submitted answers, workflow status, timestamps and internal notes until authorized staff delete the record.
+
+In Django admin, filter by **New**, open a reference, and change the status to **In review**, **Resolved** or **Spam**. Staff can search by the reference number. Original submissions are read-only. Grant only the relevant permissions.
+
+| Queue | Read submissions | Update status and internal notes |
+| --- | --- | --- |
+| Abuse reports | `core.view_abusereport` | `core.change_abusereport` |
+| Contact inquiries | `core.view_contactinquiry` | `core.change_contactinquiry` |
+
+Review the queues directly. Submitting sends no emails. Only reply to an abuse report using a safe address supplied for that purpose. Avoid disclosing reporter details to the subject of a report. Treat reports as allegations to investigate. They neither create automated plate flags nor change account access. The [plate review queue](#reviewing-plate-activity) remains separate.
+
 ### Browser monitoring
 
 Set `SENTRY_LANDING_DSN` to the **curbwatch-landing** public HTTPS client DSN in the ignored root `.env` or your deployment environment. Leave it empty to disable monitoring. Optionally set `SENTRY_LANDING_RELEASE` to the deployed version. Recreate the API container after changes with `docker compose up -d --no-deps api`. A separate ignored file can be loaded with `docker compose --env-file .env --env-file .env.landing up -d --no-deps api`.
@@ -75,6 +90,20 @@ The related links open filtered lists or start new records with the parent selec
 - Editing **Celery runs** changes recorded history only. It does not execute, retry or stop work.
 - Open **Celery runs** to filter worker executions by task, state, queue, time or worker. Search for a task ID to see its timing and outcome. A scheduled retry can be a refresh or delivery that caught a provider error and backed off. Delivery summaries count outcomes across the whole batch. Select **Inspect workers** for a fresh snapshot of responding workers, queues and active, reserved and scheduled tasks. The configured Beat schedule appears below. This screen requires `core.view_taskrun` and supports inspection only. It excludes messages still waiting in RabbitMQ.
 - The usual Compose rebuild applies migration 0005 and updates the workers. Run history starts when the updated workers execute tasks. Dispatch removes runs older than seven days and marks runs missing a completion after an hour as **Completion unknown**. Task arguments, raw results, exception messages and tracebacks are excluded from history.
+
+### Reviewing plate activity
+
+Apply migration `0015_plate_activity` before starting the updated API and scheduler. Accounts can save five garage vehicles and monitor five active registrations. Existing records count toward both limits. The rolling limits start with new activity after deployment. Accounts already over five keep their existing registrations and can stop monitoring. The first subscription for a plate and state counts as one addition, even across cities and NYC license types. Stopping the last subscription frees a spot. The account can add three registrations per hour and five per 24 hours, including restarts. Removing only a local copy leaves subscriptions unchanged.
+
+Open **Plate reviews** in Django admin and filter **Reviewed at** for records with no date. Each row summarizes one account and reason at the time it was flagged. The following patterns trigger review in a rolling 24 hours.
+
+- At least three additions and three complete stops, including repeats of the same registration.
+- At least five distinct plate numbers added.
+- At least eight distinct plate numbers checked while unmonitored. The counter includes attempts that reached the provider even if the provider failed. Refreshing monitored plates and background checks do not count.
+
+The queue records possible misuse. A household registering several vehicles can also reach a threshold. Review the counts alongside any reported incidents before taking action. To acknowledge a flag, select it and choose **Mark selected flags as reviewed**. Grant `core.view_platereview` to read and `core.change_platereview` to acknowledge. A later qualifying event reopens the row. Flags never automatically suspend an account.
+
+The dispatch task prunes activity after 24 hours and review summaries 30 days after the latest flag for each reason. Activity contains timestamps, event kinds and account-specific keyed digests for additions and unmonitored lookups. Review summaries contain counts without digests. Neither table stores raw plates, ticket details or locations. The ordinary monitoring records have a separate lifecycle. Removing a car from the garage and staff maintenance actions are outside the customer activity counters.
 
 ### Upgrading an existing archive
 

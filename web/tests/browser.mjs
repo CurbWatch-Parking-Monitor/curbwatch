@@ -892,6 +892,25 @@ try {
     }
   }
   await page.getByLabel("Plate number").fill("test-482");
+  for (const [status, code, detail] of [
+    [
+      429,
+      "plate_add_limit",
+      "Plate addition limit reached. Try again in 15 minutes.",
+    ],
+    [409, "garage_capacity", "Remove a car from your garage."],
+    [409, "plate_capacity", "Stop monitoring one plate in every city."],
+  ]) {
+    await page.route(
+      "**/api/v1/web/vehicles/garage/",
+      (route) => route.fulfill({ status, json: { code, detail } }),
+      { times: 1 },
+    );
+    await click("Check, save and monitor");
+    await page.getByText(detail, { exact: true }).waitFor();
+    assert.equal(await alerts.isChecked(), false);
+    assert.equal(lookups, 1, "Retrying enrollment reuses the checked plate");
+  }
   await click("Check, save and monitor");
   await page.getByText("Sample ticket").waitFor();
   const checkCooldown = async (time) => {

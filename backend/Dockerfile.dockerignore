@@ -12,6 +12,9 @@ landing/**
 !landing/privacy/index.html
 !landing/support/index.html
 !landing/terms/index.html
+!landing/contact/index.html
+!landing/contact/form.js
+!landing/contact/form.css
 !landing/style.css
 !landing/demo.js
 !landing/monitoring.js

@@ -18,6 +18,8 @@ import {
   Car,
   Enrolled,
   Ticket,
+  garageFull,
+  garageLimit,
   merge,
   owed,
   paid,
@@ -279,6 +281,10 @@ export class Garage {
     }
     if (this.store.cars.some((c) => c.plate === plate)) {
       this.error = "This plate is already in Vehicles.";
+      return;
+    }
+    if (this.store.cars.length >= garageLimit) {
+      this.error = garageFull;
       return;
     }
     const owner = this.store.user?.id;

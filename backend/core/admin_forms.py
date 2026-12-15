@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from rest_framework.exceptions import ValidationError as APIValidationError
 
-from . import webpush
+from . import plate_limits, webpush
 from .delivery import MESSAGES
 from .devices import DeviceRegistration
 from .models import (
@@ -24,7 +24,6 @@ from .models import (
     Stay,
     TaskRun,
     Ticket,
-    User,
     Vehicle,
 )
 from .private import ParkingDisplay, Preferences, VehicleData
@@ -79,8 +78,6 @@ class VehicleForm(forms.ModelForm):
                 data[k] == getattr(vehicle, k) for k in ("plate", "state", "license_type")
             )
 
-        if vehicle._state.adding:
-            User.objects.select_for_update().only("pk").get(pk=data["user"].pk)
         self.reset_monitor = False
         if unchanged():
             return data
@@ -95,6 +92,13 @@ class VehicleForm(forms.ModelForm):
         self.reset_monitor = not vehicle._state.adding and not unchanged()
         if self.reset_monitor and not data.get("confirmed"):
             self.add_error("confirmed", "Confirm the registration change and history reset.")
+        # A support correction uses a monitoring slot but isn't activity by the driver.
+        try:
+            plate_limits.needs_slot(
+                data["user"], data["plate"], data["state"], replacing=vehicle.pk
+            )
+        except plate_limits.RegistrationLimit as exc:
+            self.add_error("plate", exc.detail["detail"])
         return data
 
 
@@ -159,7 +163,14 @@ class GarageCarForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         car = self.instance
-        if self.errors or car._state.adding:
+        if self.errors:
+            return data
+        if car._state.adding:
+            plate_limits.lock_account(data["user"])
+            try:
+                plate_limits.check_garage_capacity(data["user"], data["plate"])
+            except plate_limits.GarageFull as exc:
+                self.add_error("plate", exc.detail["detail"])
             return data
         if any(data[key] != getattr(car, key) for key in ("plate", "state", "license_type")):
             if car.snapshot and not data.get("reset_history"):

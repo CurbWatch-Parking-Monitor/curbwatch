@@ -19,6 +19,7 @@ from core.models import (
     GarageCar,
     Notification,
     PasswordChallenge,
+    PlateActivity,
     PublicViolation,
     PushDevice,
     Session,
@@ -172,6 +173,24 @@ class AdminWrites(TestCase):
             profile.preferences, {"lead": 15, "acceptance": {"date": "private-receipt"}}
         )
         self.remove(profile)
+
+    def test_admin_changes_respect_capacity_without_counting_as_driver_activity(self):
+        for i in range(4):
+            Vehicle.objects.create(user=self.owner, city_id=CODE, plate=f"OTHER{i}", state="NY")
+        payload = dict(self.payload, plate="REPLACE", confirmed="on")
+        self.assertContains(self.client.post(url(Vehicle, "add"), payload), "up to 5 plates")
+        self.submit(url(Vehicle, "change", self.monitor.pk), payload)
+        self.assertEqual(self.owner.vehicle_set.count(), 5)
+        self.assertFalse(PlateActivity.objects.exists())
+
+    def test_staff_cannot_exceed_the_garage_limit(self):
+        for i in range(5):
+            GarageCar.objects.create(user=self.owner, plate=f"CAR{i}", state="NY")
+        response = self.client.post(
+            url(GarageCar, "add"), dict(user=self.owner.pk, plate="MISSING", state="NY")
+        )
+        self.assertContains(response, "garage holds five vehicles")
+        self.assertEqual(GarageCar.objects.count(), 5)
 
     def test_admin_add_pages_render(self):
         for model in (

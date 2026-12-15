@@ -37,6 +37,7 @@ from .admin_maps import (
 )
 from .admin_runs import RunActions
 from .developer.models import clear_vehicle_results
+from .enrollment import enrollment_history
 from .models import (
     AbuseReport,
     Block,
@@ -521,9 +522,11 @@ class VehicleAdmin(RunActions, RelatedRecords, RecordAdmin):
             obj.failures = 0
         rows = registration_rows(obj.user, obj.plate, obj.state)
         if not change or form.reset_monitor:
-            existing = (
-                rows.exclude(pk=obj.pk).values_list("notifications_enabled", flat=True).first()
-            )
+            others = rows.exclude(pk=obj.pk)
+            history = enrollment_history(others, city=obj.city_id)
+            obj.considered_cities = history["considered_cities"]
+            obj.pending_nyc_type = history["pending_nyc_type"]
+            existing = others.values_list("notifications_enabled", flat=True).first()
             if existing is not None:
                 obj.notifications_enabled = existing
         super().save_model(request, obj, form, change)

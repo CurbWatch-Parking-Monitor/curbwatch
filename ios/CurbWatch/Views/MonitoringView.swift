@@ -148,21 +148,21 @@ struct MonitoringView: View {
             }
         } message: { enrollment in
             if enrollment.city == NYCTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate, state and license type to NYC Open Data and saves matching parking tickets to your account. New tickets are published weekly. Alerts can arrive after the ticket date.")
+                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch sends its plate, state and license type to NYC Open Data and saves matching parking tickets to your account. New tickets are published weekly. Alerts can arrive after the ticket date.")
             } else if let agency = agencies.first(where: { $0.code == enrollment.city }),
                       let provider = agency.summary?.provider, let name = agency.name {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and state to \(provider) for \(name) and saves ticket history to your account.")
             } else if enrollment.city == MontgomeryTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and state to Montgomery County and saves matching tickets to your account.")
+                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch sends its plate and state to Montgomery County and saves matching tickets to your account.")
             } else if enrollment.city == BuffaloTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and registration state to BuffaloNYBillPay and saves matching tickets to your account.")
+                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch sends its plate and registration state to BuffaloNYBillPay and saves matching tickets to your account.")
             } else if enrollment.city == DCTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch stores its plate, state and ticket details for alerts. DC DMV receives the plate and state; CapSolver receives only the CAPTCHA image.")
+                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch stores its plate, state and ticket details for alerts. DC DMV receives the plate and state; CapSolver receives only the CAPTCHA image.")
             } else {
-                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch stores its plate, state and ticket details and can notify you by email and push.")
+                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch stores its plate, state and ticket details and can notify you by email and push.")
             }
         }
-        .confirmationDialog("Remove this plate and its account tickets and notifications?", isPresented: Binding(
+        .confirmationDialog("Stop checks here and remove this location’s tickets and notifications?", isPresented: Binding(
             get: { stopping != nil }, set: { if !$0 { stopping = nil } }
         ), titleVisibility: .visible, presenting: stopping) { item in
             Button("Stop monitoring", role: .destructive) { Task { await refresh(remove: item.id) } }

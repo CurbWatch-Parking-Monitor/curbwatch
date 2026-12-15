@@ -48,7 +48,7 @@ On December 14, 2026 a live end-to-end check received HTTP 200 for guest sign-in
 
 Keep credentials, identifying values and raw HAR files out of source, fixtures and telemetry. The Access and interference section of [PayIt's terms](https://payitgov.com/terms-of-use/) requires written consent for automated data collection. We requested API access, test data and approval for one-time and recurring searches. Provider approval remains pending.
 
-New confirmed garage saves include Buffalo. Existing drivers can add it from Ticket monitoring or confirm a new garage save. The first complete check establishes a baseline. A missing ticket never establishes payment. The worker retains prior tickets on an unrecognized result and retries the check.
+New confirmed garage saves include Buffalo. The scheduler adds Buffalo to existing eligible registrations automatically. The first complete check establishes a baseline. A missing ticket never establishes payment. The worker retains prior tickets on an unrecognized result and retries the check.
 
 A matching nonempty array establishes the number of citations before parsing individual fields. The positive examples in [the tests](../backend/core/tests/test_buffalo_portal.py) are synthetic. With backend Sentry configured, an unfamiliar positive emits `BUFFALO_TICKET_PARSE_FAILED` and a first complete positive emits `BUFFALO_TICKET_PARSE_SUCCESS`. Both Buffalo events use error severity to flag samples for review. The [staff review filter](../backend/README.md#ticket-parser-verification) can identify a matching enrollment locally for 24 hours. Ask the driver for permission before testing and use fictional values to reproduce the confirmed field layout.
 

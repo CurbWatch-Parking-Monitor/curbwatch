@@ -1,6 +1,7 @@
 import {
   Component,
   ChangeDetectionStrategy,
+  SimpleChanges,
   Input,
   Output,
   EventEmitter,
@@ -109,7 +110,10 @@ export class Settings {
   ngAfterViewInit() {
     this.dialog.nativeElement.showModal();
   }
-  ngOnChanges() {
+  ngOnChanges(changes: SimpleChanges) {
+    // A background map refresh replaces the city object. Keep the open
+    // panel and its in-flight ticket requests intact until navigation.
+    if (!changes["page"]) return;
     if (!Object.hasOwn(this.pages, this.page)) this.page = "home";
     this.show(this.page);
   }
@@ -163,17 +167,15 @@ export class Settings {
     );
   }
   async load() {
-    const { results } = await this.store.private<{ results: CityInfo[] }>("cities/");
+    const results = await this.store.pages<CityInfo>("cities/");
     this.agencies = {};
     for (const city of results) {
       if (city.code.startsWith("us-md-") && city.summary?.ticket_only) {
         this.agencies[city.code] = city;
-        this.names[city.code] = { name: city.name };
       }
+      if (!places[city.code]) this.names[city.code] = { name: city.name };
     }
-    this.cities = results.filter(
-      (c) => c.ticket_checks && (places[c.code] || this.agencies[c.code]),
-    );
+    this.cities = results.filter((c) => c.ticket_checks);
     if (this.city.code === MONTGOMERY && this.cities.some((c) => c.code === MONTGOMERY)) {
       this.code = MONTGOMERY;
       this.state = "MD";
@@ -189,7 +191,9 @@ export class Settings {
   enroll() {
     if (
       !confirm(
-        "Authorize recurring checks? CurbWatch will keep this registration, ticket history and changes in your account until you stop monitoring.",
+        this.agencies[this.code]
+          ? "Authorize recurring checks for this agency? CurbWatch keeps its ticket history until you stop monitoring."
+          : "Authorize recurring checks here and in new locations as we add them? Agencies that require separate permission are excluded.",
       )
     )
       return;
@@ -212,7 +216,9 @@ export class Settings {
       confirm(
         "Stop monitoring " +
           v.plate +
-          "? This deletes its account tickets and notifications. Your garage entry stays saved.",
+          " in " +
+          (this.names[v.city]?.name || v.city) +
+          "? This deletes its tickets and notifications for this location. Your garage entry stays saved.",
       )
     )
       void this.run(async () => {
@@ -256,7 +262,7 @@ export class Settings {
   importData() {
     if (
       confirm(
-        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in Buffalo, Montgomery County, Syracuse, DC and NYC.",
+        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in current and future supported locations. Agencies that require separate permission are excluded.",
       )
     )
       void this.run(() => this.store.importLegacy());

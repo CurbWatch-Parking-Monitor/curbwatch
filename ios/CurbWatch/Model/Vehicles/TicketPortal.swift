@@ -2,18 +2,20 @@ import Foundation
 
 // MARK: - Portal client
 
-/// What the store needs from the portal. `TicketPortal` is the real one; tests pass a fake.
+/// Production searches require a live CurbWatch session. Tests and the debug demo inject fixtures.
 protocol TicketSearching: Sendable {
-    /// A re-check of a saved plate: a ticket that names no plate is accepted; one that names
-    /// another plate fails the whole search with `.differentPlate`.
+    @MainActor var isAvailable: Bool { get }
     func search(plate: String) async throws -> [PortalTicket]
-    /// A new plate, before saving: like `search`, but every ticket must name the plate
-    /// (`.missingPlate` otherwise).
     func lookUp(plate: String) async throws -> [PortalTicket]
-    /// Forgets the session token and every cookie.
     func endSession() async
 }
 
+#if DEBUG
+extension TicketSearching {
+    @MainActor var isAvailable: Bool { true }
+}
+
+// Retain the old transport only for the synthetic portal compatibility tests.
 /// Read-only client for https://mvb.syr.gov, the port of `SyracusePortal.search`.
 ///
 /// One search: GET /tickets/ for the AW9_CSRF cookie when no token is held; POST the
@@ -414,3 +416,5 @@ struct PortalCookieJar {
         return path.count == cookiePath.count || cookiePath.hasSuffix("/") || path.dropFirst(cookiePath.count).first == "/"
     }
 }
+
+#endif

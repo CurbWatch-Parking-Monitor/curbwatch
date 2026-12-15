@@ -1,18 +1,23 @@
 import re
+import time
 from uuid import UUID
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
+from rest_framework.exceptions import Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
     Block,
     City,
+    Delivery,
     DriverSettings,
     GarageCar,
     Notification,
@@ -22,7 +27,9 @@ from .models import (
     User,
     Vehicle,
 )
-from .providers import enabled_checkers, new_york_city, nyc_finance, washington_dc
+from .plate_checks import SYRACUSE, PlateLookup
+from .providers import enabled_checkers, new_york_city, nyc_finance, syracuse_portal, washington_dc
+from .providers.issuers import ticket_details
 from .public import Coordinates, Timestamp
 
 
@@ -144,6 +151,79 @@ class Stays(generics.ListCreateAPIView):
         return Response(StayData(record).data, status=201 if created else 200)
 
 
+def registration_rows(user, plate, state):
+    # City-specific monitors share a single alert preference for the registration.
+    return Vehicle.objects.filter(user=user, plate=plate, state=state)
+
+
+def set_notifications(rows, enabled):
+    rows.update(notifications_enabled=enabled)
+    if not enabled:
+        Delivery.objects.filter(notification__ticket__vehicle__in=rows, state="pending").update(
+            state="cancelled"
+        )
+
+
+def enroll_vehicle(user, plate, state, **fields):
+    rows = registration_rows(user, plate, state)
+    return Vehicle.objects.get_or_create(
+        user=user,
+        plate=plate,
+        state=state,
+        defaults={
+            "notifications_enabled": lambda: not rows.filter(notifications_enabled=False).exists()
+        },
+        **fields,
+    )
+
+
+class LookupRequest(serializers.Serializer):
+    plate = serializers.RegexField(r"^[a-zA-Z0-9]{1,10}\Z", trim_whitespace=False)
+    confirmed = ExplicitConsent()
+
+    def validate_plate(self, value):
+        # DRF otherwise accepts numbers and silently loses leading zeroes.
+        if not isinstance(self.initial_data["plate"], str):
+            raise serializers.ValidationError("Confirm a valid plate.")
+        return value.upper()
+
+
+class LookupResult(serializers.Serializer):
+    tickets = serializers.ListField(child=serializers.DictField())
+
+
+class Lookup(APIView):
+    """One Syracuse lookup for a signed-in account, without enrolling the plate."""
+
+    # Keep the existing counters and digest namespace shared by both clients.
+    throttle_scope = "web_lookup"
+    cooldown = 120
+
+    @extend_schema(request=LookupRequest, responses=LookupResult)
+    def post(self, request):
+        if not settings.ENABLE_CHECKS:
+            return Response({"detail": "Ticket checks are disabled."}, status=503)
+        form = LookupRequest(data=request.data)
+        form.is_valid(raise_exception=True)
+        plate = form.validated_data["plate"]
+        # Reserve the full window before contacting the portal, even if the check fails.
+        key = "lookup:" + salted_hmac("web-lookup", plate).hexdigest()
+        now = time.time()
+        if not cache.add(key, now + self.cooldown, timeout=self.cooldown):
+            deadline = cache.get(key, now + 1)
+            raise Throttled(wait=max(1, deadline - now))
+        with PlateLookup(SYRACUSE, plate).lock(wait=False) as acquired:
+            if not acquired:
+                raise Throttled(wait=self.cooldown)
+            try:
+                tickets = syracuse_portal.check(plate)
+                return Response({"tickets": [ticket_details(row) for row in tickets]})
+            except (syracuse_portal.PortalError, ValueError, TypeError, KeyError):
+                return Response(
+                    {"detail": "Syracuse could not verify this plate. Try again later."}, status=503
+                )
+
+
 class VehicleData(serializers.ModelSerializer):
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
     state = serializers.RegexField(r"^[A-Z]{2}$")
@@ -158,13 +238,19 @@ class VehicleData(serializers.ModelSerializer):
             "plate",
             "state",
             "license_type",
+            "notifications_enabled",
             "source_updated_at",
             "confirmed",
             "confirmed_at",
             "last_success",
             "failures",
         ]
-        read_only_fields = ["last_success", "failures", "source_updated_at"]
+        read_only_fields = [
+            "last_success",
+            "failures",
+            "source_updated_at",
+            "notifications_enabled",
+        ]
 
     def validate_plate(self, plate):
         value = re.sub(r"[\s-]", "", plate.upper())
@@ -178,7 +264,7 @@ class VehicleData(serializers.ModelSerializer):
         kind = data.get("license_type", "").upper()
         if data["city"].pk == new_york_city.CODE:
             if kind not in nyc_finance.LICENSE_TYPES:
-                raise serializers.ValidationError({"license_type": "Select an NYC license type."})
+                raise serializers.ValidationError({"license_type": "Select a license type."})
             if data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(
                 data["plate"]
             ):
@@ -186,13 +272,15 @@ class VehicleData(serializers.ModelSerializer):
                     {"plate": "Check the registration state and plate."}
                 )
         elif kind:
-            raise serializers.ValidationError({"license_type": "Only used for NYC."})
+            raise serializers.ValidationError(
+                {"license_type": "This city doesn’t use a license type."}
+            )
         data["license_type"] = kind
         data.pop("confirmed")
         return data
 
     def create(self, validated_data):
-        vehicle, created = Vehicle.objects.get_or_create(**validated_data)
+        vehicle, created = enroll_vehicle(**validated_data)
         if not created:
             raise serializers.ValidationError({"plate": "Already monitored."})
         return vehicle
@@ -252,6 +340,7 @@ class CarSnapshot(serializers.Serializer):
     success = serializers.IntegerField(
         required=False, min_value=-62135596800000, max_value=253402300799999
     )
+    retryAt = serializers.IntegerField(required=False, min_value=0, max_value=253402300799999)
     error = serializers.CharField(required=False, allow_blank=True, max_length=1024)
     tickets = GarageTicket(many=True, max_length=2500)
 
@@ -358,6 +447,7 @@ class GarageRegistration(serializers.Serializer):
     plate = serializers.CharField(max_length=18)
     state = serializers.ChoiceField(choices=sorted(nyc_finance.STATES))
     license_type = serializers.CharField(max_length=3, required=False)
+    notifications_enabled = serializers.BooleanField(required=False)
     confirmed = ExplicitConsent()
 
 
@@ -372,6 +462,7 @@ class GarageMonitoring(APIView):
         registration = GarageRegistration(data=request.data)
         registration.is_valid(raise_exception=True)
         fields = registration.validated_data
+        notifications = fields.pop("notifications_enabled", None)
         snapshot = fields.pop("car", None)
         importing = fields.pop("importing")
         # Do not silently enroll drivers in future cities outside the save disclosure.
@@ -385,7 +476,7 @@ class GarageMonitoring(APIView):
                 payload.pop("license_type", None)
             entry = VehicleData(data=payload)
             entry.is_valid(raise_exception=True)
-            vehicle, _ = Vehicle.objects.get_or_create(user=request.user, **entry.validated_data)
+            vehicle, _ = enroll_vehicle(user=request.user, **entry.validated_data)
             vehicles.append(vehicle)
         if snapshot is not None and len(vehicles) != len(enabled):
             raise serializers.ValidationError(
@@ -432,15 +523,34 @@ class GarageMonitoring(APIView):
                 car.snapshot = values
                 car.revision += 1
                 car.save()
+        if notifications is not None:
+            rows = registration_rows(request.user, vehicles[0].plate, vehicles[0].state)
+            set_notifications(rows, notifications)
+            for vehicle in vehicles:
+                vehicle.notifications_enabled = notifications
         return Response(VehicleData(vehicles, many=True).data)
 
 
-class StopMonitoring(generics.DestroyAPIView):
+class VehicleNotifications(serializers.Serializer):
+    notifications_enabled = serializers.BooleanField()
+
+
+class VehicleDetail(generics.DestroyAPIView):
     throttle_scope = "private"
     serializer_class = VehicleData
 
     def get_queryset(self):
         return Vehicle.objects.filter(user=self.request.user)
+
+    @extend_schema(request=VehicleNotifications, responses={200: VehicleNotifications})
+    @transaction.atomic
+    def patch(self, request, pk):
+        vehicle = self.get_object()
+        form = VehicleNotifications(data=request.data)
+        form.is_valid(raise_exception=True)
+        rows = registration_rows(request.user, vehicle.plate, vehicle.state)
+        set_notifications(rows, form.validated_data["notifications_enabled"])
+        return Response(form.data)
 
 
 class TicketData(serializers.ModelSerializer):

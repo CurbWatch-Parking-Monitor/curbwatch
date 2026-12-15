@@ -112,6 +112,53 @@ For a manual inventory check, `--since YYYY-MM-01` extends DC count checks to an
 
 A ticket number is unique within its city. Corrections keep the same internal ID. Withdrawn rows remain stored with `in_feed=false`. Only a range fully read from the source can retire missing tickets. Public maps contain no ticket numbers. All dispositions count toward issuance activity. Tickets without a usable location remain in the archive. PostgreSQL caches monthly counts, category totals, sums and counts of known fines, and weekday-hour masks. Changed dates, moved tickets, clipped boundary months and street network changes invalidate the relevant totals. Unchanged feeds skip ticket downloads and map builds.
 
+### City ticket leaderboards
+
+Migration `0014` creates internal reporting tables. The next `sync_city` or scheduled import summarizes existing records one month per transaction, starting with the local archive. It resumes after interruption. No extra municipal downloads are needed for tickets already carrying the relevant data. Older NYC imports that omitted issuer codes need the [issuer backfill](#ticket-issuer-identifiers) for those codes. A bundled map alone cannot populate rankings.
+
+Read the saved rankings from the command line. Each result includes the actual start and end dates. The default is ten entries for the week.
+
+~~~sh
+docker compose exec api python manage.py leaderboard us-ny-new-york-city issuers --period week
+docker compose exec api python manage.py leaderboard us-ny-syracuse most-ticketed --period month
+docker compose exec api python manage.py leaderboard us-dc-washington least-ticketed --period day --limit 20
+~~~
+
+| Period | Included issue dates |
+| --- | --- |
+| `day` | Latest complete local day covered by the city's published map |
+| `week` | Seven days through that date, inclusive |
+| `month` | Thirty days through that date, inclusive |
+| `all` | All dated records currently in the municipal feed, including newer partial days |
+
+Always display the dates alongside results. The latest complete day can be weeks behind today. Count each dated municipal ticket once per city regardless of its outcome or how many accounts monitor the plate. Withdrawals leave the rankings. A badge number takes precedence over an officer ID. The identifier type is part of the grouping key. Missing identifiers are skipped. These rankings stay internal to the database and management command.
+
+Street counts combine blocks using the printed street name and the current city street list. NYC preserves boroughs and DC requires a quadrant. Unmatched or ambiguous names are excluded. Street counts can differ from the map, which also requires block placement and a usable time. A previously active street on the current map can show zero for a shorter period. If no streets match for that city and period, the board is empty. Use **most ticketed** and **least ticketed** for these counts. The archive does not measure parking volume, legal spaces or time parked.
+
+`core_ticket_leaderboard` stores precomputed ranks. Equal counts share a rank. Sort ties by kind and label to keep pages stable. The indexes cover the ordering for top and bottom lists.
+
+~~~sql
+SELECT most_rank, kind, label, tickets, starts_on, ends_on
+FROM core_ticket_leaderboard
+WHERE city_id = 'us-ny-new-york-city' AND board = 'issuers' AND period = 'week'
+ORDER BY most_rank, kind, label LIMIT 10;
+
+SELECT fewest_rank, label, tickets, starts_on, ends_on
+FROM core_ticket_leaderboard
+WHERE city_id = 'us-ny-syracuse' AND board = 'streets' AND period = 'month'
+ORDER BY fewest_rank, kind, label LIMIT 10;
+~~~
+
+Imports replace only the affected local dates in `core_ticket_daily`, including both sides of a date correction. They apply the difference to `core_ticket_totals` and publish rankings after the city finishes its batches. During an import the previous leaderboard remains available. Daily rows with `kind = 'total'` track archive coverage. Avoid summing across kinds, since a ticket can contribute to coverage, issuer and street counts. For custom dates, query the daily table directly.
+
+~~~sql
+SELECT kind, label, sum(tickets) AS issued
+FROM core_ticket_daily
+WHERE city_id = 'us-ny-new-york-city' AND kind IN ('badge', 'officer')
+  AND issued_on BETWEEN DATE '2026-09-01' AND DATE '2026-09-14'
+GROUP BY kind, label ORDER BY issued DESC, kind, label LIMIT 10;
+~~~
+
 ### Querying monthly partitions
 
 Keep monthly range partitions with a city and date index inside each partition. Nearby reads use the separate PostGIS geography index on blocks. Consider city subpartitions only when measurements show large monthly partitions are slowing city-specific archive work or maintenance.
@@ -143,7 +190,15 @@ SELECT count(*) AS misplaced FROM core_publicviolation_default WHERE issued_on I
 
 The default map covers all five boroughs under `us-ny-new-york-city`. See the [placement report](../docs/new-york-city-plan.md#implementation-results) for coverage and limitations. For an independent check, run `docker compose run --rm imports python manage.py audit_nyc`. Supply `--write-seed /output/new-york-city.json.gz` with a mounted output directory to save a candidate. The command reads public inputs and writes no database records. Run `docker compose run --rm imports python manage.py sync_city us-ny-new-york-city` to check for an update manually.
 
-With `SYNC_PUBLIC=true`, NYC archives parking summonses from the issuance files even when no matching block is found. The archive uses the ten public issuance fields selected in `nyc_source.ISSUE_COLUMNS`, excluding vehicle identifiers. Camera and other unsupported codes are excluded. No payment status is inferred from issuance. The imports worker caches compressed exports for retries. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
+With `SYNC_PUBLIC=true`, NYC archives parking summonses from the issuance files even when no matching block is found. The archive uses the public issuance fields selected in `nyc_source.ISSUE_COLUMNS`, excluding vehicle identifiers. Camera and other unsupported codes are excluded. No payment status is inferred from issuance. The imports worker caches compressed exports for retries. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
+
+NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
+
+### Ticket issuer identifiers
+
+Both `core_publicviolation` and `core_ticket` have optional text columns for `badge_number` and `officer_id`. Each importer uses only its own source. The NYC archive stores the [issuance dataset](https://data.cityofnewyork.us/d/pvqr-7yc4) field `issuer_code` in `officer_id`. A badge number requires a separate explicit field. The Syracuse and DC public layers currently supply neither. Agency and precinct codes are ignored. A later valid value can correct an identifier. A missing value preserves the last known identifier.
+
+Migration `0013` adds nullable columns without downloading data. To fill previously imported NYC rows, run `docker compose exec imports python manage.py sync_city us-ny-new-york-city --full` after migration. This can be a large download. The map, client responses and ticket alerts omit both identifiers. Identifier corrections alone do not trigger notifications.
 
 NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
 

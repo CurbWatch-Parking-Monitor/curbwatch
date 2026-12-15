@@ -204,7 +204,7 @@ def schema():
             "title": "CurbWatch developer API",
             "version": "1.0.0",
             "description": (
-                f"Create a key on the web in [Profile → API access]({settings.WEB_ORIGIN}/#settings/developer). Try GET usage first. "
+                f"Create a key on the web in [Settings → API & MCP]({settings.WEB_ORIGIN}/#settings/developer). Try GET usage first. "
                 "Free accounts share 100 reads and five fresh checks per UTC month across REST and MCP. "
                 "Allow one second between calls, including free operations. A monthly limit resets on the first. "
                 "Activity reports historical ticket frequency, never permission to park. "

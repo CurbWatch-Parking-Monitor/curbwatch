@@ -110,7 +110,7 @@ struct VehiclesPage: View {
 
     private var sourceNote: LocalizedStringKey {
         if !model.shouldRefreshSyracuseVehicles {
-            return "These are saved Syracuse vehicles. Check Now sends plates to the City of Syracuse ticket site (mvb.syr.gov). Times are Eastern Time."
+            return "These are saved Syracuse vehicles. Check Now sends plates through CurbWatch to the City of Syracuse ticket site (mvb.syr.gov). Times are Eastern Time."
         }
         return "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Your account stores your vehicles and tickets. Manage recurring checks in Settings → Ticket monitoring. Times are Eastern Time."
     }
@@ -327,20 +327,19 @@ private struct VehiclesDetails: View {
     }
 
     private var checkButton: some View {
-        Button(action: checkAll) {
+        VehicleCheckButton(availableAt: garage.nextGarageCheck, busy: garage.isBusy, action: checkAll) { title in
             HStack(spacing: 8) {
                 if garage.isBusy {
                     ProgressView()
                 } else {
                     Image(systemName: "arrow.clockwise")
                 }
-                if garage.isBusy { Text("Checking…") } else { Text("Check Now") }
+                title
             }
             .font(.body.weight(.semibold))
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.soft(.large))
-        .disabled(garage.isBusy)
     }
 
     /// The newest five tickets across every vehicle.

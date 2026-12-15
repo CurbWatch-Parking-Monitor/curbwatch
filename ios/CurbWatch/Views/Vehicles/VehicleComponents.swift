@@ -510,10 +510,46 @@ struct TicketRow: View {
 
 // MARK: - Checking one vehicle
 
+/// The garage, vehicle page and options menu share the same retry deadline.
+struct VehicleCheckButton<Content: View>: View {
+    let availableAt: Date?
+    var busy = false
+    var retry = false
+    let action: () -> Void
+    @ViewBuilder var label: (Text) -> Content
+
+    @State private var now = Date.now
+
+    var body: some View {
+        let seconds = Int(ceil(availableAt?.timeIntervalSince(now) ?? 0))
+        Button(action: action) {
+            label(title(seconds))
+        }
+        .monospacedDigit()
+        .disabled(busy || seconds > 0)
+        .task(id: availableAt) {
+            guard let availableAt else { return }
+            now = .now
+            while now < availableAt {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                now = .now
+            }
+        }
+    }
+
+    private func title(_ seconds: Int) -> Text {
+        if busy { return Text("Checking…") }
+        if seconds > 0 {
+            let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            return Text("Check again in \(time)")
+        }
+        return retry ? Text("Try Again") : Text("Check Now")
+    }
+}
+
 /// The state of one vehicle's checks, with the button that checks it again: a spinner while
 /// it's checked, the error and "Try Again" after a failure, else when it was last checked
-/// and "Check Now". A check that the store skips (under a minute since the last) shows
-/// "Already up to date" for 3 seconds.
+/// and "Check Now" once the cooldown ends.
 struct CheckStatusRow: View {
     let vehicle: Vehicle
     let garage: VehicleStore
@@ -611,15 +647,12 @@ struct CheckStatusRow: View {
         }
     }
 
-    /// Check Now, or Try Again (forced) after a failure; nothing while checking.
+    /// Check Now, or Try Again after a failure.
     @ViewBuilder
     private func button(isChecking: Bool) -> some View {
         if !isChecking {
-            Button {
-                check(force: vehicle.lastError != nil)
-            } label: {
-                if vehicle.lastError != nil { Text("Try Again") } else { Text("Check Now") }
-            }
+            VehicleCheckButton(availableAt: garage.nextCheck(for: vehicle),
+                               retry: vehicle.lastError != nil, action: check) { $0 }
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.soft(.small))
             .fixedSize()
@@ -628,10 +661,10 @@ struct CheckStatusRow: View {
     }
 
     /// Runs as a task of its own, so leaving the page doesn't stop the check.
-    private func check(force: Bool) {
+    private func check() {
         let garage = garage, id = vehicle.id
         Task {
-            let outcome = await garage.refresh(id, force: force)
+            let outcome = await garage.refresh(id)
             switch outcome {
             case .checked(let new, let updated):
                 if new + updated > 0 { changes += 1 }

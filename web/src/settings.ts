@@ -20,12 +20,20 @@ import {
   message,
 } from "./store";
 import { Icon } from "./icons";
+import { TicketStatus } from "./ticket-status";
 import { Developer } from "./developer";
-import { states, services, licenseTypes } from "./garage";
+import { states, licenseTypes, VehicleNotifications } from "./garage";
 import { City, SYR, DC, NYC, places, money } from "./risk.ts";
 @Component({
   selector: "cw-settings",
-  imports: [FormsModule, DatePipe, Icon, Developer],
+  imports: [
+    FormsModule,
+    DatePipe,
+    Icon,
+    Developer,
+    VehicleNotifications,
+    TicketStatus,
+  ],
   templateUrl: "./settings.html",
   changeDetection: ChangeDetectionStrategy.Default,
 })
@@ -41,7 +49,7 @@ export class Settings {
   store = inject(Store);
   pages: Record<string, string> = {
     home: "Settings",
-    developer: "API access",
+    developer: "API & MCP",
     account: "Account",
     profile: "Profile",
     monitor: "Ticket monitoring",
@@ -51,11 +59,10 @@ export class Settings {
     plans: "Plan preview",
     tickets: "Ticket history",
   };
-  accounts = ["monitor", "inbox", "history", "profile", "plans"];
+  accounts = ["monitor", "inbox", "history", "profile", "developer", "plans"];
   names = places;
   locations = Object.entries(places);
   states = states;
-  services = services;
   nyc = NYC;
   dc = DC;
   syr = SYR;
@@ -99,11 +106,6 @@ export class Settings {
   }
   get p() {
     return this.store.profile;
-  }
-  get permission() {
-    return "PushManager" in window && "Notification" in window
-      ? Notification.permission
-      : "unavailable";
   }
   async run(fn: () => Promise<void>) {
     if (this.busy) return;

@@ -23,6 +23,7 @@ final class VehicleDraft: Hashable {
 
     var state: PlateState? = .newYork
     var licenseType = "PAS"
+    var notificationsEnabled = true
     private(set) var saving = false
     var nickname = ""
     /// "I checked the plate text and want to save it even though no tickets were found."
@@ -129,7 +130,8 @@ final class VehicleDraft: Hashable {
                                 addedAt: lookup.checkedAt, lastChecked: lookup.checkedAt, lastSuccess: lookup.checkedAt)
         let car = AccountCar(candidate, state: state, license: licenseType,
                              history: tickets.map { SavedTicket($0, seenAt: lookup.checkedAt) })
-        let registration = GarageRegistration(plate: lookup.plate, state: state.code, license_type: licenseType, car: car)
+        let registration = GarageRegistration(plate: lookup.plate, state: state.code, license_type: licenseType,
+                                              notifications_enabled: notificationsEnabled, car: car)
         let name = nickname
         let confirmed = confirmedNoTickets
         try await enroll(registration)

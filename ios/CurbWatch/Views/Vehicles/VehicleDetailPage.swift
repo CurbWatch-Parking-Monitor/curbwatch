@@ -90,6 +90,10 @@ struct VehicleDetailPage: View {
                 Text("Couldn’t save your changes. Reload your account in Settings and try again.")
                     .font(.footnote).foregroundStyle(.red)
             }
+            if let owner = AccountSession.shared.user?.id, let state = vehicle.state {
+                VehicleNotificationSetting(plate: vehicle.plate, state: state.code)
+                    .id(owner)
+            }
             CheckStatusRow(vehicle: vehicle, garage: garage)
             if tickets.isEmpty {
                 Text("No tickets on record for \(vehicle.plate).")
@@ -116,7 +120,7 @@ struct VehicleDetailPage: View {
     /// Actions and appearance for this vehicle.
     private func optionsMenu(_ vehicle: Vehicle, garage: VehicleStore) -> some View {
         Menu {
-            Button {
+            VehicleCheckButton(availableAt: garage.nextCheck(for: vehicle), busy: garage.isBusy) {
                 let id = vehicle.id
                 Task {
                     let outcome = await garage.refresh(id)
@@ -124,10 +128,9 @@ struct VehicleDetailPage: View {
                         ? String(localized: "Already up to date")
                         : RefreshReport(outcomes: [id: outcome]).message)
                 }
-            } label: {
-                Label("Check Now", systemImage: "arrow.clockwise")
+            } label: { title in
+                Label { title } icon: { Image(systemName: "arrow.clockwise") }
             }
-            .disabled(garage.isChecking(vehicle.id))
             Button {
                 newName = vehicle.nickname ?? ""
                 isRenaming = true
@@ -181,6 +184,84 @@ struct VehicleDetailPage: View {
             // A plate-only record never offers "Not set", so this can't fail; if it did,
             // the picker simply stays on the saved state.
             try? garage.setState(state, for: id)
+        }
+    }
+}
+
+private struct VehicleNotificationSetting: View {
+    let plate: String
+    let state: String
+    @State private var enrollments: [MonitoredVehicle] = []
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let vehicle = enrollments.first {
+                MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $enrollments)
+            } else if let failure {
+                Text(failure).font(.footnote).foregroundStyle(.red)
+                Button("Retry") { Task { await load() } }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        #if DEBUG
+        if VehiclesDemo.page != nil { return }
+        #endif
+        failure = nil
+        do {
+            let vehicles = try await AccountSession.shared.monitoredVehicles()
+            guard !Task.isCancelled else { return }
+            enrollments = vehicles.filter { $0.plate == plate && $0.state == state }
+        } catch {
+            if !Task.isCancelled {
+                failure = String(localized: "Couldn’t load monitoring notifications.")
+            }
+        }
+    }
+}
+
+struct MonitoringNotificationsToggle: View {
+    let vehicle: MonitoredVehicle
+    @Binding var vehicles: [MonitoredVehicle]
+    @State private var saving = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Monitoring notifications", isOn: Binding(
+                get: { vehicle.notifications_enabled ?? true }, set: save
+            ))
+            .disabled(saving)
+            if failed {
+                Text("Couldn’t save monitoring notifications. Try again.")
+                    .font(.footnote).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func save(_ enabled: Bool) {
+        guard !saving else { return }
+        let previous = vehicle.notifications_enabled ?? true
+        saving = true
+        failed = false
+        update(enabled)
+        Task {
+            defer { saving = false }
+            do {
+                try await AccountSession.shared.setMonitoringNotifications(enabled, for: vehicle.id)
+            } catch {
+                update(previous)
+                failed = true
+            }
+        }
+    }
+
+    private func update(_ enabled: Bool) {
+        for index in vehicles.indices where vehicles[index].registration == vehicle.registration {
+            vehicles[index].notifications_enabled = enabled
         }
     }
 }

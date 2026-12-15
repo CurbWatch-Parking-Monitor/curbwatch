@@ -660,9 +660,8 @@ struct VehicleSubpageHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 10) {
             CircleIconButton(symbol: "chevron.left", label: "Back", action: onBack)
-                .padding(.leading, -4)
             VStack(alignment: .leading, spacing: 1) {
                 title
                     .font(.title3.weight(.bold))

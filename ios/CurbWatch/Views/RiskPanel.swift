@@ -389,7 +389,7 @@ private struct HomePage: View {
             Message("This is quickest outdoors with a clear view of the sky.")
         case .outside:
             VStack(alignment: .leading, spacing: 18) {
-                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Explore Syracuse or pick any street.")
+                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a street in Syracuse, New York City or Washington, DC to check its activity.")
                 VStack(spacing: 10) {
                     if !model.online { PrimaryButton(title: "Explore Syracuse", symbol: "sparkle.magnifyingglass") { model.exploreBusiestBlock() } }
                     if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
@@ -432,9 +432,9 @@ private struct ResultHeader: View {
 
     var body: some View {
         let here = model.isShowingYourBlock
-        let caption: LocalizedStringKey = if model.isNewYorkCity {
+        let caption: LocalizedStringKey = if model.displayedCityCode == NYCTicketServices.code {
             here ? "New York City · You're on" : "New York City · Checking"
-        } else if model.isWashingtonDC {
+        } else if model.displayedCityCode == DCTicketServices.code {
             here ? "Washington, DC · You're on" : "Washington, DC · Checking"
         } else {
             here ? "You're on" : "Checking"
@@ -612,7 +612,7 @@ private struct ResultDetails: View {
                 }
                 if let city = model.city {
                     let format = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: city.timeZone)
-                    if model.isNewYorkCity {
+                    if model.displayedCityCode == NYCTicketServices.code {
                         Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }

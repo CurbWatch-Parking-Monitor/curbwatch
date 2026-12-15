@@ -85,7 +85,8 @@ struct RefreshReport: Equatable, Sendable {
     }
 }
 
-/// The file the store keeps: `Application Support/Vehicles/vehicles.json`.
+#if DEBUG
+/// File format for explicit test and demo fixtures.
 struct VehicleArchive: Codable, Sendable {
     static let currentVersion = 1
 
@@ -170,6 +171,8 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
+#endif
+
 // MARK: - Store
 
 /// In-memory presentation of server records. Explicit file stores are reserved
@@ -179,9 +182,6 @@ private struct Lenient<Value: Decodable>: Decodable {
 final class VehicleStore {
     static let minimumRefreshInterval: TimeInterval = 60
     static let automaticRefreshInterval: TimeInterval = 60 * 60
-
-    nonisolated static let defaultFileURL = URL.applicationSupportDirectory
-        .appending(components: "Vehicles", "vehicles.json")
 
     /// In the order they were added.
     private(set) var vehicles: [Vehicle] = []
@@ -201,7 +201,9 @@ final class VehicleStore {
     let accountBacked: Bool
     @ObservationIgnored private var remote: [UUID: AccountCar] = [:]
     private(set) var writing = false
-    @ObservationIgnored private let fileURL: URL
+    #if DEBUG
+    @ObservationIgnored private let fileURL: URL?
+    #endif
     @ObservationIgnored private let portal: any TicketSearching
     @ObservationIgnored private let now: () -> Date
 
@@ -215,20 +217,34 @@ final class VehicleStore {
     /// The latest lookup this store made for each plate: only these can authorize a save.
     @ObservationIgnored private var issuedLookups: [String: PlateLookup] = [:]
 
-    /// Loads the archive from `fileURL` (small; read synchronously, as `ParkingStore` reads
-    /// UserDefaults). Tests pass a temporary file, a fake portal and a fixed clock.
     init(
-        fileURL: URL? = nil, portal: any TicketSearching = TicketPortal(),
+        portal: any TicketSearching = TicketPortal(),
         notify: @escaping (TicketAlert, Vehicle) async throws -> Void = TicketAlert.post,
         now: @escaping () -> Date = { .now }
     ) {
         self.notify = notify
-        self.accountBacked = fileURL == nil
-        self.fileURL = fileURL ?? VehicleStore.defaultFileURL
+        self.accountBacked = true
         self.portal = portal
         self.now = now
-        if accountBacked { isLoaded = true } else { load() }
+        self.isLoaded = true
+        #if DEBUG
+        self.fileURL = nil
+        #endif
     }
+
+    #if DEBUG
+    /// Only test fixtures and the explicit sample-data demo have an archive.
+    init(fileURL: URL, portal: any TicketSearching,
+         notify: @escaping (TicketAlert, Vehicle) async throws -> Void = TicketAlert.post,
+         now: @escaping () -> Date = { .now }) {
+        self.notify = notify
+        self.accountBacked = false
+        self.fileURL = fileURL
+        self.portal = portal
+        self.now = now
+        load()
+    }
+    #endif
 
     func restore(_ cars: [AccountCar], alerts: Bool, reset: Bool = false) {
         guard accountBacked, reset || (!writing && !isBusy) else { return }
@@ -328,7 +344,7 @@ final class VehicleStore {
     /// Searches a new plate before saving it. Nothing is saved. Throws `.invalidPlate`,
     /// `.duplicatePlate` (checked before any request), `.portal(…)` or CancellationError.
     func lookUp(plate raw: String) async throws -> PlateLookup {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard let plate = PlateText.validated(raw) else { throw VehicleStoreError.invalidPlate }
         guard vehicle(withPlate: plate) == nil else { throw VehicleStoreError.duplicatePlate }
 
@@ -378,7 +394,7 @@ final class VehicleStore {
 
     /// Check the local lookup before enrolling and again after any suspension.
     func validatedTickets(_ lookup: PlateLookup, confirmedNoTickets: Bool) throws(VehicleStoreError) -> [PortalTicket] {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard vehicle(withPlate: lookup.plate) == nil else { throw .duplicatePlate }
         guard let issued = issuedLookups[lookup.plate], issued == lookup else { throw .lookupRequired }
         let time = now()
@@ -399,7 +415,7 @@ final class VehicleStore {
     /// otherwise), as the backend only accepts lookups it recorded itself.
     @discardableResult
     func add(_ lookup: PlateLookup, kind: Vehicle.Kind, nickname: String?, state: PlateState?, confirmedNoTickets: Bool) throws(VehicleStoreError) -> Vehicle {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard !accountBacked else { throw .lookupRequired }
         guard PlateText.validated(lookup.plate) == lookup.plate else { throw .invalidPlate }
         let name = Vehicle.normalizedNickname(nickname)
@@ -415,25 +431,25 @@ final class VehicleStore {
         vehicles.append(vehicle)
         ticketsByVehicle[vehicle.id] = records.map { SavedTicket($0, seenAt: lookup.checkedAt) }.sorted(by: SavedTicket.listOrder)
         issuedLookups[lookup.plate] = nil
-        save()
+        saveFixtureIfNeeded()
         return vehicle
     }
 
     // MARK: Editing
 
     func setPlateTheme(_ theme: PlateTheme, for id: Vehicle.ID) {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard let index = vehicles.firstIndex(where: { $0.id == id }),
               vehicles[index].plateTheme != theme else { return }
         if var car = remote[id] { car.plate_theme = theme; edit(car); return }
         vehicles[index].plateTheme = theme
-        save()
+        saveFixtureIfNeeded()
     }
 
     /// Sets or clears the nickname (`Vehicle.normalizedNickname`). Naming a plate-only
     /// record makes it a car.
     func rename(_ id: Vehicle.ID, to nickname: String) {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return }
         let name = Vehicle.normalizedNickname(nickname)
         guard vehicles[index].nickname != name else { return }
@@ -445,37 +461,37 @@ final class VehicleStore {
         }
         vehicles[index].nickname = name
         if name != nil { vehicles[index].kind = .car }
-        save()
+        saveFixtureIfNeeded()
     }
 
     /// Sets the state. A plate-only record can't clear it (`.stateRequired`).
     func setState(_ state: PlateState?, for id: Vehicle.ID) throws(VehicleStoreError) {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { throw .vehicleNotFound }
         guard vehicles[index].kind == .car || state != nil else { throw .stateRequired }
         guard vehicles[index].state != state else { return }
         guard !accountBacked else { throw .stateRequired }
         vehicles[index].state = state
-        save()
+        saveFixtureIfNeeded()
     }
 
     /// Removes the vehicle and its tickets from the garage. A check of it in flight is
     /// dropped when it answers.
     func remove(_ id: Vehicle.ID) {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return }
         if let car = remote[id] { edit(car, delete: true); return }
         vehicles.remove(at: index)
         ticketsByVehicle[id] = nil
         checking.remove(id)
         pendingAlerts.removeAll { $0.vehicleID == id }
-        save()
+        saveFixtureIfNeeded()
     }
 
     var monitorsTickets: Bool { ticketAlertsEnabled && !vehicles.isEmpty }
 
     func setTicketAlerts(_ enabled: Bool) {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard isLoaded, enabled != ticketAlertsEnabled else { return }
         if accountBacked {
             let owner = AccountSession.shared.user?.id
@@ -491,7 +507,7 @@ final class VehicleStore {
         }
         ticketAlertsEnabled = enabled
         if !enabled { pendingAlerts.removeAll() }
-        save()
+        saveFixtureIfNeeded()
     }
 
     /// A failed handoff can be retried without waiting for another status change.
@@ -507,7 +523,7 @@ final class VehicleStore {
             }
             // The vehicle may have been removed, or alerts disabled, during delivery.
             pendingAlerts.removeAll { $0.id == alert.id }
-            save()
+            saveFixtureIfNeeded()
         }
     }
 
@@ -518,7 +534,7 @@ final class VehicleStore {
     /// `lastChecked = now` and `lastError` change.
     @discardableResult
     func refresh(_ id: Vehicle.ID, force: Bool = false) async -> RefreshOutcome {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         guard vehicle(id) != nil else { return .failed(VehicleStoreError.vehicleNotFound.message) }
         return await run([id], force: force).outcomes[id] ?? .cancelled
     }
@@ -526,7 +542,7 @@ final class VehicleStore {
     /// Checks every vehicle in saved order, in one run.
     @discardableResult
     func refreshAll(force: Bool = false) async -> RefreshReport {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         return await run(vehicles.map(\.id), force: force)
     }
 
@@ -534,7 +550,7 @@ final class VehicleStore {
     /// last check (successful or not) is one hour old or more. Nil when none are.
     @discardableResult
     func refreshIfStale() async -> RefreshReport? {
-        loadIfNeeded()
+        loadFixtureIfNeeded()
         let time = now()
         let stale = vehicles.filter { vehicle in
             guard let last = vehicle.lastChecked else { return true }
@@ -724,7 +740,7 @@ final class VehicleStore {
         vehicles[index].lastChecked = time
         vehicles[index].lastSuccess = time
         vehicles[index].lastError = nil
-        save()
+        saveFixtureIfNeeded()
         return .checked(new: new, updated: updated)
     }
 
@@ -738,7 +754,7 @@ final class VehicleStore {
         }
         vehicles[index].lastChecked = now()
         vehicles[index].lastError = message
-        save()
+        saveFixtureIfNeeded()
         return .failed(message)
     }
 
@@ -780,15 +796,20 @@ final class VehicleStore {
         return task
     }
 
-    // MARK: The file
+    // MARK: Debug fixtures
 
-    private static let unreadableName = "vehicles.unreadable"
-
-    private func loadIfNeeded() {
+    private func loadFixtureIfNeeded() {
+        #if DEBUG
         if !isLoaded { load() }
+        #endif
     }
 
+    #if DEBUG
+    private static let unreadableName = "vehicles.unreadable"
+
+
     private func load() {
+        guard let fileURL else { return }
         let data: Data
         do {
             data = try Data(contentsOf: fileURL)
@@ -839,6 +860,7 @@ final class VehicleStore {
     /// Keeps the file as it is under a free `vehicles.unreadable*.json` name: moved when it
     /// can't be read at all, copied when only part of it could be.
     private func setAside(moving: Bool) {
+        guard let fileURL else { return }
         let folder = fileURL.deletingLastPathComponent()
         let files = FileManager.default
         for attempt in 1...100 {
@@ -854,8 +876,11 @@ final class VehicleStore {
         }
     }
 
-    private func save() {
-        guard !accountBacked else { return }
+    #endif
+
+    private func saveFixtureIfNeeded() {
+        #if DEBUG
+        guard let fileURL else { return }
         guard isLoaded else {
             // The file on disk hasn't been read yet; writing now would replace it.
             saveFailed = true
@@ -875,5 +900,6 @@ final class VehicleStore {
         } catch {
             saveFailed = true
         }
+        #endif
     }
 }

@@ -18,7 +18,12 @@ struct RiskHomeView: View {
     private var mapAppearance: MapAppearance { model.mapAppearance }
     @State private var panel = PanelModel()
     @State private var keepFullScrollBehavior = false
-    @State private var camera: MapCameraPosition = .region(.syracuse)
+    @State private var cameraRequest = RiskMapView.CameraRequest(position: .region(.syracuse))
+    @State private var browsing = false
+    private var camera: MapCameraPosition {
+        get { cameraRequest.position }
+        nonmutating set { cameraRequest = .init(position: newValue) }
+    }
     /// The map was moved to show a street or your car, so it goes back to your
     /// block after.
     @State private var isMapAway = false
@@ -39,7 +44,8 @@ struct RiskHomeView: View {
             let insets = mapInsets(on: screen)
             ZStack(alignment: .bottomTrailing) {
                 RiskMapView(
-                    model: model, camera: $camera, appearance: mapAppearance,
+                    model: model, camera: cameraRequest, insets: insets,
+                    appearance: mapAppearance,
                     street: panel.openStreet, ticket: openTicketPlace,
                     car: model.parking.session?.coordinate, onCarTap: { panel.showSection(.parked) },
                     onCameraChange: {
@@ -53,8 +59,10 @@ struct RiskHomeView: View {
                     }
                     panel.returnHome()
                 }
-                .gesture(ObserveTouch(action: cancelStreetFocus))
-                .safeAreaPadding(insets)
+                .gesture(ObserveTouch {
+                    browsing = true
+                    cancelStreetFocus()
+                })
                 .sentryReplayMask()
                 // During a fold, the window, status area and sheet update in
                 // separate passes. Don't cross-fade the map through those
@@ -210,15 +218,17 @@ struct RiskHomeView: View {
             if let streetFocus { await focusStreet(streetFocus) }
         }
         .onChange(of: model.mapRevision) {
+            guard !model.inspectingMap else { return }
             cancelStreetFocus()
             panel.resetMapSelection()
-            if panel.section == .risk { recenter() }
+            if panel.section == .risk && !browsing { recenter() }
         }
         .onChange(of: model.ticketCity) {
             if model.isWashingtonDC || model.isNewYorkCity { panel.resetVehicleSelection() }
         }
         .onChange(of: model.focusedBlock?.id, initial: true) { old, id in
             if old == id && (id == nil || !reveal.enteringHome) { return }
+            if browsing && model.isFollowingLocation { return }
             // A direct map tap updates the panel and highlight immediately.
             if let streetFocus, streetFocus.blockID == id { return }
             streetFocus = nil
@@ -248,7 +258,7 @@ struct RiskHomeView: View {
             if isGone, isMapAway { recenter() }
         }
         .onChange(of: model.location.location == nil) {
-            if model.isFollowingLocation { recenter() }
+            if model.isFollowingLocation && !browsing { recenter() }
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { cancelStreetFocus(); return }
@@ -398,6 +408,7 @@ struct RiskHomeView: View {
     }
 
     private func locate() {
+        browsing = false
         streetFocus = nil
         model.followLocation()
         if panel.section == .risk { panel.returnHome() }
@@ -435,15 +446,15 @@ struct RiskHomeView: View {
         case .block(let block):
             fit([block])
         case .street(let street):
-            show(street)
+            show(street, source: model.locationMap)
         case .unplaced:
             break
         }
     }
 
     /// Fits every block of `street` in the part of the map you can see.
-    private func show(_ street: StreetEntry) {
-        guard let city = model.city else { return }
+    private func show(_ street: StreetEntry, source: CityRiskMap? = nil) {
+        guard let city = source ?? model.city else { return }
         fit(street.blockIDs.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil })
     }
 

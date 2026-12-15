@@ -26,6 +26,14 @@ import Testing
         #expect(Environment.resolve(distributor: nil, fallback: "unknown") == .development)
     }
 
+    @Test func onlyConfirmedTestFlightInstallsCanShowTestPush() {
+        typealias Environment = Monitoring.Environment
+        #expect(Environment.resolve(distributor: .testFlight, fallback: nil) == .testflight)
+        #expect(Environment.resolve(distributor: .appStore, fallback: nil) != .testflight)
+        #expect(Environment.resolve(distributor: .other, fallback: nil) != .testflight)
+        #expect(Environment.resolve(distributor: nil, fallback: nil) != .testflight)
+    }
+
     @Test func bugReportsOnlyAskForADescription() {
         let form = SentryUserFeedbackFormConfiguration()
         form.enableScreenshot = true

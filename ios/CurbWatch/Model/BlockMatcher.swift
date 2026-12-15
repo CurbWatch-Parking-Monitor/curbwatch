@@ -1,23 +1,6 @@
 import CoreLocation
 import Foundation
 
-/// A latitude and longitude box, such as the part of the city the map shows.
-struct MapArea: Equatable, Sendable {
-    let center: CLLocationCoordinate2D
-    let latitudeSpan: Double
-    let longitudeSpan: Double
-
-    var minLatitude: Double { center.latitude - latitudeSpan / 2 }
-    var maxLatitude: Double { center.latitude + latitudeSpan / 2 }
-    var minLongitude: Double { center.longitude - longitudeSpan / 2 }
-    var maxLongitude: Double { center.longitude + longitudeSpan / 2 }
-
-    static func == (lhs: MapArea, rhs: MapArea) -> Bool {
-        lhs.center.latitude == rhs.center.latitude && lhs.center.longitude == rhs.center.longitude
-            && lhs.latitudeSpan == rhs.latitudeSpan && lhs.longitudeSpan == rhs.longitudeSpan
-    }
-}
-
 struct BlockCandidate: Identifiable, Equatable, Sendable {
     let block: StreetBlock
     /// Metres from the point to the nearest part of the block.
@@ -52,24 +35,6 @@ extension CityRiskMap {
             }
         }
         return results.sorted { $0.distance < $1.distance }
-    }
-
-    /// Blocks that reach into `area`, nearest its centre first when there are more
-    /// than `limit`.
-    func blocks(in area: MapArea, limit: Int) -> [StreetBlock] {
-        var hits = blocks.filter { block in
-            block.maxLatitude >= area.minLatitude && block.minLatitude <= area.maxLatitude
-                && block.maxLongitude >= area.minLongitude && block.minLongitude <= area.maxLongitude
-        }
-        guard hits.count > limit else { return hits }
-        let scale = cos(area.center.latitude * .pi / 180)
-        func distance(_ block: StreetBlock) -> Double {
-            let dy = block.center.latitude - area.center.latitude
-            let dx = (block.center.longitude - area.center.longitude) * scale
-            return dx * dx + dy * dy
-        }
-        hits.sort { distance($0) < distance($1) }
-        return Array(hits.prefix(limit))
     }
 
     private static func distance(

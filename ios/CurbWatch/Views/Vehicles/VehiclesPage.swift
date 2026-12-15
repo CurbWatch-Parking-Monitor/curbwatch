@@ -79,15 +79,6 @@ struct VehiclesPage: View {
                 } else {
                     VehiclesSummary(garage: garage, panel: panel)
                 }
-                if !model.isWashingtonDC {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Washington, DC").font(.headline)
-                        DCTicketLinks()
-                    }
-                }
-                if !model.isNewYorkCity {
-                    Link("Look up NYC parking tickets", destination: NYCTicketServices.lookup)
-                }
                 Group {
                     if isEmpty {
                         VehicleFootnote(Text(sourceNote))

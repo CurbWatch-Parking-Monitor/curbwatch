@@ -54,7 +54,7 @@ struct SubscriptionPlans: View {
                     carousel(width: width, inset: inset)
                     details
                         .frame(width: width)
-                    Text("Sample plans only. Your choice stays on this device. No charge or change to your features.")
+                    Text("Sample plans only. Your account saves your preference. Choosing a plan won’t charge you or change your features.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

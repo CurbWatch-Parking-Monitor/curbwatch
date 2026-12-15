@@ -181,7 +181,7 @@ import Testing
         let file = URL.temporaryDirectory.appending(path: "vehicles-\(UUID().uuidString).json")
         let store = VehicleStore(fileURL: file, portal: FakePortal(), now: { Date(timeIntervalSince1970: 0) })
         #expect(store.vehicles.isEmpty && store.totals == VehicleSummary())
-        #expect(VehicleStore.defaultFileURL.lastPathComponent == "vehicles.json")
+        #expect(!store.accountBacked && VehicleStore().accountBacked)
     }
 }
 

@@ -100,7 +100,7 @@ enum ParkingReminders {
     }
 }
 
-/// In production the active stay is loaded from the account at sign-in.
+/// The server returns the current stay. Unconfirmed changes live only in memory.
 @MainActor
 @Observable
 final class ParkingStore {
@@ -112,7 +112,6 @@ final class ParkingStore {
     private(set) var alerts: Alerts = .unknown
     private(set) var bannersEnabled = false
 
-    private(set) var historyUnavailable = false
     private(set) var active: AccountStay?
     private(set) var writing = false
     private(set) var saveNotice: String?
@@ -121,65 +120,19 @@ final class ParkingStore {
     @ObservationIgnored private var onConfirmation: (@MainActor () -> Void)?
     @ObservationIgnored private let signedIn: @MainActor () -> Int?
     @ObservationIgnored private let saveChange: @MainActor (AccountStay) async throws -> AccountStay
-    private let accountBacked: Bool
-    @ObservationIgnored private var history: ParkingHistory?
-    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let notifications: any ParkingNotifications
     @ObservationIgnored private var scheduleRevision = 0
-    private static let sessionKey = "parking.session"
-    private static let remindersKey = "parking.reminders"
-    private static let leadKey = "parking.reminderLeadMinutes"
 
     init(
         signedIn: @escaping @MainActor () -> Int? = { AccountSession.shared.user?.id },
         saveChange: @escaping @MainActor (AccountStay) async throws -> AccountStay = { try await $0.save() },
-        defaults: UserDefaults? = nil, notifications: (any ParkingNotifications)? = nil,
-        openHistory: @MainActor () throws -> ParkingHistory = { try ParkingHistory() }
+        notifications: (any ParkingNotifications)? = nil
     ) {
         self.signedIn = signedIn
         self.saveChange = saveChange
         self.notifications = notifications ?? LocalParkingNotifications()
-        self.defaults = defaults ?? .standard
-        accountBacked = defaults == nil
         remindersOn = true
         reminderLead = .fifteen
-        // Shared SwiftData records belong to earlier versions. Signed-in
-        // parking reads its confirmed stay from the account.
-        guard let defaults else { return }
-        remindersOn = defaults.object(forKey: Self.remindersKey) as? Bool ?? true
-        reminderLead = ParkingReminders.Lead(rawValue: defaults.integer(forKey: Self.leadKey)) ?? .fifteen
-        do {
-            let database = try openHistory()
-            history = database
-            var saved = try database.current()?.session
-            if let data = defaults.data(forKey: Self.sessionKey) {
-                // Migrate before expiring the pin. A launch interrupted after save
-                // can safely repeat this step without creating a second record.
-                if saved == nil {
-                    let legacy = try JSONDecoder().decode(ParkingSession.self, from: data)
-                    try database.start(legacy)
-                    saved = legacy
-                }
-                defaults.removeObject(forKey: Self.sessionKey)
-            }
-            session = saved
-            dismissOldPin()
-        } catch {
-            history = nil
-            historyUnavailable = true
-        }
-    }
-
-    private func persist(_ change: (ParkingHistory) throws -> Void) -> Bool {
-        guard let history else { return false }
-        do {
-            try change(history)
-            historyUnavailable = false
-            return true
-        } catch {
-            historyUnavailable = true
-            return false
-        }
     }
 
     func restore(_ stay: AccountStay?, preferences: DriverPreferences, owner: Int? = nil) {
@@ -195,7 +148,6 @@ final class ParkingStore {
         if preferences.remind == false { cancelReminders() }
         remindersOn = preferences.remind ?? true
         reminderLead = preferences.lead.flatMap(ParkingReminders.Lead.init(rawValue:)) ?? .fifteen
-        historyUnavailable = false
         retryPending()
     }
 
@@ -244,49 +196,16 @@ final class ParkingStore {
         }
     }
 
-    func park(_ new: ParkingSession, city: String? = nil, owner: Int? = nil) {
-        guard persist({ try $0.start(new, city: city, owner: owner) }) else { return }
-        session = new
-    }
-
-    func extend(byHours hours: Int) {
-        guard var current = session else { return }
-        current.hours = min(current.hours + hours, ParkingSession.maxHours)
-        guard persist({ try $0.update(hours: current.hours) }) else { return }
-        session = current
-    }
-
-    func leave() {
-        guard session != nil, persist({ try $0.update(leftAt: .now) }) else { return }
-        session = nil
-        cancelReminders()
-    }
-
     func dismissOldPin(now: Date = .now) {
-        guard let session, session.end.addingTimeInterval(24 * 3600) <= now else { return }
-        if var stay = active {
-            stay.current = false
-            submit(stay)
-            return
-        }
-        guard persist({ try $0.update(dismiss: true) }) else { return }
-        self.session = nil
-        cancelReminders()
+        guard let session, session.end.addingTimeInterval(24 * 3600) <= now,
+              var stay = active else { return }
+        stay.current = false
+        submit(stay)
     }
 
     func setRemindersOn(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
-        if accountBacked {
-            remindersOn = on
-            if let lead { reminderLead = lead }
-            if !on { cancelReminders() }
-            return
-        }
-        if let lead {
-            reminderLead = lead
-            defaults.set(lead.rawValue, forKey: Self.leadKey)
-        }
         remindersOn = on
-        defaults.set(on, forKey: Self.remindersKey)
+        if let lead { reminderLead = lead }
         if !on { cancelReminders() }
     }
 

@@ -26,7 +26,7 @@ struct VehicleDetailPage: View {
         let frozen = removed?.vehicle.id == vehicleID ? removed : nil
         if let shown = frozen ?? garage.vehicle(vehicleID).map({ Shown(vehicle: $0, tickets: garage.tickets(for: $0.id)) }) {
             let vehicle = shown.vehicle
-            PanelPage(obstruction: obstruction) {
+            PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
                 VehicleSubpageHeader(
                     title: Text(verbatim: vehicle.displayName),
                     subtitle: vehicle.nickname == nil
@@ -59,7 +59,7 @@ struct VehicleDetailPage: View {
             }
         } else {
             // Removed some other way while this page was open.
-            PanelPage(obstruction: obstruction) {
+            PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
                 VehicleSubpageHeader(title: Text("Vehicle removed"), onBack: { panel.showVehicles(.list) })
             } content: {
                 ContentUnavailableView(
@@ -168,16 +168,9 @@ struct VehicleDetailPage: View {
                 Label("Remove Vehicle…", systemImage: "trash")
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.secondary)
-                .frame(width: 38, height: 38)
-                .background(.fill.tertiary, in: .circle)
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
+            PanelIcon(symbol: "ellipsis")
         }
         .accessibilityLabel(Text("Vehicle options"))
-        .padding(.trailing, -4)
     }
 
     private func stateBinding(_ vehicle: Vehicle, garage: VehicleStore) -> Binding<PlateState?> {

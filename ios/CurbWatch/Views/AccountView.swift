@@ -10,20 +10,26 @@ struct LegalLinks: View {
 }
 
 struct AccountPushSettings: View {
+    @State private var isTestFlight = false
+
     var body: some View {
         Section {
-            TicketPushControls()
+            TicketPushControls(showTest: isTestFlight)
         } header: {
             Text("Monitored vehicles")
         } footer: {
             Text("Get new tickets and status changes on this iPhone even when CurbWatch is closed. The first check saves existing tickets without alerting you.")
+        }
+        .task {
+            // The same archive can ship to the App Store. Never trust its build label.
+            isTestFlight = await Monitoring.Environment.current(fallback: nil) == .testflight
         }
     }
 }
 
 struct TicketPushControls: View {
     @Environment(AccountSession.self) private var account
-    var showTest = true
+    let showTest: Bool
 
     var body: some View {
         let push = account.push
@@ -50,7 +56,11 @@ struct TicketPushControls: View {
                 Button {
                     Task { await push.test() }
                 } label: {
-                    Label(push.testing ? "Queuing test…" : "Send test push", systemImage: "paperplane")
+                    HStack {
+                        Label(push.testing ? "Queuing test…" : "Send test push", systemImage: "paperplane")
+                        Spacer()
+                        Text("TestFlight").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 .disabled(push.testing)
                 if let message = push.testMessage {

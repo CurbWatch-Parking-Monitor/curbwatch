@@ -27,7 +27,7 @@ struct AddVehiclePage: View {
     }
 
     var body: some View {
-        PanelPage(obstruction: obstruction) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             VehicleSubpageHeader(
                 title: Text("Add a Vehicle"),
                 subtitle: Text("Checked with Syracuse before saving"),

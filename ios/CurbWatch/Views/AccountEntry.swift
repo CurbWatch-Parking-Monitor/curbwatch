@@ -36,10 +36,6 @@ struct AccountRoot: View {
                     }
                     .padding()
                     .onAppear { reveal.ready(.home) }
-                } else if let review = model.review {
-                    LegacyImportView(review: review, model: model)
-                        .sentryReplayMask()
-                        .onAppear { reveal.ready(.home) }
                 } else {
                     RiskHomeView(model: model, reveal: reveal, onSignOut: signOut)
                 }

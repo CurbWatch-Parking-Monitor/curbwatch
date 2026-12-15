@@ -5,23 +5,25 @@ import UIKit
 
 @MainActor
 @Suite struct ProfileTests {
-    @Test func changingTheAvatarPreservesContactDetailsAfterRelaunch() throws {
-        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let store = ProfileStore(file: file)
-        #expect(store.current == DriverProfile())
+    private func restored(_ draft: DriverProfile) throws -> DriverProfile {
+        let data = try JSONEncoder().encode(DriverPreferences.contact(draft.trimmed))
+        let store = ProfileStore()
+        store.restore(try JSONDecoder().decode(DriverPreferences.self, from: data).contact)
+        return store.current
+    }
+
+    @Test func changingTheAvatarPreservesAccountContactDetails() throws {
+        #expect(ProfileStore().current == DriverProfile())
         #expect(ParkingIcon.allCases.count == 10)
         var draft = DriverProfile(name: "  Alex Driver ", email: " alex+car@example.org ")
         for icon in ParkingIcon.allCases {
             draft.avatar = .icon(icon)
-            try store.save(draft)
-            let saved = ProfileStore(file: file).current
+            let saved = try restored(draft)
             #expect(saved.name == "Alex Driver")
             #expect(saved.email == "alex+car@example.org")
             #expect(saved.avatar == .icon(icon))
         }
-        try store.save(DriverProfile())
-        #expect(ProfileStore(file: file).current == DriverProfile())
+        #expect(try restored(DriverProfile()) == DriverProfile())
     }
 
     @Test func emailIsOptionalAndRejectsCommonTypos() {
@@ -47,12 +49,7 @@ import UIKit
         #expect(image.size == CGSize(width: 512, height: 512))
         #expect(await ProfilePhoto.read(Data()) == nil)
 
-        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let store = ProfileStore(file: file)
-        try store.save(DriverProfile(avatar: .photo(data)))
-        #expect(ProfileStore(file: file).current.avatar == .photo(data))
-        try store.save(DriverProfile(avatar: .icon(.meter)))
-        #expect(ProfileStore(file: file).current.avatar == .icon(.meter))
+        #expect(try restored(DriverProfile(avatar: .photo(data))).avatar == .photo(data))
+        #expect(try restored(DriverProfile(avatar: .icon(.meter))).avatar == .icon(.meter))
     }
 }

@@ -71,7 +71,8 @@ struct RailLayer: View {
                     Button(action: onReport) {
                         Image(systemName: "ladybug.fill")
                             .font(.system(size: (button.width - 4) / 2, weight: .semibold))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                             .frame(width: button.width, height: button.height)
                             .contentShape(.circle)
                     }

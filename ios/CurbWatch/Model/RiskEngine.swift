@@ -129,10 +129,13 @@ extension CityRiskMap {
     /// Re-index a mask from a later weekday onto the start weekday's dates, so bit i
     /// means "the day after the i-th most recent start-weekday date".
     func align(_ mask: UInt64, daysLater: Int, after weekday: Int) -> UInt64 {
-        guard daysLater > 0 else { return mask }
+        mask << alignmentShift(daysLater: daysLater, after: weekday)
+    }
+
+    func alignmentShift(daysLater: Int, after weekday: Int) -> Int {
+        guard daysLater > 0 else { return 0 }
         let later = (weekday + daysLater) % 7
         let back = { (day: Int) in (endWeekday - day + 7) % 7 }  // days before coverageEnd
-        let shift = (back(later) - back(weekday) + daysLater) / 7
-        return shift > 0 ? mask << UInt64(shift) : mask
+        return (back(later) - back(weekday) + daysLater) / 7
     }
 }

@@ -138,6 +138,16 @@ The related links open filtered lists or start new records with the parent selec
 
 ### City data and operations
 
+After migration `0020_admin_run_requests`, use the **Run** column or open a record and select an action beside **History**. Review the scope and confirm to queue work. Superusers have all three actions. Other staff need the permissions below.
+
+| Location | Action | Required permissions |
+| --- | --- | --- |
+| Cities | **Run full import** rechecks all available public history and rebuilds the map, even outside the nightly window. Large imports can take hours. | Change city, Add/Change/Delete street block and Add/Change public violation |
+| Cities | **Check all plates** checks enrolled vehicles on active accounts in this city. The confirmation shows eligible monitor count before grouping matching lookups. | Change city and Change monitored vehicle |
+| Monitored vehicles | **Check plate** checks one saved enrollment in its city. Search by plate or account email to find the record. | Change monitored vehicle |
+
+The scheduler picks up requests every minute using the existing providers and workers. Pending work survives retries. Already queued or running checks are skipped. Check **History** for the staff request and **Celery runs** for worker outcomes. Public imports and private checks run separately. Plate checks keep the driver's alert preferences, can incur DC lookup charges and query NYC even when the latest release is unchanged.
+
 - **Cities** accepts a validated v1 JSON or JSON.gz snapshot. Creation also needs Add street block. Replacing a map requires Add, Change and Delete street block. A snapshot supplies the name, time zone and coverage. You can also edit the name, time zone and next check without uploading a file.
 - **Street blocks** uses the v1 block format and updates the published map and revision. A city must retain at least one block. **Public violations** takes a municipal source record, extracts the ticket identity and date, and refreshes archive counts and rankings. Activity maps reflect archive corrections on the next applicable rebuild. Later imports can replace manual changes. An archive, stay or monitor referencing a city prevents its deletion.
 - To register a **Push device**, open the user and choose an active session without an existing device. New tokens and web subscriptions are write-only. Session identifiers and reset credentials stay hidden. **Deliveries** default to cancelled. Selecting Pending can send a real email or push when due. Password reset deliveries are created only by recovery and cannot be edited.

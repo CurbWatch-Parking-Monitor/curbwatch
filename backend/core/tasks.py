@@ -46,11 +46,11 @@ def enqueue_imports(queryset):
         targets = []
         for target in (
             queryset.select_for_update(skip_locked=True)
-            .only("pk", "timezone")
+            .only("pk", "timezone", "admin_requested_at")
             .order_by("next_check")[:20]
         ):
             now = timezone.now()
-            if not nightly_window(now, target.timezone):
+            if not target.admin_requested_at and not nightly_window(now, target.timezone):
                 target.next_check = next_night(now, target.timezone)
                 target.lease = None
                 target.save(update_fields=["next_check", "lease"])
@@ -188,18 +188,22 @@ def refresh_import(task, pk, claim):
     if not settings.SYNC_PUBLIC:
         return
     query = City.objects.filter(pk=pk, lease=claim)
-    target = query.defer("snapshot").first()
+    target = query.only("timezone", "admin_requested_at", "failures").first()
     if not target:
         return
     try:
         now = timezone.now()
-        if not nightly_window(now, target.timezone):
+        full = target.admin_requested_at is not None
+        if not full and not nightly_window(now, target.timezone):
             task.outcome(State.SKIPPED, "Outside the nightly import window")
             query.update(lease=None, next_check=next_night(now, target.timezone))
             return
-        result = synchronize(pk, claim=claim)
+        result = synchronize(pk, claim=claim, full=full)
         if result is not None:
-            detail = "Saved archive batch for" if result.get("pending") else "Imported"
+            if result.get("pending"):
+                detail = "Saved full import batch for" if full else "Saved archive batch for"
+            else:
+                detail = "Completed full import for" if full else "Imported"
             task.outcome(State.SUCCESS, f"{detail} {target.code}")
     except Exception as exc:
         retry_later(task, query, target, exc)
@@ -208,6 +212,8 @@ def refresh_import(task, pk, claim):
 def needs_lookup(vehicle, release, requested, now):
     if release and vehicle.source_updated_at and release < vehicle.source_updated_at:
         return False
+    if vehicle.admin_requested_at:
+        return True
     if release is None or vehicle.source_updated_at != release or not vehicle.last_success:
         return True
     return not requested and now - vehicle.last_success >= timedelta(days=7)
@@ -223,7 +229,7 @@ def save_check(query, rows, release, requested, now):
     if release and current.source_updated_at and release < current.source_updated_at:
         raise ValueError("Stale NYC release")
     interval = timedelta(hours=6 if current.city_id == new_york_city.CODE else 1)
-    updates = dict(lease=None, next_check=now + interval, failures=0)
+    updates = dict(lease=None, next_check=now + interval, failures=0, admin_requested_at=None)
     if not needs_lookup(current, release, requested, now):
         query.update(**updates)
         if requested:

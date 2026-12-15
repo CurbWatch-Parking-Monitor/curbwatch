@@ -9,6 +9,7 @@ from . import (
     buffalo,
     buffalo_portal,
     dc_portal,
+    denver,
     montgomery,
     montgomery_portal,
     new_york_city,
@@ -21,6 +22,7 @@ from . import (
 from .ticket_agencies import BALTIMORE, PASSPORT
 
 IMPORTERS = {
+    denver.CODE: denver,
     montgomery.CODE: montgomery,
     buffalo.CODE: buffalo,
     "us-ny-syracuse": syracuse,

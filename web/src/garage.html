@@ -13,7 +13,7 @@
       {{
         page === "list"
           ? "Vehicles"
-          : page === "add"
+          : page === "colorado" ? "Colorado" : page === "add"
             ? "Add a Vehicle"
             : page === "detail"
               ? car?.name || current
@@ -28,7 +28,7 @@
       </p>
     }
   </div>
-  @if (page === "list" && (localGarage || city !== montgomery || cityChecks)) {
+  @if (page === "list" && (localGarage || (!inColorado && (city !== montgomery || cityChecks)))) {
     <button class="soft" [disabled]="busy" (click)="addPage()">Add</button>
   }
 </header>
@@ -41,7 +41,9 @@
           {{ city === nyc ? "NYC" : city === buffalo ? "Buffalo" : "Montgomery County" }} ticket history
         </button>
       }
-      @if (city === montgomery && !cityChecks) {
+      @if (inColorado) {
+        <cw-colorado [city]="city" />
+      } @else if (city === montgomery && !cityChecks) {
         <p>Montgomery County ticket checks are unavailable. Street activity and parking timers are still available.</p>
       } @else {
         <p>Add a vehicle to start automatic ticket monitoring.</p>
@@ -92,6 +94,13 @@
     <button class="row" (click)="configure.emit('monitor')">
       Ticket monitoring <cw-icon name="right" />
     </button>
+    @if (localGarage && !inColorado) {
+      <button class="row" (click)="page = 'colorado'; expand.emit()">
+        Colorado parking tickets <cw-icon name="right" />
+      </button>
+    }
+  } @else if (page === "colorado") {
+    <cw-colorado [city]="city" />
   } @else if (page === "add") {
     <div [hidden]="!scanning">
       <video #video muted playsinline></video>

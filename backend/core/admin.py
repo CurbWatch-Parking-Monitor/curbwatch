@@ -59,7 +59,14 @@ from .models import (
 from .monitoring import inspect_workers
 from .private import registration_rows, set_notifications
 from .providers import enabled_checkers
-from .providers.ticket_diagnostics import AWAITING_VERIFICATION, REVIEW_CITIES, review_key
+from .providers.ticket_diagnostics import (
+    AWAITING_VERIFICATION,
+    CO_ADDED,
+    COLORADO_REVIEW,
+    REVIEW_CITIES,
+    colorado_review,
+    review_key,
+)
 
 
 class RelatedRecords:
@@ -418,7 +425,7 @@ class TicketParserReview(admin.SimpleListFilter):
             ("core.view_vehicle", "core.view_ticket")
         ):
             return []
-        choices = []
+        choices = list(COLORADO_REVIEW.items())
         enabled = enabled_checkers()
         for city, code in REVIEW_CITIES.items():
             if city in AWAITING_VERIFICATION and code in enabled:
@@ -438,12 +445,10 @@ class TicketParserReview(admin.SimpleListFilter):
         if not candidate:
             return queryset.none()
         pk, confirmed = candidate
-        return queryset.filter(
-            pk=pk,
-            confirmed_at=confirmed,
-            city_id=REVIEW_CITIES[signal.partition("_")[0]],
-            user__is_active=True,
-        )
+        match = queryset.filter(pk=pk, confirmed_at=confirmed, user__is_active=True)
+        if signal in COLORADO_REVIEW:
+            return match.filter(state="CO") if signal == CO_ADDED else match
+        return match.filter(city_id=REVIEW_CITIES[signal.partition("_")[0]])
 
 
 @admin.register(Vehicle)
@@ -521,8 +526,10 @@ class VehicleAdmin(RunActions, RelatedRecords, RecordAdmin):
             obj.next_check = obj.confirmed_at = timezone.now()
             obj.failures = 0
         rows = registration_rows(obj.user, obj.plate, obj.state)
+        new_registration = False
         if not change or form.reset_monitor:
             others = rows.exclude(pk=obj.pk)
+            new_registration = obj.state == "CO" and not others.exists()
             history = enrollment_history(others, city=obj.city_id)
             obj.considered_cities = history["considered_cities"]
             obj.pending_nyc_type = history["pending_nyc_type"]
@@ -530,6 +537,8 @@ class VehicleAdmin(RunActions, RelatedRecords, RecordAdmin):
             if existing is not None:
                 obj.notifications_enabled = existing
         super().save_model(request, obj, form, change)
+        if new_registration:
+            colorado_review(obj, CO_ADDED)
         if change and not form.reset_monitor and "notifications_enabled" in form.changed_data:
             set_notifications(rows, obj.notifications_enabled)
 

@@ -49,6 +49,63 @@ import Testing
         #expect(map == nil)
     }
 
+    @Test func denverShowsAreaGuidanceWithoutBlockTicketHistory() throws {
+        let body = """
+        {"code":"us-co-denver","truncated":false,"snapshot":{
+          "version":3,"city":"Denver, CO","timeZone":"America/Denver","weeks":0,
+          "coverageStart":"2026-01-01","coverageEnd":"2026-12-14","attribution":"Test",
+          "categories":[],"citywide":{"year":2026,"categories":{"Street Sweeping":345,"Meter":123}},
+          "streets":[{"name":"Example","blocks":[{"key":"stable","block":100,
+          "from":"A","to":"B","lines":[[-104.99,39.74,-104.991,39.74]],"sweeping":"Night sweeping"}]}]}}
+        """
+        let area = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(body.utf8))
+        let city = try #require(try area.map())
+        #expect(area.code == ColoradoParking.denver)
+        #expect(city.timeZone.identifier == "America/Denver")
+        #expect(city.citywide?.total == 468)
+        #expect(city.citywide?.mostCommon.first?.name == "Street Sweeping")
+        #expect(city.blocks[0].sweeping == "Night sweeping")
+        #expect(city.activity(for: city.blocks[0], in: HourWindow(weekday: 1, startHour: 8, hourCount: 2)) == nil)
+        let bad = body.replacingOccurrences(of: #""block":100"#, with: #""block":100,"tickets":12"#)
+        let malformed = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(bad.utf8))
+        #expect(throws: CityRiskMap.LoadError.self) { try malformed.map() }
+        for portal in ColoradoParking.portals {
+            #expect(portal.url.scheme == "https")
+            switch portal.url.host {
+            case "www.ncourt.com":
+                #expect(portal.url.query == "juris=936BE52E-C56E-460D-A461-3AF6C25A19FD")
+            case "boulder.aimsparking.com":
+                #expect(portal.url.query == "cmd=search")
+            default:
+                #expect(portal.url.query == nil)
+            }
+        }
+    }
+
+    @Test func coloradoStreetsDoNotInferTicketCounts() throws {
+        for code in [ColoradoParking.boulder, ColoradoParking.springs] {
+            let body = """
+            {"code":"\(code)","truncated":false,"snapshot":{
+              "version":4,"city":"Example, CO","timeZone":"America/Denver","weeks":0,
+              "coverageStart":"2026-10-06","coverageEnd":"2026-10-06","attribution":"Test",
+              "categories":[],"streets":[{"name":"Example","blocks":[{"key":"stable","block":100,
+              "from":"100","to":"199","lines":[[-104.823,38.834,-104.822,38.834]]}]}]}}
+            """
+            let area = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(body.utf8))
+            let city = try #require(try area.map())
+            #expect(city.streetsOnly)
+            #expect(city.citywide == nil)
+            #expect(city.timeZone.identifier == "America/Denver")
+            #expect(city.activity(for: city.blocks[0], in: HourWindow(weekday: 1, startHour: 8, hourCount: 2)) == nil)
+            let bad = body.replacingOccurrences(of: #""block":100"#, with: #""block":100,"tickets":0"#)
+            let malformed = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(bad.utf8))
+            #expect(throws: CityRiskMap.LoadError.self) { try malformed.map() }
+        }
+        #expect(ColoradoParking.portals.filter { $0.code == ColoradoParking.boulder }.count == 2)
+        let result = try JSONDecoder().decode(ColoradoParking.CourtResult.self, from: Data(#""review_required""#.utf8))
+        #expect(result == .reviewRequired)
+    }
+
     @Test func serverKeySurvivesDecoding() throws {
         let body = """
         {"code":"us-ny-syracuse","truncated":false,"snapshot":{

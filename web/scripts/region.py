@@ -1,4 +1,4 @@
-"""Rebuild the offline Northeast overview from Natural Earth and city seeds.
+"""Rebuild the offline regional overview from Natural Earth and city seeds.
 
 Run from web/ with uv run scripts/region.py /path/to/zips.
 Download the named archives from https://naturalearth.s3.amazonaws.com/
@@ -19,17 +19,20 @@ import shapefile
 from shapely import get_parts, line_merge
 from shapely.geometry import MultiLineString, box, shape
 
-region = box(-90, 30, -61, 51)
-detail = box(-81, 37, -70, 45)
+region = box(-126, 20, -55, 58)
+detail = box(-81, 37, -70, 45).union(box(-106, 38, -104, 41))
 paths = defaultdict(list)
 
 
 def features(name):
+    # Portrait overviews span well outside the US. Keep a coarse land outline
+    # beyond the regional roads and labels so the map doesn't end in open water.
+    extent = box(-180, -80, 180, 85) if name == "land" else region
     with shapefile.Reader(str(Path(sys.argv[1]) / f"ne_10m_{name}.zip")) as reader:
-        for item in reader.iterShapeRecords(bbox=region.bounds):
+        for item in reader.iterShapeRecords(bbox=extent.bounds):
             if not item.shape.shapeType:
                 continue
-            geometry = shape(item.shape.__geo_interface__).intersection(region)
+            geometry = shape(item.shape.__geo_interface__).intersection(extent)
             if not geometry.is_empty:
                 yield item.record, geometry
 
@@ -53,7 +56,12 @@ def add(layer, geom):
             for hole in geom.interiors:
                 add(layer, hole)
     elif geom.length > 0.005:
-        coords = geom.simplify(0.003 if geom.intersects(detail) else 0.02).coords
+        tolerance = 0.003 if geom.intersects(detail) else 0.02
+        if layer == "land" and not geom.intersects(region):
+            if geom.length < 1:
+                return
+            tolerance = 0.15
+        coords = geom.simplify(tolerance).coords
         paths[layer].append("M" + " ".join(point(x, y) for x, y in coords))
 
 
@@ -73,7 +81,7 @@ for road, geom in features("roads"):
         add("highway" if road.scalerank <= 5 else "road", geom)
 
 # Only draw longer streets for orientation. Omit names, activity and block metadata.
-for city in ["washington-dc", "new-york-city", "buffalo"]:
+for city in ["washington-dc", "new-york-city", "buffalo", "denver", "boulder", "colorado-springs"]:
     with gzip.open(f"../backend/seeds/{city}.json.gz") as seed:
         for street in json.load(seed)["streets"]:
             lines = MultiLineString(
@@ -94,7 +102,7 @@ towns = sorted(
     (
         (r.pop_max, r.name, round(p.x, 3), round(p.y, 3))
         for r, p in features("populated_places_simple")
-        if r.name not in ("Syracuse", "Buffalo", "New York", "Washington,  D.C.")
+        if r.name not in ("Syracuse", "Buffalo", "New York", "Washington,  D.C.", "Denver", "Boulder", "Colorado Springs")
     ),
     reverse=True,
 )

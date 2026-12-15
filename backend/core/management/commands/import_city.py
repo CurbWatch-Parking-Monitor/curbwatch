@@ -10,7 +10,7 @@ from core.snapshots import prepare, publish
 
 
 class Command(BaseCommand):
-    help = "Load a CurbWatch hourly (v1) or weekday-only (v2) public aggregate."
+    help = "Load an hourly (v1), weekday (v2), citywide (v3) or streets-only (v4) public map."
 
     def add_arguments(self, parser):
         parser.add_argument("code")

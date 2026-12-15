@@ -121,7 +121,7 @@ def needs_slot(user, plate, state, *, replacing=None):
 def start_registration(user, plate, state):
     """Reserve a slot before creating any city rows. Roll back with a failed save."""
     if not needs_slot(user, plate, state):
-        return
+        return False
     now = timezone.now()
     times = list(
         _recent(user, now)
@@ -137,6 +137,7 @@ def start_registration(user, plate, state):
     if available > now:
         raise RegistrationLimit(ceil((available - now).total_seconds()))
     _record(user, Kind.ADD, now, plate)
+    return True
 
 
 def stopped_registration(user, plate, state):

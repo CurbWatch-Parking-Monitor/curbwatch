@@ -65,6 +65,14 @@ After sign-in, the app opens the map as soon as the account loads. Earlier devic
 
 Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Turning Nearby off returns GPS matching to the bundled Syracuse data. Street search uses a separate on-device name directory for all covered cities. It opens one street at a time, with nearby blocks first. Address queries of at least three characters also go to Apple Maps with an optional regional hint. Selecting an address shows a pin and only reports risk for a matching street within 60 m. In builds with downloadable maps, moving to an uncached area requests public files by content hash. These requests can reveal the area being viewed. They contain no account token or GPS coordinates. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
+### Denver, Colorado
+
+With Nearby streets active, simulate downtown Denver (39.740, −104.990). Verify area or night sweeping guidance, the city address link and citywide ticket counts. No hourly estimate should appear. Check that saved stays use Mountain time. In Vehicles, verify the six Colorado links for five cities open without a plate or VIN and that no registration is enrolled for Denver.
+
+### Boulder and Colorado Springs
+
+Simulate Boulder (40.017, −105.279) and Colorado Springs (38.834, −104.823) with Nearby streets. Expect mapped blocks, Mountain time stays and no activity estimates. In Vehicles, verify street and garage tickets have separate Boulder forms. With a saved vehicle, verify copying the plate requires a tap. Only the Colorado Springs check button should request a one-time nCourt search. Test with synthetic responses. A review result should point back to the court without displaying a balance.
+
 ### Buffalo
 
 Use Nearby streets in Buffalo for municipal street activity. When monitoring is available, a garage save enrolls the plate and state with BuffaloNYBillPay. Use Ticket monitoring to review enrollments and reported balances. The first successful check establishes a baseline. A missing ticket does not establish payment.
@@ -331,19 +339,19 @@ corner of the exposed map. Insets use the panel’s resting sizes, so collapsing
 the space above it without updating the camera on every drag frame.
 
 Xcode runs `Tools/build_street_index.py` using Python 3 from the project checkout. It reads
-the Syracuse snapshot and the compressed NYC, DC and Montgomery County snapshots under `../backend/seeds`.
+the Syracuse snapshot and the compressed NYC, DC, Colorado and Montgomery County snapshots under `../backend/seeds`.
 Keep those files in the checkout. Rebuild after updating the snapshots. The read-only
 SQLite directory includes all street names and the Syracuse map. Normal development
-builds include compressed data for every city (about 14 MB total).
+builds include compressed data for every city (about 18 MB total).
 
 The TestFlight uploader checks the [map host](../backend/README.md#street-map-files)
 before archiving. If the catalog and a sample file are available and the revision
-matches the local snapshots, the index is about 1.7 MB. Otherwise the app keeps
-all four areas offline. To exercise the smaller build locally, publish a matching
+matches the local snapshots, the index omits downloadable tiles. Otherwise the app keeps
+all seven areas offline. To exercise the smaller build locally, publish a matching
 catalog on the configured API host and pass its revision as `CW_HOSTED_MAP_REVISION`
 to xcodebuild.
 
-For NYC, DC and Montgomery County, the smaller build retrieves just the tiles needed for the current
+For NYC, DC, Colorado and Montgomery County, the smaller build retrieves just the tiles needed for the current
 viewport, an opened street, a nearby block, or a saved parking spot. Visited areas
 work offline while cached. The app verifies each decompressed tile against its
 bundled SHA-256 and length. Unavailable data leaves gaps in the overlay. Public

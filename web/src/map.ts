@@ -55,13 +55,14 @@ type Shape = [string, number[], string];
   changeDetection: ChangeDetectionStrategy.Default,
   template: `
     <div #base class="map-base" aria-label="Street activity map">
-      <div #labels>
+      <div #labels [class.continental]="scale < 55" [class.front-range]="scale >= 55 && scale < 140">
         @for (p of cityPins; track p.code) {
           <button
             class="city-pin"
             [class.dc]="p.code === dc"
             [class.buffalo]="p.code === buffalo"
             [class.syracuse]="p.code === syracuse"
+            [attr.data-city]="p.code"
             [class.current]="city.code === p.code"
             [attr.aria-label]="'Explore ' + p.name"
             [style.left.px]="p.x"
@@ -103,7 +104,8 @@ type Shape = [string, number[], string];
     }
     <small class="credits">
       @if (wide) {
-        Natural Earth · Buffalo, Syracuse, DC, Montgomery County &amp; NYC Open Data
+        Natural Earth · U.S. Census Bureau · Denver, Buffalo, Syracuse, DC, Montgomery County &amp; NYC Open
+        Data
       } @else {
         {{ city.data.attribution }}
         @if (city.code === syr) {
@@ -237,7 +239,7 @@ export class StreetMap {
           canvasContextAttributes: { powerPreference: "low-power" },
           center: this.center,
           zoom: this.zoom,
-          minZoom: 4,
+          minZoom: 0,
           maxZoom: 19,
           transformConstrain: (p, z) => {
             const { center, zoom } = constrain([p.lng, p.lat], z, this.fit);

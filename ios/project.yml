@@ -32,6 +32,9 @@ targets:
           - "$(SRCROOT)/../backend/seeds/new-york-city.json.gz"
           - "$(SRCROOT)/../backend/seeds/washington-dc.json.gz"
           - "$(SRCROOT)/../backend/seeds/montgomery-county.json.gz"
+          - "$(SRCROOT)/../backend/seeds/denver.json.gz"
+          - "$(SRCROOT)/../backend/seeds/boulder.json.gz"
+          - "$(SRCROOT)/../backend/seeds/colorado-springs.json.gz"
         outputFiles:
           - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/streets.sqlite"
         script: |

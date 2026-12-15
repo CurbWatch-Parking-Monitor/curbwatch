@@ -19,6 +19,7 @@ from .providers import (
     IMPORTERS,
     buffalo,
     dc_source,
+    denver,
     montgomery,
     new_york_city,
     nyc_source,
@@ -367,7 +368,12 @@ def sync_batch(code, claim, full, since):
         current.archive_state = previous_state.copy()
         current.archive_state.pop("pending")
         current.archive_state.pop("remaining", None)
-    if provider is new_york_city:
+    if provider is denver:
+        # This source has no individual tickets to reconcile or rank.
+        snapshot, versions = denver.download(previous_state.get("versions"), full)
+        prepared = prepare(code, snapshot) if snapshot else None
+        batch = None
+    elif provider is new_york_city:
         batch = nyc_download(current, full, since)
     elif provider is montgomery:
         batch = montgomery_download(current, full)
@@ -413,6 +419,18 @@ def sync_batch(code, claim, full, since):
                     city = City.objects.create(code=code, **values)
                     stream.seek(0)
             summary = city.summary
+            if provider is denver and prepared:
+                values, blocks = prepared
+                if len(blocks) < city.summary["blocks"] * 0.9:
+                    raise ValueError("Denver street inventory shrank unexpectedly")
+                if (
+                    values["summary"]["scheduled_blocks"]
+                    < city.summary.get("scheduled_blocks", 0) * 0.9
+                ):
+                    raise ValueError("Denver sweeping coverage shrank unexpectedly")
+                publish(code, prepared)
+                summary = values["summary"]
+                city.archive_state = {"versions": versions, "published": True}
             if batch:
                 moved = []
                 if batch.ranges != []:

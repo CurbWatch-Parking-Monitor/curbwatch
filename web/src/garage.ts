@@ -1,3 +1,4 @@
+import { ColoradoTickets } from "./colorado";
 import { DatePipe } from "@angular/common";
 import {
   Component,
@@ -113,6 +114,7 @@ export class VehicleNotifications {
     FormsModule,
     Icon,
     DatePipe,
+    ColoradoTickets,
     VehicleNotifications,
     TicketStatus,
   ],
@@ -134,6 +136,9 @@ export class Garage {
   types = licenseTypes;
   license = "PAS";
   money = money;
+  get inColorado() {
+    return this.city.startsWith("us-co-");
+  }
   montgomery = MONTGOMERY;
   cityChecks = false;
   names = places;

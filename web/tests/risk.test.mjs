@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  City,
+  City, DENVER, BOULDER, SPRINGS, places, nearest,
   MONTGOMERY,
   windowAt,
   parts,
@@ -13,6 +13,34 @@ import {
   durations,
 } from "../src/risk.ts";
 import { normalizePlate, plateCandidates } from "../src/candidates.js";
+
+test("Boulder and Colorado Springs are searchable without inferring ticket history", () => {
+  for (const code of [BOULDER, SPRINGS]) {
+    const raw = JSON.parse(gunzipSync(readFileSync("../backend/seeds/" + code.slice(6) + ".json.gz")));
+    const city = new City(raw, code);
+    assert.equal(city.streetsOnly, true);
+    assert.equal(city.data.timeZone, "America/Denver");
+    assert.equal(city.citywide, undefined);
+    assert.ok(city.blocks.every(b => b.tickets === undefined && b.weekdays === undefined && b.masks.size === 0));
+    const first = nearest(places[code].point, city.blocks)[0];
+    assert.ok(first.d < 30);
+    assert.equal(city.activity(first.b, Date.now(), 2), null);
+  }
+});
+
+test("Denver has Mountain time, area sweeping and citywide totals only", () => {
+  const raw = JSON.parse(gunzipSync(readFileSync("../backend/seeds/denver.json.gz")));
+  const city = new City(raw, DENVER);
+  assert.equal(raw.timeZone, "America/Denver");
+  assert.equal(parts(Date.parse("2026-07-01T05:30:00Z"), raw.timeZone).hour, 23);
+  assert.equal(city.citywide.total, Object.values(raw.citywide.categories).reduce((a,b) => a+b));
+  assert.equal(city.citywide.top.length, 3);
+  const block = city.blocks.find((b) => b.sweeping);
+  assert.ok(block);
+  assert.equal(block.tickets, undefined);
+  assert.equal(city.activity(block, Date.now(), 2), null);
+  assert.equal(city.rise(block, Date.now(), Date.now() + 7200000), undefined);
+});
 
 test("Bethesda retains weekday totals without an hourly rating", () => {
   const raw = JSON.parse(gunzipSync(readFileSync("../backend/seeds/montgomery-county.json.gz")));

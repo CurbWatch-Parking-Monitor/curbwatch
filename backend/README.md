@@ -58,7 +58,7 @@ curl -fsS http://127.0.0.1:8086/api/v1/cities/
 
 Bootstrap refuses to overwrite an existing .env. Protect this file and back it up separately. The PostgreSQL and RabbitMQ passwords initialize their volumes only once. Changing .env alone will not rotate an existing database or broker credential.
 
-The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Bethesda, Buffalo, Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters and a bounded cache of public city map layers. The API and workers use a separate non-superuser database role.
+The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Bethesda, Boulder, Buffalo, Colorado Springs, Denver, Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters and a bounded cache of public city map layers. The API and workers use a separate non-superuser database role.
 
 The web overview shares a complete city layer only after a second request within ten minutes for the same published revision and local time window. Redis holds up to eight gzip payloads of at most 2 MiB each for 30 minutes, plus small lookup entries. A new map revision gets a different identity. Partial views run directly in PostGIS. Map cache keys and values exclude request bounds, accounts and parking information. See the [backend map benchmarks](../web/tests/performance/backend.md).
 
@@ -66,7 +66,7 @@ The [public API and MCP guide](DEVELOPERS.md) covers web-only access management,
 
 ## Street map files
 
-Compose init generates public NYC, DC and Montgomery County street tiles from the same snapshots as
+Compose init generates public NYC, DC, Colorado and Montgomery County street tiles from the same snapshots as
 the iOS app. WhiteNoise serves the shared `street-tiles` volume read-only. Forward
 `/maps/v1/` on the API origin to Django, including the catalog and `.cwmap` files.
 Check `curl -fsS http://127.0.0.1:8086/maps/v1/catalog.json` after deploying.
@@ -222,10 +222,11 @@ One Celery Beat scheduler queues a scan every minute. Due records have a claim I
 
 ### Full public history
 
-New installations serve five bundled maps immediately. The first public sync populates **Public violations** with individual parking tickets. Keep the city records, public archive and migration 0011's import state together when backing up. Private vehicle checks use a separate table and schedule.
+New installations serve eight bundled maps immediately. Boulder and Colorado Springs use static street maps. The first public sync populates **Public violations** with individual parking tickets. Keep the city records, public archive and migration 0011's import state together when backing up. Private vehicle checks use a separate table and schedule.
 
 | City | First load | Later nightly checks |
 | --- | --- | --- |
+| Denver | Match public street segments to sweeping areas and load the latest year of citywide counts. | Compare revisions for all three sources and rebuild the map if any change. |
 | Montgomery County | Archive the fiscal year available in [DOT Parking Tickets](https://data.montgomerycountymd.gov/d/uyb2-cfmc). | Check release timestamps for tickets, roads and urban districts. Reload the published fiscal year when any changes. Keep earlier years. |
 | Syracuse | Load [2007–2022](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2007_2022/FeatureServer/0) by year, then the [current feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) including undated tickets. | Check each layer's revision separately. A new modern release fetches the latest saved week, new dates, undated records and earlier months with changed counts. A replacement historical layer refreshes its affected years. |
 | Buffalo | Load [parking summonses](https://data.buffalony.gov/Transportation/Parking-Summonses/yvvn-sykd) from January 2007 through the last closed month. Each older year has a separate checkpoint. | Compare revisions and daily counts, including coordinate availability. Revisit changed historical years, the last closed month and any earlier changes in the recent window. |
@@ -379,6 +380,29 @@ Signup, login, password reset and successful password change generate email when
 4. Use the updated TestFlight app on a physical iPhone. Sign in, turn on **Push alerts for monitored vehicles** in Settings, allow notifications and tap **Send test push**. Look for **CurbWatch test alert** on that phone. In Django admin, a `push_test` delivery marked `sent` means APNs accepted the request. Confirm actual receipt separately. A pending delivery with zero attempts suggests the scheduler or delivery worker needs attention.
 5. Enroll an authorized vehicle and verify its first successful check. Existing tickets form the baseline. Verify a later new ticket or status change reaches the phone and opens Vehicles. For a repeatable check without live plate data, run the delivery tests against the isolated test database.
 
+## Boulder and Colorado Springs
+
+Normal setup imports `us-co-boulder` and `us-co-colorado-springs`. The [v4 maps](API.md#public-activity) contain 3,940 and 20,609 addressed segments respectively. Try downtown Boulder (40.017, −105.279) and Colorado Springs (38.834, −104.823). These are static street maps in Mountain time. There is no block-level citation history, sweeping schedule or recurring plate monitoring for either city.
+
+The [generator](seeds/colorado.py) clips named local and secondary roads with numeric addresses to the incorporated city limits in 2026 Census TIGER/Line. It uses the Census TLID for a stable block key. To reproduce the seeds, download the three ZIP archives named in the script and run `uv run backend/seeds/colorado.py /path/to/zips` from the repository root. The coverage dates represent the map release. The address ranges describe the source edges and may extend beyond a clipped segment.
+
+Colorado Springs [Municipal Court](https://coloradosprings.gov/municipal-court/page/payments-and-parking-tickets) uses [nCourt](https://www.ncourt.com/x-press/x-onlinepayments.aspx?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD). Drivers can request a one-time search for an account vehicle. The adapter uses the public HTTP form directly, selects License Plate and submits only the saved plate with the court’s form fields. The search omits the registration state. Only a verified empty response is conclusive about payable records at query time. All other results need court review. No cases or balances enter ticket history. Recent tickets may take five days to appear.
+
+[Boulder street tickets](https://boulder.aimsparking.com/tickets/?cmd=search) require both ticket and plate numbers. The [five downtown city garages](https://bouldercolorado.gov/services/city-parking-garages) use [Metropolis](https://payments.metropolis.io/), which accepts a plate and state. Drivers enter those details directly. [Metropolis terms](https://www.metropolis.io/terms) prohibit automated tools.
+
+## Denver, Colorado
+
+Normal setup installs `us-co-denver` from `seeds/denver.json.gz`. The map uses Mountain time. Each constructed, addressed Denver street segment uses its municipal `MASTERID` for a stable key. The [city sources](../THIRD_PARTY_NOTICES.md) supply night sweeping indicators and area schedules joined by `SSSID`. A missing schedule gives no assurance about parking. Check posted signs and [Denver’s address lookup](https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules) for side-specific restrictions.
+
+The [v3 snapshot](API.md#public-activity) keeps annual citation counts by type at city level. There are no individual Denver tickets in the public archive, block risk estimates or recurring Colorado plate checks. Vehicles opens links to the issuing cities without passing vehicle details.
+
+~~~sh
+docker compose exec imports python manage.py audit_denver
+docker compose exec imports python manage.py sync_city us-co-denver
+~~~
+
+The audit validates the municipal downloads without touching the database. To regenerate the seed, add `--write-seed /tmp/denver.json.gz` to the audit and copy the file from the imports container into `backend/seeds/`. Use `sync_city us-co-denver --full` to refresh unchanged releases. If a release changes during download, goes backwards or loses more than 10% of streets or scheduled segments, the previous map stays available.
+
 ## Montgomery County, Maryland
 
 The countywide archive and the downtown Bethesda map share the code `us-md-montgomery-county`. The annual DOT file omits AM/PM. The [v2 snapshot](API.md) shows historical weekday counts and leaves hourly activity unavailable. See the [coverage audit](../docs/maryland-plan.md) for the match method, excluded facilities and expansion candidates.
@@ -514,7 +538,15 @@ removed or replaced registration, or inactive account cannot identify a candidat
 Get the driver's permission before testing. Reproduce the relevant layout with fictional values
 in a regression test. Keep the original response and real identifiers out of code and Sentry.
 
-The shared cache limits each problem to one event per hour per environment, city, parser version
+Colorado uses the same staff permissions and review filter. After a new Colorado plate registration
+commits, `CO_PLATE_ADDED` reports the addition once across all city monitors. Saving a plate does
+not query the Colorado court. A driver can authorize one Colorado Springs search for any state.
+An inconclusive response generates `COSPRINGS_LOOKUP_REVIEW` at most once per hour.
+Neither signal establishes a ticket. Both use fixed warning events with no vehicle or account
+details. The filter retains the latest local reference for each signal for up to 24 hours.
+Ask the driver for permission before testing with a real plate.
+
+For recurring parsers, the shared cache limits each problem to one event per hour per environment, city, parser version
 and stage. The first successful parse has no expiry, though cache eviction or restart can rearm it.
 After live verification, remove that city from `AWAITING_VERIFICATION` to retire its first-success
 event and review filter. Failure reporting continues. Increment `PARSER_VERSION` for a

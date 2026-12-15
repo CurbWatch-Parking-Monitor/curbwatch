@@ -26,12 +26,15 @@ from .models import (
     Vehicle,
 )
 from .providers import (
+    colorado_springs,
     enabled_checkers,
     montgomery,
     montgomery_portal,
     new_york_city,
     nyc_finance,
 )
+from .providers.syracuse_portal import PortalError
+from .providers.ticket_diagnostics import CO_ADDED, SPRINGS_REVIEW, colorado_review
 from .public import Coordinates, Timestamp
 
 
@@ -235,13 +238,45 @@ class VehicleData(serializers.ModelSerializer):
             validated_data["plate"],
             validated_data["state"],
         )
-        plate_limits.start_registration(user, plate, state)
+        new_registration = plate_limits.start_registration(user, plate, state)
         rows = registration_rows(user, plate, state)
         history = enrollment_history(rows, city=validated_data["city"].pk)
         vehicle, created = enroll_vehicle(rows, history, **validated_data)
         if not created:
             raise serializers.ValidationError({"plate": "Already monitored."})
+        if new_registration:
+            colorado_review(vehicle, CO_ADDED)
         return vehicle
+
+
+class CourtRequest(serializers.Serializer):
+    confirmed = ExplicitConsent()
+
+
+class CourtResult(serializers.Serializer):
+    result = serializers.ChoiceField(choices=["no_payable_records", "review_required"])
+
+
+class ColoradoSpringsLookup(APIView):
+    """Check one saved registration with nCourt. No ongoing enrollment or case storage."""
+
+    throttle_scope = "court_lookup"
+
+    @extend_schema(request=CourtRequest, responses={200: CourtResult})
+    def post(self, request, pk):
+        form = CourtRequest(data=request.data)
+        form.is_valid(raise_exception=True)
+        vehicle = get_object_or_404(
+            Vehicle.objects.only("plate", "confirmed_at"), user=request.user, pk=pk
+        )
+        headers = {"Cache-Control": "private, no-store"}
+        try:
+            result = colorado_springs.lookup(vehicle.plate)
+        except PortalError:
+            return Response({"detail": "Court search unavailable."}, status=503, headers=headers)
+        if result == "review_required":
+            colorado_review(vehicle, SPRINGS_REVIEW)
+        return Response({"result": result}, headers=headers)
 
 
 class Vehicles(generics.ListCreateAPIView):
@@ -441,7 +476,7 @@ class GarageMonitoring(APIView):
         if not destinations:
             raise serializers.ValidationError({"city": "Ticket monitoring is unavailable."})
 
-        plate_limits.start_registration(request.user, plate, state)
+        new_registration = plate_limits.start_registration(request.user, plate, state)
         rows = registration_rows(request.user, plate, state)
         history = enrollment_history(
             rows, cities=cities, license_type=kind if kind in nyc_finance.LICENSE_TYPES else ""
@@ -502,6 +537,8 @@ class GarageMonitoring(APIView):
             set_notifications(rows, notifications)
             for vehicle in vehicles:
                 vehicle.notifications_enabled = notifications
+        if new_registration:
+            colorado_review(first, CO_ADDED)
         return Response(VehicleData(vehicles, many=True).data)
 
 

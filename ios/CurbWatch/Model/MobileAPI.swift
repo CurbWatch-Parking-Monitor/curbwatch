@@ -103,7 +103,9 @@ struct MobileAPI: Sendable {
             }
             let hourly = snapshot.version == 1 && (1...52).contains(snapshot.weeks)
             let daily = snapshot.version == 2 && snapshot.weeks == 0
-            guard code != nil, hourly || daily
+            let annual = snapshot.version == 3 && snapshot.weeks == 0
+            let streets = snapshot.version == 4 && snapshot.weeks == 0
+            guard code != nil, hourly || daily || annual || streets
             else { throw CityRiskMap.LoadError.invalid }
             let map = try CityRiskMap(snapshot: snapshot)
             guard (1...250).contains(map.blocks.count), map.blocks.allSatisfy({ $0.key != nil })

@@ -6,18 +6,21 @@ export interface RawBlock {
   to: string;
   key?: string;
   weekdays?: number[];
+  sweeping?: string;
   slots?: [number, number][];
   tickets?: number;
   fine?: number | null;
   cats?: [number, number][];
 }
 export interface Snapshot {
+  version?: number;
   city: string;
   timeZone: string;
   weeks: number;
   coverageStart: string;
   coverageEnd: string;
   attribution: string;
+  citywide?: { year: number; categories: Record<string, number> };
   categories: string[];
   streets: { name: string; blocks: RawBlock[] }[];
 }
@@ -36,16 +39,22 @@ export interface Block extends RawBlock {
   detail: string;
 }
 export const SYR = "us-ny-syracuse",
-  MONTGOMERY = "us-md-montgomery-county",
+  BOULDER = "us-co-boulder",
+  SPRINGS = "us-co-colorado-springs",
+  DENVER = "us-co-denver",
   BUFFALO = "us-ny-buffalo",
+  MONTGOMERY = "us-md-montgomery-county",
   DC = "us-dc-washington",
   NYC = "us-ny-new-york-city";
 export const places: Record<string, { name: string; point: Point }> = {
   [SYR]: { name: "Syracuse", point: [-76.13555, 43.0416] },
-  [MONTGOMERY]: { name: "Bethesda, MD", point: [-77.097, 38.988] },
   [BUFFALO]: { name: "Buffalo", point: [-78.874, 42.89] },
+  [MONTGOMERY]: { name: "Bethesda, MD", point: [-77.097, 38.988] },
   [DC]: { name: "Washington, DC", point: [-77.026, 38.898] },
   [NYC]: { name: "New York City", point: [-73.986, 40.754] },
+  [DENVER]: { name: "Denver, CO", point: [-104.99, 39.74] },
+  [BOULDER]: { name: "Boulder, CO", point: [-105.279, 40.017] },
+  [SPRINGS]: { name: "Colorado Springs, CO", point: [-104.823, 38.834] },
 };
 export const hr = 3600000,
   days = [
@@ -172,15 +181,27 @@ export function match(p: Point, accuracy: number, blocks: Block[]) {
   };
 }
 export class City {
+  citywide?: { total: number; year: number; top: [string, number][] };
   blocks: Block[] = [];
   streets = new Map<string, Block[]>();
   data: Snapshot;
   code: string;
   endDay: number;
   mask: bigint;
+  get streetsOnly() {
+    return this.data.version === 4;
+  }
   constructor(data: Snapshot, code = SYR) {
     this.data = data;
     this.code = code;
+    if (data.citywide) {
+      const rows = Object.entries(data.citywide.categories);
+      this.citywide = {
+        year: data.citywide.year,
+        total: rows.reduce((sum, [, count]) => sum + count, 0),
+        top: rows.sort((a, b) => b[1] - a[1]).slice(0, 3),
+      };
+    }
     this.endDay = (new Date(data.coverageEnd).getUTCDay() + 6) % 7;
     this.mask = (1n << BigInt(data.weeks)) - 1n;
     for (const { name, blocks } of data.streets) {

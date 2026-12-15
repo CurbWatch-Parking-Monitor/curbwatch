@@ -190,6 +190,12 @@ cw-map {
     --anchor: 26%;
   }
 }
+.city-pin.dc {
+  transform: translate(-50%, 12px);
+}
+.city-pin.dc::after {
+  top: -12px;
+}
 .city-pin.current {
   background: #225edb;
   color: white;
@@ -209,6 +215,69 @@ cw-map {
   background: #2866e8;
   border: 2px solid white;
   box-shadow: 0 1px 5px #0005;
+}
+/* Keep labels apart at national scale and their dots on the true coordinates. */
+.continental .city-pin {
+  --anchor: 50%;
+  --offset: -32px;
+  transform: translate(calc(-1 * var(--anchor)), calc(-50% + var(--offset)));
+}
+.continental .city-pin::after {
+  top: calc(50% - var(--offset));
+}
+.front-range [data-city="us-co-boulder"] {
+  transform: translate(-50%, calc(-100% - 48px));
+}
+.front-range [data-city="us-co-boulder"]::after {
+  top: calc(100% + 48px);
+}
+.continental [data-city="us-co-boulder"] {
+  --offset: -80px;
+}
+.continental [data-city="us-co-colorado-springs"] {
+  --offset: 38px;
+  width: 128px;
+  white-space: normal;
+}
+.continental .city-pin.syracuse {
+  --offset: -128px;
+}
+.continental .city-pin.buffalo {
+  --offset: -80px;
+}
+.continental [data-city="us-md-montgomery-county"] {
+  --offset: 32px;
+}
+.continental .city-pin.dc {
+  --offset: 80px;
+}
+@media (max-width: 389px), (max-height: 829px) and (max-width: 480px) {
+  .continental [data-city="us-co-colorado-springs"] {
+    width: 104px;
+    font-size: 12px;
+    padding: 8px;
+    --anchor: 73%;
+  }
+  .continental [data-city="us-co-boulder"],
+  .continental [data-city="us-co-denver"] {
+    --anchor: 69%;
+  }
+}
+@media (max-height: 470px) {
+  .continental .city-pin {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+  .continental .city-pin.buffalo {
+    --anchor: 125%;
+    --offset: -50px;
+  }
+  .continental .city-pin.syracuse {
+    --offset: -50px;
+  }
+  .continental .city-pin.dc {
+    --offset: 62px;
+  }
 }
 cw-map > canvas,
 .gps,
@@ -991,7 +1060,35 @@ input[role="switch"]:disabled {
 }
 .city-picker .cities {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(6, 1fr);
+}
+.city-picker .cities button {
+  grid-column: span 2;
+}
+.city-picker .cities button:nth-last-child(-n + 2) {
+  grid-column: span 3;
+}
+cw-colorado {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+cw-colorado .row {
+  flex-wrap: wrap;
+}
+cw-colorado .soft {
+  flex-shrink: 0;
+}
+cw-colorado h3:not(:first-child) {
+  margin-top: 10px;
+}
+.sweep {
+  display: grid;
+  gap: 8px;
+}
+.sweep a {
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 .weekday-counts {
   display: grid;
@@ -1315,8 +1412,14 @@ cw-bug-report {
     pointer-events: none;
   }
   .choosing .rail {
-    bottom: calc(var(--foot) + 238px);
+    bottom: calc(var(--foot) + 240px);
     right: var(--right);
+  }
+  .continental .city-pin.dc {
+    --anchor: 68%;
+  }
+  .continental [data-city="us-md-montgomery-county"] {
+    --anchor: 66%;
   }
   .content {
     padding-right: 60px;
@@ -1390,6 +1493,14 @@ cw-bug-report {
   }
 }
 @media (max-width: 374px) {
+  .continental .city-pin.dc,
+  .continental [data-city="us-md-montgomery-county"] {
+    --anchor: 45%;
+  }
+  .continental .city-pin {
+    padding: 8px;
+    font-size: 12px;
+  }
   .content {
     padding-right: 54px;
   }
@@ -1419,6 +1530,15 @@ cw-bug-report {
     white-space: normal;
   }
 }
+@media (min-height: 471px) and (max-height: 620px) {
+  .continental .city-pin { font-size: 12px; padding: 8px; }
+  .continental .city-pin.syracuse { --offset: -159px; }
+  .continental .city-pin.buffalo { --offset: -120px; }
+  .continental [data-city="us-ny-new-york-city"] { --offset: -81px; }
+  .continental [data-city="us-md-montgomery-county"] { --offset: -42px; }
+  .continental .city-pin.dc { --offset: 33px; }
+  .continental [data-city="us-co-colorado-springs"] { --offset: 30px; }
+}
 @media (max-height: 470px) {
   .choosing .rail {
     bottom: 16px;
@@ -1440,6 +1560,8 @@ cw-bug-report {
   }
   .city-picker .cities {
     display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     flex: 1;
   }
   .rail {

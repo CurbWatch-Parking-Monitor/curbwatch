@@ -172,6 +172,14 @@ private struct ReadySummary: View {
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 18)
+            } else if model.city?.streetsOnly == true {
+                Text("Check posted signs for time limits and parking rules.")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 18)
+            } else if model.isDenver {
+                Text("Check signs for sweeping times on your side of the street.")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 18)
             } else {
                 Text(block.weekdays == nil ? "Insufficient data for this block" : "Only weekday counts are available here")
                     .foregroundStyle(.secondary)
@@ -362,10 +370,17 @@ private struct ParkedDetails: View {
                     }
                 }
                 RemindersRow(model: model)
-                Text("Historical activity comes from \(model.parkingMap?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if model.parkingMap?.citywide != nil {
+                    Link("Check your address with Denver", destination: ColoradoParking.sweeping)
+                        .observingPortal("services")
+                } else if let city = model.parkingMap, city.streetsOnly {
+                    Text(city.attribution).font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    Text("Historical activity comes from \(model.parkingMap?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -393,6 +408,11 @@ private struct Advice {
             color = RiskLevel.high.color
             title = String(localized: "Your stay is over")
             detail = String(localized: "Move your car, or start your timer again if you're staying.")
+        } else if let schedule = outlook.block.sweeping {
+            symbol = "calendar"
+            color = .secondary
+            title = String(localized: "Check sweeping signs")
+            detail = String(localized: "Area schedule · \(schedule). Check the signs on your side of the street.")
         } else if outlook.block.weekdays != nil {
             symbol = "calendar"
             color = .secondary

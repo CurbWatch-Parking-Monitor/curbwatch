@@ -3,6 +3,18 @@ import Foundation
 
 /// The bundled file written by `ios/Tools/build_risk_snapshot.py`.
 struct RiskSnapshot: Decodable, Sendable {
+    struct Citywide: Decodable, Sendable {
+        let year: Int
+        let categories: [String: Int]
+
+        var total: Int { categories.values.reduce(0, +) }
+        var mostCommon: [CategoryTotal] {
+            categories.map { CategoryTotal(name: $0.key, count: $0.value) }
+                .sorted { $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count }
+                .prefix(3).map { $0 }
+        }
+    }
+
     struct Street: Decodable, Sendable {
         let name: String
         let blocks: [Block]
@@ -24,6 +36,7 @@ struct RiskSnapshot: Decodable, Sendable {
         let slots: [[Int]]?
         /// v2 carries historical counts from Monday through Sunday, without hour masks.
         let weekdays: [Int]?
+        let sweeping: String?
     }
 
     let version: Int
@@ -34,6 +47,7 @@ struct RiskSnapshot: Decodable, Sendable {
     let coverageEnd: String
     let attribution: String
     let categories: [String]
+    let citywide: Citywide?
     let streets: [Street]
 }
 
@@ -50,6 +64,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     let center: CLLocationCoordinate2D
     let ticketCount: Int
     let weekdays: [Int]?
+    let sweeping: String?
     let typicalFine: Int?
     let topCategories: [String]
     /// 168 weekday-hour slots, Monday 00:00 first.
@@ -60,7 +75,8 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     init(
         id: Int, streetID: Int, streetName: String, number: Int, from: String, to: String,
         lines: [[CLLocationCoordinate2D]], ticketCount: Int, typicalFine: Int?,
-        topCategories: [String], masks: [UInt64], key: String? = nil, weekdays: [Int]? = nil
+        topCategories: [String], masks: [UInt64], key: String? = nil, weekdays: [Int]? = nil,
+        sweeping: String? = nil
     ) {
         self.id = id
         self.key = key
@@ -72,6 +88,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
         self.lines = lines
         self.ticketCount = ticketCount
         self.weekdays = weekdays
+        self.sweeping = sweeping
         self.typicalFine = typicalFine
         self.topCategories = topCategories
         self.masks = masks
@@ -134,10 +151,13 @@ struct CityRiskMap: Sendable {
     let streets: [StreetEntry]
     /// Tickets by kind, in the snapshot's category order.
     let categoryTotals: [CategoryTotal]
+    let streetsOnly: Bool
+    let citywide: RiskSnapshot.Citywide?
 
     init(
         city: String, timeZone: TimeZone, weeks: Int, coverageStart: Date, coverageEnd: Date,
-        attribution: String, blocks: [StreetBlock], streets: [StreetEntry], categoryTotals: [CategoryTotal] = []
+        attribution: String, blocks: [StreetBlock], streets: [StreetEntry], categoryTotals: [CategoryTotal] = [],
+        citywide: RiskSnapshot.Citywide? = nil, streetsOnly: Bool = false
     ) {
         self.city = city
         self.timeZone = timeZone
@@ -148,6 +168,8 @@ struct CityRiskMap: Sendable {
         self.blocks = blocks
         self.streets = streets
         self.categoryTotals = categoryTotals
+        self.citywide = citywide
+        self.streetsOnly = streetsOnly
         endWeekday = CityClock(timeZone: timeZone).weekday(of: coverageEnd)
     }
 
@@ -156,14 +178,31 @@ struct CityRiskMap: Sendable {
         let clock = CityClock(timeZone: timeZone)
         guard let start = clock.day(snapshot.coverageStart), let end = clock.day(snapshot.coverageEnd)
         else { throw LoadError.invalid }
+        if snapshot.version == 3 {
+            guard let counts = snapshot.citywide, snapshot.weeks == 0, snapshot.categories.isEmpty,
+                  counts.year == clock.calendar.component(.year, from: start),
+                  counts.year == clock.calendar.component(.year, from: end),
+                  !counts.categories.isEmpty,
+                  counts.categories.values.allSatisfy({ (0...Int(Int32.max)).contains($0) })
+            else { throw LoadError.invalid }
+        } else if snapshot.citywide != nil {
+            throw LoadError.invalid
+        }
 
+        if snapshot.version == 4 && (snapshot.weeks != 0 || !snapshot.categories.isEmpty) {
+            throw LoadError.invalid
+        }
         var blocks: [StreetBlock] = []
         var streets: [StreetEntry] = []
         var categoryCounts = [Int](repeating: 0, count: snapshot.categories.count)
         for street in snapshot.streets {
             var ids: [Int] = []
             for raw in street.blocks {
-                if snapshot.version == 2 {
+                if snapshot.version == 3 || snapshot.version == 4 {
+                    guard snapshot.version == 3 || raw.sweeping == nil else { throw LoadError.invalid }
+                    guard raw.tickets == nil, raw.slots == nil, raw.weekdays == nil,
+                          raw.fine == nil, raw.cats == nil else { throw LoadError.invalid }
+                } else if snapshot.version == 2 {
                     guard snapshot.weeks == 0, raw.slots == nil, let days = raw.weekdays,
                           days.count == 7, days.allSatisfy({ (0...Int.max / 7).contains($0) }),
                           days.reduce(0, +) == (raw.tickets ?? 0)
@@ -193,7 +232,8 @@ struct CityRiskMap: Sendable {
                     id: blocks.count, streetID: streets.count, streetName: street.name,
                     number: raw.block, from: raw.from, to: raw.to, lines: lines,
                     ticketCount: raw.tickets ?? 0, typicalFine: raw.fine,
-                    topCategories: categories, masks: masks, key: raw.key, weekdays: raw.weekdays
+                    topCategories: categories, masks: masks, key: raw.key, weekdays: raw.weekdays,
+                    sweeping: raw.sweeping
                 )
                 ids.append(block.id)
                 blocks.append(block)
@@ -206,7 +246,8 @@ struct CityRiskMap: Sendable {
             city: snapshot.city, timeZone: timeZone, weeks: snapshot.weeks,
             coverageStart: start, coverageEnd: end, attribution: snapshot.attribution,
             blocks: blocks, streets: streets,
-            categoryTotals: zip(snapshot.categories, categoryCounts).map { CategoryTotal(name: $0, count: $1) }
+            categoryTotals: zip(snapshot.categories, categoryCounts).map { CategoryTotal(name: $0, count: $1) },
+            citywide: snapshot.citywide, streetsOnly: snapshot.version == 4
         )
     }
 

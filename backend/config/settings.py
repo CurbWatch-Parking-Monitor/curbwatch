@@ -98,6 +98,7 @@ REST_FRAMEWORK = {
         "auth": "10/min",
         "analytics": "30/min",
         "vehicles": "10/hour",
+        "court_lookup": "10/hour",
         "web_reminders": "60/hour",
         "private": "120/min",
         "push_test": "3/min",

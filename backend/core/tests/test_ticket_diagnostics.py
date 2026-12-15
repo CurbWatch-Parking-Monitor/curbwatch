@@ -243,6 +243,31 @@ class ParserReviewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return list(response.context["cl"].result_list)
 
+    def test_colorado_review_is_local_and_permission_checked(self):
+        vehicle = self.vehicle(washington_dc, "Washington, DC", plate="DEMO123", state="CO")
+        for signal in (diagnostics.CO_ADDED, diagnostics.SPRINGS_REVIEW):
+            with self.captureOnCommitCallbacks(execute=True):
+                diagnostics.colorado_review(vehicle, signal)
+            self.assertEqual(self.review(signal), [vehicle])
+            event = self.capture.call_args.args[0]
+            self.assertEqual(event["tags"]["signal"], signal)
+            for value in [
+                vehicle.plate,
+                str(vehicle.pk),
+                self.owner.email,
+                str(vehicle.confirmed_at),
+            ]:
+                self.assertNotIn(value, str(event))
+            self.assertEqual(event["threads"], {"values": []})
+        vehicle.confirmed_at = timezone.now()
+        vehicle.save(update_fields=["confirmed_at"])
+        self.assertEqual(self.review(diagnostics.CO_ADDED), [])
+        self.staff.user_permissions.remove(Permission.objects.get(codename="view_ticket"))
+        response = self.client.get(
+            reverse("admin:core_vehicle_changelist"), {"parser_review": diagnostics.CO_ADDED}
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_dc_review_requires_matching_registration_and_ticket_access(self):
         vehicle = self.vehicle(washington_dc, "Washington, DC", plate="DEMO123", state="MD")
         signal = "DC_TICKET_PARSE_FAILED"

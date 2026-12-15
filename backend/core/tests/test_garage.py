@@ -42,6 +42,49 @@ class GarageTests(APITestCase):
         cache.clear()
         self.client.force_authenticate(self.user)
 
+    @patch("core.providers.colorado_springs.lookup")
+    @patch("core.providers.ticket_diagnostics.sentry_sdk.get_client")
+    @patch("core.providers.ticket_diagnostics.sentry_sdk.is_initialized", return_value=True)
+    def test_new_colorado_plate_alerts_once_after_commit(self, initialized, client, lookup):
+        capture = client.return_value.capture_event
+        data = DATA | {"state": "CO"}
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.client.post(URL, data, format="json")
+            self.assertEqual(result.status_code, 200)
+            self.assertGreater(len(result.json()), 1)
+            capture.assert_not_called()
+        capture.assert_called_once()
+        self.assertEqual(capture.call_args.args[0]["tags"]["signal"], "CO_PLATE_ADDED")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(URL, data, format="json").status_code, 200)
+            self.assertEqual(
+                self.client.post(URL, DATA | {"plate": "OTHER"}, format="json").status_code, 200
+            )
+            # A garage conflict rolls back a new registration.
+            self.assertEqual(
+                self.client.post(URL, data | {"plate": "OTHER"}, format="json").status_code, 400
+            )
+        capture.assert_called_once()
+        lookup.assert_not_called()
+        self.assertFalse(Notification.objects.exists())
+
+    @patch("core.providers.ticket_diagnostics.sentry_sdk.is_initialized", return_value=False)
+    def test_colorado_single_city_local_alert(self, initialized):
+        data = {"city": CODE, "state": "CO", "plate": "EXAMPLE", "confirmed": True}
+        with (
+            self.assertLogs("core.providers.ticket_diagnostics", "WARNING") as logs,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(API + "vehicles/", data, format="json")
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(
+                self.client.post(
+                    URL, DATA | {"state": "CO", "plate": "EXAMPLE"}, format="json"
+                ).status_code,
+                200,
+            )
+        self.assertEqual([r.getMessage() for r in logs.records], ["CO_PLATE_ADDED"])
+
     def test_save_reuses_existing_and_dispatches_each_once(self):
         existing = Vehicle.objects.create(user=self.user, city_id=CODE, plate="00TEST", state="NY")
         ticket = Ticket.objects.create(vehicle=existing, number="TEST", details={})

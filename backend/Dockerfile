@@ -12,6 +12,7 @@ COPY landing/ /landing/
 COPY ios/CurbWatch/Resources/syracuse-risk.json seeds/syracuse.json
 RUN SECRET_KEY=build-only DB_PASSWORD=unused BROKER_PASSWORD=unused python manage.py collectstatic --noinput
 RUN groupadd -g 10001 curbwatch && useradd -u 10001 -g curbwatch -m -s /usr/sbin/nologin curbwatch
+COPY compose.yaml /compose.yaml
 ENV HOME=/home/curbwatch
 USER 10001:10001
 CMD ["gunicorn", "config.wsgi", "-b", "0.0.0.0:8000", "--workers", "2", "--threads", "3"]

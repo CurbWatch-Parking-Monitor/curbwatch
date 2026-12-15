@@ -1,7 +1,6 @@
 name: curbwatch-mobile
 x-app: &app
-  image: ${COMPOSE_PROJECT_NAME}-api
-  pull_policy: never
+  image: ghcr.io/curbwatch-parking-monitor/curbwatch-api:${CURBWATCH_VERSION:-latest}
   restart: unless-stopped
   environment: &app-env
     SENTRY_DSN: ${SENTRY_DSN:-}
@@ -36,9 +35,7 @@ x-app: &app
 
 services:
   db:
-    build: ./backend/postgres
-    image: ${COMPOSE_PROJECT_NAME}-postgres
-    pull_policy: never
+    image: &postgres ghcr.io/curbwatch-parking-monitor/curbwatch-postgres:${CURBWATCH_VERSION:-latest}
     restart: unless-stopped
     environment:
       POSTGRES_DB: curbwatch
@@ -46,22 +43,18 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?}
     volumes:
       - db:/var/lib/postgresql/data
-      - ./backend/db-init.sql:/docker-entrypoint-initdb.d/99-app.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "curbwatch"]
       interval: 5s
       timeout: 4s
       retries: 25
   extensions:
-    image: ${COMPOSE_PROJECT_NAME}-postgres
-    pull_policy: never
+    image: *postgres
     restart: "no"
     depends_on:
       db: {condition: service_healthy}
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:?}
-    volumes:
-      - ./backend/postgres/enable.sql:/enable.sql:ro
     command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", "db", "-U", "postgres", "-d", "curbwatch", "-f", "/enable.sql"]
   broker:
     image: rabbitmq:4-alpine
@@ -87,7 +80,6 @@ services:
       retries: 20
   init:
     <<: *app
-    build: {context: ., dockerfile: backend/Dockerfile}
     restart: "no"
     depends_on:
       extensions: {condition: service_completed_successfully}
@@ -117,7 +109,7 @@ services:
       retries: 5
   web:
     profiles: ["web"]
-    build: {context: ., dockerfile: web/Dockerfile}
+    image: ghcr.io/curbwatch-parking-monitor/curbwatch-web:${CURBWATCH_VERSION:-latest}
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped

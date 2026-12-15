@@ -1,6 +1,52 @@
 # Running CurbWatch on your server
 
-Use Docker Compose v2 or newer and Python 3 for one-time key generation. Run commands at the repository root. Give this stack a separate checkout from the legacy edition.
+Use Docker Compose v2 or newer and Python 3 for one-time key generation. Keep this stack separate from the legacy edition.
+
+## Deploy from GHCR
+
+The [image workflow](../.github/workflows/publish-images.yml) runs when a new version tag is pushed. It builds and starts all three Linux amd64 images together before pushing them to GitHub Container Registry. A tag such as `v1.2.3` publishes that exact version. The highest stable version also gets `latest`. Use a suffix such as `v1.2.3-rc.1` for prereleases. The tag name determines this at push time, before any GitHub Release metadata is needed. Older tags from before this workflow have no images.
+
+| Image under `ghcr.io/curbwatch-parking-monitor/` | Services |
+| --- | --- |
+| `curbwatch-api` | API, public site, migrations, MCP, workers and scheduler |
+| `curbwatch-web` | Web app and Nginx |
+| `curbwatch-postgres` | PostgreSQL, PostGIS, pg_partman and database setup scripts |
+
+The workflow uses the repository's `GITHUB_TOKEN`. [GHCR packages start private](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry). For private images, run `docker login ghcr.io -u YOUR_GITHUB_USERNAME` on the server and enter a classic token with `read:packages` from an account with access to all three. Public images allow anonymous pulls.
+
+### First install
+
+In an empty directory, choose `latest` or replace it with a published tag including the `v`. The API image includes the matching Compose file and key generator.
+
+~~~sh
+version=latest
+api=ghcr.io/curbwatch-parking-monitor/curbwatch-api:$version
+docker pull "$api"
+docker run --rm "$api" cat /compose.yaml > compose.yaml
+mkdir -p backend
+docker run --rm "$api" cat bootstrap.py > backend/bootstrap.py
+python3 backend/bootstrap.py
+printf 'CURBWATCH_VERSION=%s\n' "$version" >> .env
+docker compose --profile web up -d --wait
+curl -fsS http://127.0.0.1:8086/health/
+~~~
+
+Follow [server setup](#server-setup) before serving traffic. The standalone deployment needs only `compose.yaml` and your private `.env` after bootstrap. In a source checkout, use `docker compose -f compose.yaml` to select the published images explicitly. Otherwise Compose also loads [compose.override.yaml](../compose.override.yaml) for local builds.
+
+### Updates
+
+Back up the database and `.env` first. Keep the same Compose project name, volumes and credentials when switching from a checkout. Set `CURBWATCH_VERSION` in `.env` to the desired release tag or keep `latest` for the newest stable build. Run these commands from the standalone deployment directory.
+
+~~~sh
+docker compose --profile web pull
+docker compose --profile web up -d --pull never --wait
+~~~
+
+If a release changes the service definitions, refresh `compose.yaml` from that release before updating. Use the first install's `version`, `api` and `docker pull` commands, then run `docker run --rm "$api" cat /compose.yaml > compose.yaml.new && mv compose.yaml.new compose.yaml`. Keep your existing `.env`. Pinning an older image does not undo database migrations.
+
+## Build from source
+
+Run these commands at the repository root.
 
 ~~~sh
 python3 backend/bootstrap.py

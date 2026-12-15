@@ -68,8 +68,9 @@ class City(Refreshable):
     state = models.CharField(max_length=2, db_index=True)
     name = models.CharField(max_length=150)
     timezone = models.CharField(max_length=64)
-    coverage_start = models.DateField()
-    coverage_end = models.DateField()
+    # A monitoring-only issuer has no map publication or coverage dates.
+    coverage_start = models.DateField(null=True)
+    coverage_end = models.DateField(null=True)
     weeks = models.PositiveIntegerField()
     generated_at = models.DateTimeField()
     revision = models.CharField(max_length=64)

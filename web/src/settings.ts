@@ -60,7 +60,14 @@ export class Settings {
     "developer",
     "plans",
   ];
-  names = { ...places, [MONTGOMERY]: { ...places[MONTGOMERY], name: "Montgomery County, MD" } } as typeof places;
+  names: Record<string, { name: string }> = {
+    ...places,
+    [MONTGOMERY]: { name: "Montgomery County, MD" },
+  };
+  agencies: Record<string, CityInfo> = {};
+  get maryland() {
+    return this.code.startsWith("us-md-");
+  }
   locations = Object.entries(places);
   countyStates = states.filter((s) => !["AS", "GU", "MP", "PR", "VI"].includes(s));
   states = states;
@@ -155,15 +162,23 @@ export class Settings {
     );
   }
   async load() {
-    this.cities = (
-      await this.store.private<{ results: CityInfo[] }>("cities/")
-    ).results.filter((c) => c.ticket_checks && places[c.code]);
+    const { results } = await this.store.private<{ results: CityInfo[] }>("cities/");
+    this.agencies = {};
+    for (const city of results) {
+      if (city.code.startsWith("us-md-") && city.summary?.ticket_only) {
+        this.agencies[city.code] = city;
+        this.names[city.code] = { name: city.name };
+      }
+    }
+    this.cities = results.filter(
+      (c) => c.ticket_checks && (places[c.code] || this.agencies[c.code]),
+    );
     if (this.city.code === MONTGOMERY && this.cities.some((c) => c.code === MONTGOMERY)) {
       this.code = MONTGOMERY;
       this.state = "MD";
     } else if (!this.cities.some((c) => c.code === this.code)) {
       this.code = this.cities[0]?.code || SYR;
-      if (this.code === MONTGOMERY) this.state = "MD";
+      if (this.maryland) this.state = "MD";
     }
     this.vehicles = await this.store.pages<Enrolled>("vehicles/");
   }

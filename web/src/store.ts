@@ -85,7 +85,12 @@ export interface Enrolled {
   last_success: string | null;
   source_updated_at: string | null;
 }
-export type CityInfo = { code: string; name: string; ticket_checks: boolean };
+export type CityInfo = {
+  code: string;
+  name: string;
+  ticket_checks: boolean;
+  summary?: { ticket_only?: boolean; provider?: string; portal?: string };
+};
 export type AccountTicket = { vehicle: string; number: string; details: Ticket };
 export type Page<T> = { results: T[]; next: string | null };
 export type Inbox = {

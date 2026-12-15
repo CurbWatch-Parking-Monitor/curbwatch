@@ -18,7 +18,7 @@ class Command(BaseCommand):
         parser.add_argument("--if-empty", action="store_true")
 
     def handle(self, code, path, if_empty, **options):
-        if if_empty and City.objects.filter(pk=code).exists():
+        if if_empty and City.objects.filter(pk=code, coverage_end__isnull=False).exists():
             return
         try:
             with gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb") as source:

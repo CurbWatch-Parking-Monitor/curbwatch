@@ -12,6 +12,7 @@ from django.utils import timezone
 from core.activity import activity
 from core.models import Block, City, Ticket
 from core.providers import buffalo, montgomery, washington_dc
+from core.providers.ticket_agencies import TICKET_ONLY
 
 from .access import missing
 from .checks import accepting
@@ -36,7 +37,9 @@ def cities(*_):
     return {
         "results": [
             dict(**coverage(c), name=c.name, state=c.state, ticket_checks=accepting(c.pk))
-            for c in City.objects.defer("snapshot").order_by("code")
+            for c in City.objects.filter(coverage_end__isnull=False)
+            .defer("snapshot")
+            .order_by("code")
         ]
     }
 
@@ -50,7 +53,9 @@ def status(*_):
             dict(
                 city=c.pk, map_updated_at=c.last_success or c.generated_at, **provider_status(c.pk)
             )
-            for c in City.objects.defer("snapshot").order_by("code")
+            for c in City.objects.filter(coverage_end__isnull=False)
+            .defer("snapshot")
+            .order_by("code")
         ],
     }
 
@@ -131,6 +136,7 @@ def summary(access, args, *_):
         washington_dc.CODE,
         montgomery.CODE,
         buffalo.CODE,
+        *TICKET_ONLY,
     )
     for record in (
         Ticket.objects.filter(vehicle=vehicle).values_list("details", flat=True).iterator()

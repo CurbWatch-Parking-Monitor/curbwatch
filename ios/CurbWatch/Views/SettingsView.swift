@@ -290,6 +290,7 @@ private struct DataDetails: View {
                 Text("CurbWatch saves the GPS pin or block midpoint, start time and planned duration to your account. I’ve Left records your departure and clears the pin. If a connection drops, CurbWatch can retry while the app stays open. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
+                Text("Additional Maryland issuers require separate enrollment. The selected service, Baltimore City Open Data or the issuing agency’s Passport portal, receives your plate and registration state for hourly checks.")
                 Text("Saving a vehicle authorizes recurring checks in supported cities. CurbWatch sends your plate to the Syracuse ticket portal. BuffaloNYBillPay receives your plate and state for Buffalo checks. Montgomery County receives your plate and registration state when county monitoring is enabled. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
             }
             LegalLinks()

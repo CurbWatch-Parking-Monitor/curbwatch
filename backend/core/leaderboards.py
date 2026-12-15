@@ -237,6 +237,7 @@ def weekly_streets():
             SELECT c.code, c.name, r.starts_on, r.ends_on, r.label, r.tickets, r.ties, r.high, r.low
             FROM core_city c
             LEFT JOIN ranked r ON r.city_id=c.code AND (r.high <= 3 OR r.low <= 3)
+            WHERE c.coverage_end IS NOT NULL
             ORDER BY c.name, c.code, r.high
         """)
         cities = {}

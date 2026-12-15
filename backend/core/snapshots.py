@@ -191,7 +191,7 @@ def publish(code, prepared, lease=None):
     city = City.objects.select_for_update().defer("snapshot").filter(pk=code).first()
     if lease and (city is None or city.lease != lease):
         return False
-    if city:
+    if city and city.coverage_end is not None:
         require(values["coverage_end"] >= city.coverage_end, "Refusing older coverage")
         if city.revision == values["revision"]:
             # A feed correction outside the map window can change history only.

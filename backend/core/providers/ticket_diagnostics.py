@@ -10,11 +10,8 @@ import sentry_sdk
 from django.core.cache import cache
 
 from .syracuse_portal import PortalError
+from .ticket_agencies import BALTIMORE, PASSPORT
 
-# Remove a city after verifying a consenting driver's result against the source.
-AWAITING_VERIFICATION = {"DC", "NYC", "BUFFALO", "MONTGOMERY"}
-# Bump only when a changed parser needs a new positive sample.
-PARSER_VERSION = {"DC": 1, "NYC": 1, "BUFFALO": 1, "MONTGOMERY": 1}
 # Keep the shared worker context limited to a signal code. Never pass
 # vehicle identifiers or account details to a parser.
 REVIEW_CITIES = {
@@ -22,7 +19,13 @@ REVIEW_CITIES = {
     "NYC": "us-ny-new-york-city",
     "BUFFALO": "us-ny-buffalo",
     "MONTGOMERY": "us-md-montgomery-county",
+    "BALTIMORE": BALTIMORE,
+    **{agency.signal: code for code, agency in PASSPORT.items()},
 }
+# Remove a city from this set after verifying a consenting driver's result.
+AWAITING_VERIFICATION = set(REVIEW_CITIES)
+# Bump only when a changed parser needs a new positive sample.
+PARSER_VERSION = dict.fromkeys(REVIEW_CITIES, 1)
 _review_signal = ContextVar("ticket_review_signal", default=None)
 SIGNALS = {
     "TICKET_PARSE_SUCCESS": (

@@ -201,6 +201,8 @@ One Celery Beat scheduler queues a scan every minute. Due records have a claim I
 | --- | --- |
 | SYNC_PUBLIC | The imports worker fetches public records at 03:00 in each registered city’s time zone. Retries can start until 06:00. A missed window waits for the next night. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
 | ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. Buffalo, Montgomery County, Syracuse and DC checks run about hourly. NYC uses publication updates. New and changed tickets produce private in-app notifications. |
+| ENABLE_BALTIMORE_CHECKS | Defaults to true. Allow enrollment and hourly checks against Baltimore City Finance when ENABLE_CHECKS is true. |
+| PASSPORT_ENABLED_CITIES | Empty by default. Comma-separated approved issuer codes from the [Maryland directory](../docs/maryland-coverage.csv). No wildcards. |
 | ENABLE_MONTGOMERY_CHECKS | Defaults to true. Allow [Montgomery County](#montgomery-county-maryland) checks and enrollment while ENABLE_CHECKS is true. |
 | ENABLE_DC_CHECKS | Allow DC enrollment and recurring checks when ENABLE_CHECKS is true. The checks worker needs its provider credential. |
 | ENABLE_NYC_CHECKS | Allow NYC enrollment and recurring checks when ENABLE_CHECKS is true. |
@@ -374,6 +376,20 @@ The [county parking portal](https://wmq.etimspayments.com/pbw/include/montgomery
 The worker saves all verified rows from the initial county response in batches of 500. Repeated results update history by ticket number. A partial range or multiple-page indicator stops the import and preserves the previous check while the county paging format awaits verification. The account API serves 50 saved tickets per page. The [county integration test](core/tests/test_montgomery.py) exercises 1,001 synthetic tickets across 21 account pages, including a repeat and an incomplete response.
 
 With `SENTRY_DSN` configured, include `MONTGOMERY_TICKET_PARSE_SUCCESS` (info), `MONTGOMERY_TICKET_PARSE_FAILED` and `MONTGOMERY_UNEXPECTED_RESPONSE` (error) in the team’s Sentry alert rules. Use [Ticket parser verification](#ticket-parser-verification) to locate the first matching case locally within 24 hours. A registration alone generates no signal.
+
+## Additional Maryland ticket monitoring
+
+The init container runs `python manage.py install_ticket_agencies` after migrations. It registers configured issuers without calling them or creating maps. Recreate the Compose services, including init, when changing these settings. Turning an issuer off stops new enrollment and scheduled checks while preserving history. No existing garage plate is automatically added to these issuers. Each subscription requires separate authorization in Ticket monitoring.
+
+[Baltimore City Finance](https://services1.arcgis.com/UWYHeuuJISiGmgXx/arcgis/rest/services/Finance_Parking_Fines/FeatureServer/0) includes parking, traffic and automated enforcement. The connector filters supported parking codes on the server, uses an exact registration match and verifies the returned count and page order before saving. A successful hourly check reflects the published dataset. Upload delays and redactions are possible. Verify the balance on the [city portal](https://pay.baltimorecity.gov/parkingfines/).
+
+### Passport RMC
+
+[Passport’s terms](https://www.passportinc.com/policies/terms-of-use/) restrict automated extraction. Enable an agency only under an agreement covering the integration and its frequency. For example, if both issuers have approved recurring access, the setting is `PASSPORT_ENABLED_CITIES=us-md-prince-georges-county,us-md-frederick`. The [issuer registry](core/providers/ticket_agencies.py) fixes each HTTPS origin. The connector verifies the operator against the captured ID where available, resolves the state on that tenant, and sends the enrolled plate only to that origin. It never reuses browser cookies.
+
+The supplied captures show only a specific no-match envelope inside HTTP 200. Operator and state discovery need validation against an approved session. The positive parser is provisional. Its synthetic tests require matching registration and operator, an independent count, unique numbers, dates and explicit cent amounts. An unfamiliar positive, partial list, redirect or ambiguous empty response fails the check. History and last success are preserved. Do not infer payment from a missing record.
+
+For the first positive or a changed format, check the count-only parser signals and the 24-hour staff review filter. A local candidate requires a matching registration. Obtain the driver’s permission before comparing results, retain only redacted test fixtures and adjust the parser version after a change. Never commit HAR files, cookies or identifying ticket data.
 
 ## Buffalo
 

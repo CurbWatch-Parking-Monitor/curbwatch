@@ -79,7 +79,9 @@ class WeeklyStreets(Public, APIView):
 class Snapshot(Public, APIView):
     @extend_schema(responses={200: OpenApiTypes.OBJECT, 304: None})
     def get(self, request, code):
-        city = get_object_or_404(City.objects.only("revision", "snapshot"), pk=code)
+        city = get_object_or_404(
+            City.objects.only("revision", "snapshot"), pk=code, coverage_end__isnull=False
+        )
         tag = f'"{city.revision}"'
         if tag in parse_etags(request.headers.get("If-None-Match", "")):
             return HttpResponseNotModified(headers={"ETag": tag})

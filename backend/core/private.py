@@ -33,6 +33,7 @@ from .providers import (
     nyc_finance,
     washington_dc,
 )
+from .providers.ticket_agencies import TICKET_ONLY
 from .public import Coordinates, Timestamp
 
 
@@ -54,7 +55,9 @@ class ParkingDisplay(serializers.Serializer):
 class StayData(Coordinates, serializers.ModelSerializer):
     start = Timestamp()
     hours = serializers.IntegerField(min_value=1, max_value=24)
-    city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
+    city = serializers.PrimaryKeyRelatedField(
+        queryset=City.objects.filter(coverage_end__isnull=False).only("code")
+    )
     consent = ExplicitConsent(write_only=True)
     left_at = Timestamp(required=False, allow_null=True)
     display = ParkingDisplay(required=False)
@@ -230,7 +233,7 @@ class VehicleData(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"plate": "Check the registration state and plate."}
                 )
-        elif data["city"].pk == montgomery.CODE and (
+        elif data["city"].pk in (montgomery.CODE, *TICKET_ONLY) and (
             data["state"] not in montgomery_portal.STATES
             or not montgomery_portal.valid_plate(data["plate"])
         ):

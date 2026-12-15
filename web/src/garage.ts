@@ -156,6 +156,8 @@ export class Garage {
   stream?: MediaStream;
   reader?: ReturnType<typeof import("./reader.js").createPlateReader>;
   scanning = false;
+  private scanMethod: "camera" | "photo" = "camera";
+  private scanned = "";
   scanMessage = "";
   candidates: string[] = [];
   version = 0;
@@ -214,6 +216,7 @@ export class Garage {
     this.unfocus.emit();
   }
   detail(c: Car, enrolled?: Enrolled) {
+    this.store.events.record("ticket_history_viewed", {entry:"garage"});
     this.page = "detail";
     this.justEnrolled = enrolled;
     this.current = c.plate;
@@ -224,6 +227,8 @@ export class Garage {
     this.error = "";
   }
   addPage() {
+    this.scanned = "";
+    this.store.events.record("vehicle_add_started",{entry:"garage"});
     this.license = "PAS";
     this.plate = "";
     this.name = "";
@@ -255,6 +260,14 @@ export class Garage {
     this.error = "";
     try {
       if (!owner) throw Error("Sign in to continue.");
+      this.store.events.record("registration_entered", {
+        method: this.scanned ? this.scanMethod : "typed",
+        correction: !this.scanned
+          ? "not_applicable"
+          : this.scanned === plate
+            ? "unchanged"
+            : "edited",
+      });
       const { saved, registrations } = await this.store.enroll({
         plate, state, license_type, name: this.name.trim(), tickets: [],
         added: Date.now(), checked: 0, success: 0,
@@ -310,6 +323,9 @@ export class Garage {
       (c) => !auto || Date.now() - c.checked >= (c.success ? hr : 60_000),
     );
     if (!cars.length) return;
+    const start = performance.now();
+    const target = one ? "registration" : "garage";
+    let failed = false;
     this.busy = true;
     this.error = "";
     const generation = this.store.generation;
@@ -319,12 +335,27 @@ export class Garage {
         if (this.destroyed || generation !== this.store.generation) return;
         const next = { ...c };
         await this.readHistory(next, registrations);
+        failed ||= !!next.error;
         if (this.destroyed || generation !== this.store.generation) return;
         await this.store.garage(c.plate, next, c);
       }
     } catch (e) {
+      failed = true;
       this.error = message(e);
     } finally {
+      if (!auto && !this.destroyed && generation === this.store.generation) {
+        const result = failed
+          ? navigator.onLine
+            ? "failed"
+            : "offline"
+          : "accepted";
+        this.store.events.record("refresh_requested", { target, result });
+        this.store.events.operation(
+          "garage_sync",
+          start,
+          failed ? result : "success",
+        );
+      }
       this.busy = false;
     }
   }
@@ -356,7 +387,12 @@ export class Garage {
       this.busy = false;
     }
   }
-  stop() {
+  stop(result = "cancelled") {
+    if (this.scanning && !this.destroyed)
+      this.store.events.record("plate_scan_finished", {
+        method: this.scanMethod,
+        result,
+      });
     this.version++;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = undefined;
@@ -365,11 +401,14 @@ export class Garage {
     this.scanning = false;
   }
   selectPlate(text: string) {
+    this.scanned = normalizePlate(text);
     this.plate = text;
     this.stop();
   }
   async scan(file?: File) {
     this.stop();
+    this.scanMethod = file ? "photo" : "camera";
+    this.scanned = "";
     const v = this.version;
     this.scanning = true;
     this.error = "";
@@ -408,13 +447,13 @@ export class Garage {
           : candidates.filter((t) => prior.includes(t));
         prior = candidates;
         if (this.candidates.length) {
-          this.stop();
+          this.stop("recognized");
           return;
         }
         if (file) {
           this.error =
             "No clear plate found. Try a closer photo or enter it manually.";
-          this.stop();
+          this.stop("no_match");
         }
       };
       if (file) {
@@ -423,14 +462,34 @@ export class Garage {
         image.close();
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
-        audio: false,
-      });
+      const prompt = await navigator.permissions
+        ?.query({ name: "camera" as PermissionName })
+        .then((s) => s.state === "prompt")
+        .catch(() => false);
+      if (v !== this.version) return;
+      const stream = await navigator.mediaDevices
+        .getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        })
+        .catch((error) => {
+          if (prompt && v === this.version)
+            this.store.events.record("permission_result", {
+              permission: "camera",
+              result:
+                error.name === "NotAllowedError" ? "denied" : "unavailable",
+            });
+          throw error;
+        });
       if (this.version !== v) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
+      if (prompt)
+        this.store.events.record("permission_result", {
+          permission: "camera",
+          result: "granted",
+        });
       this.stream = stream;
       const video = this.video!.nativeElement;
       video.srcObject = stream;
@@ -441,7 +500,7 @@ export class Garage {
       }
     } catch {
       if (this.version === v) {
-        this.stop();
+        this.stop("failed");
         this.error =
           "Scanner unavailable. Check your camera permission and connection or enter the plate.";
       }

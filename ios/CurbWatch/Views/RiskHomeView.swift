@@ -196,12 +196,13 @@ struct RiskHomeView: View {
         .onChange(of: NotificationPresenter.shared.destination, initial: true) { _, target in
             guard let target else { return }
             NotificationPresenter.shared.destination = nil
+            Analytics.shared.alert()
             if showsSettings { setSettingsPresented(false) }
             panel.size = .full
             if case .ticket(let ref) = target, model.garage.ticket(ref) != nil {
-                panel.showVehicles(.ticket(ref))
+                panel.showVehicles(.ticket(ref), fromAlert: true)
             } else {
-                panel.showVehicles(.list)
+                panel.showVehicles(.list, fromAlert: true)
                 checkVehiclesIfStale()
             }
         }

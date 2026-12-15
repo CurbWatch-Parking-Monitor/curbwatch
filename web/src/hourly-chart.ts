@@ -1,4 +1,5 @@
-import { Component, Input, SimpleChanges } from "@angular/core";
+import { Component, Input, SimpleChanges, inject } from "@angular/core";
+import { Store } from "./store";
 import { Block, City, days, hour } from "./risk.ts";
 
 type Selection = { anchor: number; focus: number };
@@ -124,6 +125,7 @@ export class HourlyChart {
   finish(event: PointerEvent) {
     if (this.drag?.pointerId !== event.pointerId) return;
     this.selected = { anchor: this.drag.anchor, focus: this.hourAt(event) };
+    this.report();
     this.drag = undefined;
   }
 
@@ -155,5 +157,12 @@ export class HourlyChart {
     event.preventDefault();
     next = event.shiftKey ? Math.max(0, Math.min(23, next)) : (next + 24) % 24;
     this.selected = { anchor: event.shiftKey ? anchor : next, focus: next };
+    this.report();
+  }
+  private events = inject(Store).events;
+  private report() {
+    this.events.record("history_explored", {
+      mode: this.selected?.anchor === this.selected?.focus ? "hour" : "range",
+    });
   }
 }

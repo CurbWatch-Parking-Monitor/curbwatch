@@ -12,6 +12,7 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from . import plate_limits
+from .analytics import prune_events
 from .archive import synchronize
 from .delivery import flush_deliveries, queue_event
 from .developer import checks as manual
@@ -73,6 +74,7 @@ def dispatch(self):
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
     friends.expire(now)
+    prune_events(now)
     buddy.expire(now)
     manual.maintain(now)
     imports = checks = 0

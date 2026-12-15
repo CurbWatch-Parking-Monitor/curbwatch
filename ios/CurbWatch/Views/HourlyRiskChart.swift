@@ -205,6 +205,7 @@ private struct HourRuler: View {
                         endSlide()
                     })
                     .onTapGesture { location in
+                        Analytics.shared.record("history_explored", ["mode": "hour"])
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.12)) {
                             select(metrics.time(atX: location.x))
                         }
@@ -227,6 +228,7 @@ private struct HourRuler: View {
     }
 
     private func endSlide() {
+        if isScrubbing { Analytics.shared.record("history_explored", ["mode": "hour"]) }
         isScrubbing = false
         if selected == nowHour { selected = nil }
         withAnimation(.smooth(duration: 0.45)) { lensAmount = 0 }

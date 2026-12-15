@@ -6,6 +6,8 @@ import { extname } from "node:path";
 import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { BUFFALO, DC, MONTGOMERY, NYC, places, SYR } from "../src/risk.ts";
+import { validateBatch } from "./events-schema.mjs";
+const observed = new Set();
 let historyReads = 0;
 let testingCounty = false;
 let repeatPage = true;
@@ -212,6 +214,15 @@ const server = createServer(async (req, res) => {
       return res.end(
         JSON.stringify({ results: [...history.values()], next: null }),
       );
+    }
+    if (path === "/api/v1/web/analytics/events/") {
+      assert.equal(req.method, "POST");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const batch = JSON.parse(body);
+      validateBatch(batch);
+      for (const event of batch.events) observed.add(event.event_name);
+      return res.end(JSON.stringify({accepted: batch.events.length, duplicates: 0}));
     }
     if (path === "/api/v1/web/profile/api-key/")
       return res.end(
@@ -1338,6 +1349,10 @@ try {
   await ctx.clearCookies();
   await click("Notifications");
   await locked();
+  if (!process.env.PWA_URL) {
+    for (const name of ["session_started", "activity_viewed", "vehicles_opened", "parking_choice"])
+      assert.ok(observed.has(name), "missing observation " + name);
+  }
   console.log("Browser checks passed for " + url);
 
   assert.deepEqual(errors, []);

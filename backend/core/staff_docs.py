@@ -7,7 +7,7 @@ from django.contrib import admin
 from django.contrib.staticfiles.storage import staticfiles_storage
 from django.http import FileResponse, JsonResponse
 from django.shortcuts import render
-from django.urls import path
+from django.urls import path, reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from drf_spectacular.generators import EndpointEnumerator, SchemaGenerator
@@ -15,7 +15,7 @@ from drf_spectacular.views import SpectacularAPIView
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAdminUser
 
-from . import web
+from . import analytics_catalog, web
 from .accounts import WEB_COOKIE
 
 
@@ -110,7 +110,7 @@ def _browser_operation(route, method, callback, paths):
             {
                 "in": "header",
                 "name": "X-CurbWatch-Owner",
-                "required": route.startswith("friends/"),
+                "required": route.startswith(("friends/", "analytics/")),
                 "schema": {"type": "integer"},
                 "description": "Signed-in account ID for cross-tab checks.",
             }
@@ -186,12 +186,17 @@ def app_schema():
         route = url.removeprefix("/api/v1/web/")
         paths.setdefault(url, {})[method] = _browser_operation(route, method, callback, paths)
     spec["paths"] = paths
+    spec["x-curbwatch-analytics"] = analytics_catalog.catalog()
+    spec["info"]["description"] += (
+        f"\n\n[Analytics events]({reverse('staff-analytics')}) lists the supported client "
+        "payloads and the outcomes Django can derive."
+    )
     return spec
 
 
 @require_safe
-def reference(request):
-    response = render(request, "developer/private_reference.html")
+def reference(request, *, analytics=False):
+    response = render(request, "developer/private_reference.html", {"analytics": analytics})
     response["Referrer-Policy"] = "no-referrer"
     response["Content-Security-Policy"] = (
         "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -212,10 +217,20 @@ def bundle(request):
 
 @never_cache
 @require_safe
-def schema(request):
+def schema(request, *, analytics=False):
     if not admin.site.has_permission(request):
         return JsonResponse({"detail": "Staff sign-in required."}, status=403)
+    if analytics:
+        return JsonResponse(analytics_catalog.reference())
     return JsonResponse(app_schema())
+
+
+@never_cache
+@require_safe
+def analytics_schema(request):
+    if not admin.site.has_permission(request):
+        return JsonResponse({"detail": "Staff sign-in required."}, status=403)
+    return JsonResponse(analytics_catalog.client_schema(), content_type="application/schema+json")
 
 
 # Preserve native clients' JSON/YAML content negotiation on single-host installs.
@@ -229,4 +244,9 @@ urlpatterns = [
     path("", admin.site.admin_view(reference), name="staff-api-docs"),
     path("scalar.js", admin.site.admin_view(bundle), name="staff-scalar"),
     path("openapi.json", schema, name="staff-openapi"),
+    path(
+        "analytics/", admin.site.admin_view(reference), {"analytics": True}, name="staff-analytics"
+    ),
+    path("analytics/openapi.json", schema, {"analytics": True}, name="staff-analytics-openapi"),
+    path("analytics-events-v1.schema.json", analytics_schema, name="staff-analytics-schema"),
 ]

@@ -166,7 +166,7 @@
               <ng-container *ngTemplateOutlet="picker" />
               <button
                 class="more"
-                (click)="size === 'full' ? (week = !week) : resize('full')"
+                (click)="size === 'full' ? toggleHistory() : resize('full')"
               >
                 {{ week ? "This block by weekday" : "Today, hour by hour" }}
                 <span
@@ -443,6 +443,8 @@
                 "
                 (focus)="resize('full')"
                 [(ngModel)]="search"
+                (change)="searchDone()"
+                (keydown.enter)="searchDone()"
               />
               @if (!search) {
                 <ng-container *ngTemplateOutlet="cityList" />
@@ -578,7 +580,7 @@
         <h3>Parking for</h3>
         <div class="segmented">
           @for (h of durations; track h) {
-            <button [attr.aria-pressed]="hours === h" (click)="hours = h">
+            <button [attr.aria-pressed]="hours === h" (click)="duration(h)">
               {{ h }} hr
             </button>
           }
@@ -618,7 +620,7 @@
                 [attr.aria-label]="d + ' ' + hour(h)"
                 [class.chosen]="slot === idx"
                 [style.--value]="shade(idx)"
-                (click)="pickSlot(idx)"
+                (click)="pickSlot(idx); store.events.record('history_explored',{mode:'hour'})"
               ></button>
             }
           </div>

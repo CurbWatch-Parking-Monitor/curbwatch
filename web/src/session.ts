@@ -132,16 +132,32 @@ export class Session {
       "change",
       (event) => (this.dark = event.matches),
     );
-    navigator.serviceWorker?.addEventListener("message", ({ data }) => {
+    const initialAccount = this.store.restore();
+    navigator.serviceWorker?.addEventListener("message", async ({ data }) => {
       if (data?.page !== "vehicles" && data?.page !== "parked") return;
       const inbox = data.page === "vehicles";
+      // On a cold launch wait for the existing cookie check, never a future login.
+      if (this.checking) await initialAccount;
+      if (this.store.user) {
+        if (inbox) this.store.events.alert("web_push");
+        else if (
+          !data.local ||
+          this.store.current?.owner === this.store.user.id
+        ) {
+          this.store.events.reminder(
+            data.kind,
+            "opened",
+            data.local ? "local" : "web_push",
+          );
+        }
+      }
       if (!this.app?.city) {
         // A notification can arrive while the driver is still logging in.
         history.replaceState(null, "", inbox ? "#settings/inbox" : "#parked");
       } else if (inbox) this.app.configure("inbox");
       else this.app.go("parked");
     });
-    await this.store.restore();
+    await initialAccount;
     this.checking = false;
   }
 

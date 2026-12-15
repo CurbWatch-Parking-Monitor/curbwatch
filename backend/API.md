@@ -2,6 +2,19 @@
 
 Base path `/api/v1/`. Keep trailing slashes. Use JSON request bodies and HTTPS. List responses contain count, next, previous and results, with up to 50 items per page. Sign in with an active Django staff account to open the [private Scalar reference](https://admin.curbwatch.io/admin/api-docs/) or its [OpenAPI JSON](https://admin.curbwatch.io/admin/api-docs/openapi.json). The reference covers native and browser routes. The admin session grants access to documentation only.
 
+## Analytics events
+
+In the staff Scalar reference, open [Analytics events](https://admin.curbwatch.io/admin/api-docs/analytics/) to browse the v1 names, triggers, client fields and backend sources. The [client JSON Schema](https://admin.curbwatch.io/admin/api-docs/analytics-events-v1.schema.json) defines the strict client payloads. Both OpenAPI downloads include the same machine-readable `x-curbwatch-analytics` catalog. These are staff-only documentation endpoints. The apps submit the 25 client event types through two authenticated endpoints.
+
+| POST route | Credentials and surface |
+| --- | --- |
+| `/api/v1/analytics/events/` | Native bearer token, `ios` |
+| `/api/v1/web/analytics/events/` | Browser session cookie, `X-CSRFToken` and `X-CurbWatch-Owner` with the current numeric account ID, `web` or `pwa` |
+
+Send a single schema-valid JSON object or `{"events":[...]}` with 1–25 events, up to 32 KiB. Send one surface per batch. Keep the same random event and session UUIDs, sequence number and UTC minute for retries. A successful response reports accepted and duplicate counts. Staff activity is excluded. A bad event rejects the entire batch with a zero-based `index`. Drop only that event on a validation error or conflict. Stop on 401 or 403 and back off on 429 or temporary failures. The server accepts new events from the last seven days through five minutes ahead of its clock, subject to account age. It schedules deletion after 90 days.
+
+Use ordinary app requests for parking saves, enrollments and notification reads. Django can derive those outcomes. The [analytics plan](../docs/analytics-plan.md) separates them from device observations such as scan corrections, reminders opened and comparisons between blocks.
+
 ## Browser sessions
 
 The Angular client uses the separate same-origin `/api/v1/web/` namespace. The native-only schema at `/api/schema/` on single-host installations also requires a staff session. Native tokens only work on the bearer routes. The two clients share account records, expiry and password revocation.

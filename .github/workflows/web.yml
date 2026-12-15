@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['web/**', 'backend/seeds/montgomery-county.json.gz', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'docs/analytics/events-v1.schema.json', 'backend/seeds/montgomery-county.json.gz', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
   pull_request:
-    paths: ['web/**', 'backend/seeds/montgomery-county.json.gz', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'docs/analytics/events-v1.schema.json', 'backend/seeds/montgomery-county.json.gz', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
 permissions:
   contents: read
 jobs:

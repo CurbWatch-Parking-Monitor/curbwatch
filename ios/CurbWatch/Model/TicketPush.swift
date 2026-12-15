@@ -38,7 +38,9 @@ final class TicketPush {
         switch await center.notificationSettings().authorizationStatus {
         case .authorized, .provisional, .ephemeral: return true
         case .notDetermined where prompt:
-            return try await center.requestAuthorization(options: [.alert, .sound])
+            let granted = try await center.requestAuthorization(options: [.alert, .sound])
+            Analytics.shared.record("permission_result", ["permission": "notifications", "result": granted ? "granted" : "denied"])
+            return granted
         default: return false
         }
     }
@@ -68,6 +70,7 @@ final class TicketPush {
     func update(_ enable: Bool, prompt: Bool = true) async {
         guard let session else { return }
         timeout?.cancel()
+        if prompt, enabled != enable { Analytics.shared.preference("ticket_push", enable) }
         enabled = enable
         removalPending = !enable
         testMessage = nil

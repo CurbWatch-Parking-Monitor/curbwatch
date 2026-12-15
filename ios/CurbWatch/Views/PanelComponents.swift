@@ -572,7 +572,10 @@ struct StayDurationPicker: View {
     @Binding var hours: Int
 
     var body: some View {
-        PanelTimePicker(values: RiskModel.stayOptions, selection: $hours) { $0.hoursText }
+        PanelTimePicker(values: RiskModel.stayOptions, selection: Binding(get: { hours }, set: { value in
+            if value != hours { Analytics.shared.record("duration_selected", ["hours": value]) }
+            hours = value
+        })) { $0.hoursText }
     }
 }
 

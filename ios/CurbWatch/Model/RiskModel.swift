@@ -67,6 +67,8 @@ final class RiskModel {
     @ObservationIgnored private var snapshotTask: Task<AccountStorage, Error>?
 
     func clearAccount() {
+        checkingCoverage = false
+        selectingGPS = false
         snapshotTask?.cancel()
         snapshotTask = nil
         generation = UUID()
@@ -221,6 +223,38 @@ final class RiskModel {
     @ObservationIgnored private var queriedAt = Date.distantPast
     @ObservationIgnored private var download: Task<Void, Never>?
 
+    @ObservationIgnored private var checkingCoverage = false
+    @ObservationIgnored private var selectingGPS = false
+    var observedCity: String { Analytics.city(online || inspectingMap ? displayedCityCode : nil) }
+
+    private func coverage(_ result: String) {
+        guard checkingCoverage else { return }
+        checkingCoverage = false
+        let city = result == "covered" ? observedCity : "undisclosed"
+        Analytics.shared.record("coverage_checked", ["city": city, "result": result])
+    }
+
+    private func level(_ block: StreetBlock, hours: Int) -> String {
+        guard let city, let clock,
+              let result = city.activity(for: block, in: clock.window(startingAt: now, hours: hours))
+        else { return block.weekdays == nil ? "insufficient_data" : "weekday" }
+        switch result.level {
+        case .low: return "low"
+        case .moderate: return "moderate"
+        case .high: return "high"
+        }
+    }
+
+    func viewed(_ block: StreetBlock) {
+        guard focusedBlock?.id == block.id else { return }
+        if selectingGPS && isFollowingLocation {
+            selectingGPS = false
+            Analytics.shared.record("street_selected", ["city": observedCity, "method": "gps"])
+        }
+        Analytics.shared.view(city: observedCity, hours: stayHours, key: block.key ?? String(block.id),
+                              level: level(block, hours: stayHours), online: online && !inspectingMap)
+    }
+
     func suspendNearby() {
         guard online else { return }
         online = false
@@ -232,7 +266,11 @@ final class RiskModel {
     func useNearby(_ enabled: Bool, persist: Bool = true) {
         guard online != enabled else { return }
         if persist {
-            savePreferences(DriverPreferences(nearby: enabled)) { self.useNearby(enabled, persist: false) }
+            savePreferences(DriverPreferences(nearby: enabled)) {
+                self.checkingCoverage = enabled
+                self.selectingGPS = enabled
+                self.useNearby(enabled, persist: false)
+            }
             return
         }
         inspection = nil
@@ -263,6 +301,7 @@ final class RiskModel {
     }
 
     func retryNearby() {
+        checkingCoverage = true
         queryCenter = nil
         if let fix = location.location { locationChanged(fix) }
     }
@@ -270,7 +309,11 @@ final class RiskModel {
     private func fetchNearby(_ fix: CLLocation) {
         guard online, location.authorization == .allowed, fix.horizontalAccuracy >= 0 else { return }
         if let queryCenter, queryCenter.distance(from: fix) < 400,
-           Date.now.timeIntervalSince(queriedAt) < (didFailToLoad ? 30 : 900) { return }
+           Date.now.timeIntervalSince(queriedAt) < (didFailToLoad ? 30 : 900) {
+            if city != nil { coverage("covered") }
+            else if noCoverage { coverage("unsupported") }
+            return
+        }
         queryCenter = fix
         queriedAt = .now
         download?.cancel()
@@ -278,11 +321,14 @@ final class RiskModel {
         // atomically, so the panel never flashes a block prompt between responses.
         let point = MobileAPI.Radius(fix.coordinate.latitude, fix.coordinate.longitude)
         download = Task {
+            let started = Date.now
             do {
                 let (map, code, clipped) = try await MobileAPI.shared.nearby(point)
                 guard !Task.isCancelled, online, location.authorization == .allowed else { return }
                 replaceMap(map, code: code)
                 noCoverage = map == nil
+                if checkingCoverage { Analytics.shared.operation("map_load", since: started, result: "success") }
+                coverage(noCoverage ? "unsupported" : "covered")
                 truncated = clipped
                 if let map, code == "us-ny-syracuse" { ticketLocator = TicketLocator(city: map) }
                 if let current = location.location {
@@ -290,7 +336,12 @@ final class RiskModel {
                 }
                 if parkedBlock != nil { await parking.refreshAlerts { self.parkingReminders() } }
             } catch {
-                if !Task.isCancelled { didFailToLoad = true }
+                if !Task.isCancelled {
+                    didFailToLoad = true
+                    let offline = (error as? URLError)?.code == .notConnectedToInternet
+                    if checkingCoverage { Analytics.shared.operation("map_load", since: started, result: offline ? "offline" : "failed") }
+                    coverage(offline ? "offline" : "unavailable")
+                }
             }
         }
     }
@@ -513,34 +564,44 @@ final class RiskModel {
         guard var session = parking.session else { return }
         now = .now
         session.start = now
-        startParking(session)
+        startParking(session, restart: true)
     }
 
     func extendParking() {
         guard var stay = parking.active else { return }
         stay.hours = min(stay.hours + 1, ParkingSession.maxHours)
-        parking.submit(stay) { [weak self] in self?.scheduleParkingReminders() }
+        parking.submit(stay) { [weak self] in
+            Analytics.shared.followUp("extend")
+            self?.scheduleParkingReminders()
+        }
     }
 
     func leaveParking() {
         guard var stay = parking.active else { return }
         stay.current = false
         stay.left_at = Date.now.ISO8601Format()
-        parking.submit(stay)
+        parking.submit(stay) { Analytics.shared.followUp("depart") }
     }
 
     func setParkingReminders(_ on: Bool, lead: ParkingReminders.Lead? = nil) {
         savePreferences(DriverPreferences(remind: on, lead: lead?.rawValue)) {
+            if self.parking.remindersOn != on { Analytics.shared.preference("reminders", on) }
             self.parking.setRemindersOn(on, lead: lead)
             if on { self.scheduleParkingReminders() }
         }
     }
 
-    private func startParking(_ session: ParkingSession) {
+    private func startParking(_ session: ParkingSession, restart: Bool = false) {
         let city = parking.active?.city ?? displayedCityCode ?? "us-ny-syracuse"
         var stay = AccountStay(session, city: city, street: parkedBlock?.streetName ?? focusedBlock?.streetName)
         stay.replaces = parking.active?.client_id
-        parking.submit(stay) { [weak self] in self?.scheduleParkingReminders() }
+        let rating = (restart ? parkedBlock : focusedBlock).map { level($0, hours: session.hours) } ?? "unknown"
+        let origin = observedCity
+        parking.submit(stay) { [weak self] in
+            Analytics.shared.choice(city: origin, hours: session.hours, key: session.blockKey ?? String(session.blockID),
+                                    level: rating, restart: restart)
+            self?.scheduleParkingReminders()
+        }
     }
 
     private func scheduleParkingReminders() {
@@ -557,6 +618,8 @@ final class RiskModel {
     // MARK: - Actions
 
     func requestLocation() {
+        checkingCoverage = true
+        selectingGPS = true
         location.start()
     }
 
@@ -567,8 +630,10 @@ final class RiskModel {
         select(block)
     }
 
-    func select(_ block: StreetBlock) {
+    func select(_ block: StreetBlock, method: String = "map") {
         guard let city, city.blocks.indices.contains(block.id), city.blocks[block.id] == block else { return }
+        selectingGPS = false
+        Analytics.shared.record("street_selected", ["city": observedCity, "method": method])
         searchedAddress = nil
         if !inspectingMap, localCandidates.contains(where: { $0.block == block && $0.distance <= 120 }) {
             blockMemory = BlockMemory(block, confirmed: true)
@@ -587,10 +652,10 @@ final class RiskModel {
             return $0.streetName == block.streetName && $0.number == block.number
         }) {
             inspection = nil
-            select(local)
+            select(local, method: "search")
         } else {
             inspection = (preview.code, preview.map)
-            select(block)
+            select(block, method: "search")
         }
     }
 
@@ -604,6 +669,7 @@ final class RiskModel {
                   address.matches($0.block.streetName)
               }) else { return }
         inspection = (code, map)
+        Analytics.shared.record("street_selected", ["city": observedCity, "method": "search"])
         manualBlockID = candidate.block.id
     }
 
@@ -626,7 +692,7 @@ final class RiskModel {
         inspection = nil
         manualBlockID = nil
         manualAnchor = nil
-        if location.authorization != .denied { location.start() }
+        if location.authorization != .denied { requestLocation() }
     }
 
     func exploreBusiestBlock() {
@@ -641,6 +707,7 @@ final class RiskModel {
             fetchNearby(current)
         }
         updateCandidates(current)
+        if !online && locationMap != nil { coverage(localCandidates.isEmpty ? "unsupported" : "covered") }
         if let manualAnchor, (0...Self.maxTrustedAccuracy).contains(current.horizontalAccuracy),
            current.distance(from: manualAnchor) > 250 + current.horizontalAccuracy {
             inspection = nil

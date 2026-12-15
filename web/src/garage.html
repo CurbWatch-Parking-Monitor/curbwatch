@@ -147,7 +147,7 @@
     @for (t of c.tickets; track t.ticket_number) {
       <button
         class="row ticket-row"
-        (click)="ticket = t; page = 'ticket'; expand.emit()"
+        (click)="ticket = t; page = 'ticket'; expand.emit(); store.events.ticket()"
       >
         <span>
           {{ t.description }}

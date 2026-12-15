@@ -56,7 +56,12 @@ struct AccountRoot: View {
             transaction.disablesAnimations = true
         }
         .task(id: phase) {
-            if phase == .active { await resumeAccount() }
+            if phase == .active {
+                Analytics.shared.foreground()
+                await resumeAccount()
+            } else if phase == .background {
+                Analytics.shared.background()
+            }
         }
         .task(id: account.expiresAt) {
             guard let expiry = account.expiresAt else { return }

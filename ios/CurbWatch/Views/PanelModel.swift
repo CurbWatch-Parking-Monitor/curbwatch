@@ -242,6 +242,7 @@ final class PanelModel {
             }
             return
         }
+        if next == .vehicles { Analytics.shared.record("vehicles_opened", ["entry": "navigation"]) }
         move = next.rawValue > section.rawValue ? .down : .up
         section = next
     }
@@ -345,6 +346,7 @@ final class PanelModel {
     /// then slides the form in from the trailing edge at every starting height.
     func openAddForm() {
         size = .full
+        Analytics.shared.record("vehicle_add_started", ["entry": "garage"])
         showVehicles(.add(VehicleDraft()))
     }
 
@@ -352,8 +354,16 @@ final class PanelModel {
     /// within the section slide (a page as deep as the current one, like a saved
     /// vehicle after the Add form, slides forward); coming from another section swaps
     /// at once.
-    func showVehicles(_ next: VehiclePage) {
+    func showVehicles(_ next: VehiclePage, fromAlert: Bool = false) {
         guard next != vehiclePage || section != .vehicles else { return }
+        if section != .vehicles { Analytics.shared.record("vehicles_opened", ["entry": fromAlert ? "alert" : "navigation"]) }
+        switch next {
+        case .vehicle where next.depth > vehiclePage.depth:
+            Analytics.shared.record("ticket_history_viewed", ["entry": "garage"])
+        case .ticket:
+            Analytics.shared.ticket(fromAlert: fromAlert)
+        default: break
+        }
         guard section == .vehicles else {
             move = .down
             vehiclePage = next

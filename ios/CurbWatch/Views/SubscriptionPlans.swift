@@ -77,6 +77,7 @@ struct SubscriptionPlans: View {
         // either side. Center it on the whole display, including that column.
         .ignoresSafeArea(.container, edges: horizontalSizeClass == .regular ? .horizontal : [])
         .navigationTitle("Plan preview")
+        .onAppear { Analytics.shared.record("plan_previewed", ["action": "view"]) }
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: preferred)
     }
@@ -115,6 +116,7 @@ struct SubscriptionPlans: View {
             withAnimation(motion) {
                 visible = item
                 preferred = item
+                Analytics.shared.record("plan_previewed", ["action": "select"])
             }
         } label: {
             Group {

@@ -1,16 +1,17 @@
 import SwiftUI
 
 struct NYCTicketHistory: View {
+    var entry = "garage"
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let user = AccountSession.shared.user {
-                CitySubscriptions(code: NYCTicketServices.code, name: "NYC").id(user.id)
+                CitySubscriptions(code: NYCTicketServices.code, name: "NYC", entry: entry).id(user.id)
             } else {
                 Text("Sign in before adding a vehicle for automatic ticket monitoring.")
             }
             Text("NYC publishes new tickets weekly. Some tickets may be missing or delayed. Check with NYC Finance before relying on a balance.")
                 .font(.footnote).foregroundStyle(.secondary)
-            Link("Check with NYC Finance", destination: NYCTicketServices.lookup)
+            Link("Check with NYC Finance", destination: NYCTicketServices.lookup).observingPortal("lookup")
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -20,6 +21,7 @@ struct CitySubscriptions: View {
     private struct Cities: Decodable { let results: [Capability] }
     let code: String
     let name: String
+    var entry = "garage"
     @State private var available = true
     @State private var vehicles: [MonitoredVehicle] = []
     @State private var selected: UUID?
@@ -70,9 +72,17 @@ struct CitySubscriptions: View {
                     .foregroundStyle(.secondary)
             }
             if !loading {
-                Button("Refresh history") { Task { await load() } }
+                Button("Refresh history") {
+                    Task {
+                        await load()
+                        Analytics.shared.record("refresh_requested", ["target": "history", "result": error == nil ? "accepted" : "failed"])
+                    }
+                }
             }
-        }.task { await load() }
+        }.task {
+            Analytics.shared.record("ticket_history_viewed", ["entry": entry])
+            await load()
+        }
     }
 
     private func load() async {

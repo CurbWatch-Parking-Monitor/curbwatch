@@ -429,6 +429,7 @@ private struct HomePage: View {
             }
         case .result(let block):
             ResultSummary(model: model, panel: panel, block: block, showsWeek: $showsWeek)
+                .onChange(of: block.key ?? String(block.id), initial: true) { _, _ in model.viewed(block) }
         }
     }
 
@@ -584,6 +585,7 @@ private struct ResultSummary: View {
         return Button {
             if isFull {
                 showsWeek.toggle()
+                Analytics.shared.record("history_explored", ["mode": showsWeek ? "weekday" : "hour"])
             } else {
                 panel.size = .full
             }

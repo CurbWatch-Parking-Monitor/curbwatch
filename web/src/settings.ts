@@ -132,6 +132,7 @@ export class Settings {
     }
   }
   show(page: string) {
+    if (page === "plans") this.store.events.record("plan_previewed",{action:"view"});
     if (page !== "profile") {
       this.photo?.close();
       this.photo = undefined;
@@ -193,6 +194,7 @@ export class Settings {
     )
       return;
     void this.run(async () => {
+      if (this.code !== SYR) this.store.events.record("registration_entered",{method:"typed",correction:"not_applicable"});
       await this.store.private("vehicles/", "POST", {
         plate: this.plate,
         state: this.state,
@@ -224,6 +226,7 @@ export class Settings {
     this.nextTicketPage = 1;
     this.tickets = [];
     this.ticketCount = 0;
+    this.store.events.record("ticket_history_viewed",{entry:"monitoring"});
     this.show("tickets");
     this.moreTickets();
   }

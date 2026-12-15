@@ -1,13 +1,22 @@
 import SwiftUI
 
+extension View {
+    func observingPortal(_ purpose: String) -> some View {
+        environment(\.openURL, OpenURLAction { _ in
+            Analytics.shared.record("portal_opened", ["purpose": purpose])
+            return .systemAction
+        })
+    }
+}
+
 struct DCTicketLinks: View {
     var body: some View {
         Link(destination: DCTicketServices.lookup) {
             Label("Look up DC parking tickets", systemImage: "arrow.up.right.square")
-        }
+        }.observingPortal("lookup")
         Link(destination: DCTicketServices.alerts) {
             Label("Sign up for DC ticket alerts", systemImage: "bell")
-        }
+        }.observingPortal("services")
     }
 }
 
@@ -34,7 +43,7 @@ struct VehiclesPage: View {
                         .id(AccountSession.shared.user?.id)
                     Text("New tickets can take up to seven days to appear. Verify balances with the county.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Link("Check with Montgomery County", destination: MontgomeryTicketServices.lookup)
+                    Link("Check with Montgomery County", destination: MontgomeryTicketServices.lookup).observingPortal("lookup")
                     Button("View Syracuse vehicles") { showingSyracuse = true }
                 }
             }
@@ -398,7 +407,15 @@ private struct VehiclesDetails: View {
     private func checkAll() {
         let garage = garage
         Task {
+            let owner = AccountSession.shared.user?.id
+            let start = Date.now
             let result = await garage.refreshAll()
+            if let owner, owner == AccountSession.shared.user?.id {
+                let skipped = !result.outcomes.isEmpty && result.outcomes.values.allSatisfy { $0 == .skipped }
+                let status = skipped ? "cooldown" : result.errors.isEmpty ? "accepted" : "failed"
+                Analytics.shared.record("refresh_requested", ["target": "garage", "result": status])
+                Analytics.shared.operation("garage_sync", since: start, result: result.errors.isEmpty ? "success" : "failed")
+            }
             if result.newTickets + result.updatedTickets > 0 { changes += 1 }
             if !result.errors.isEmpty { failures += 1 }
             report = result.message

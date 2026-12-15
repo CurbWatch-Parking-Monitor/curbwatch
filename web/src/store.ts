@@ -4,6 +4,10 @@ import { firstValueFrom } from "rxjs";
 import { openDB } from "idb";
 import { Point, hr } from "./risk.ts";
 
+export const garageLimit = 5;
+export const garageFull =
+  "This garage holds five vehicles. Remove one from your garage to save another. Account monitoring is managed separately in Settings.";
+
 export interface User {
   id: number;
   email: string;
@@ -122,6 +126,12 @@ export function message(e: unknown): string {
   if (e instanceof HttpErrorResponse) {
     if (e.status === 0)
       return "No connection. Check your network and try again.";
+    if (
+      (e.status === 409 || e.status === 429) &&
+      ["garage_capacity", "plate_capacity", "plate_add_limit"].includes(e.error?.code) &&
+      typeof e.error?.detail === "string"
+    )
+      return e.error.detail;
     if (e.status === 429)
       return (
         "Too many checks. Try again in " +

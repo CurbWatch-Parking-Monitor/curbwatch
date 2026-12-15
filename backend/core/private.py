@@ -14,6 +14,7 @@ from rest_framework.exceptions import Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import plate_limits
 from .models import (
     Block,
     City,
@@ -215,6 +216,7 @@ class Lookup(APIView):
         with PlateLookup(SYRACUSE, plate).lock(wait=False) as acquired:
             if not acquired:
                 raise Throttled(wait=self.cooldown)
+            plate_limits.note_lookup(request.user, plate)
             try:
                 tickets = syracuse_portal.check(plate)
                 return Response({"tickets": [ticket_details(row) for row in tickets]})
@@ -279,7 +281,11 @@ class VehicleData(serializers.ModelSerializer):
         data.pop("confirmed")
         return data
 
+    @transaction.atomic
     def create(self, validated_data):
+        plate_limits.start_registration(
+            validated_data["user"], validated_data["plate"], validated_data["state"]
+        )
         vehicle, created = enroll_vehicle(**validated_data)
         if not created:
             raise serializers.ValidationError({"plate": "Already monitored."})
@@ -476,6 +482,10 @@ class GarageMonitoring(APIView):
                 payload.pop("license_type", None)
             entry = VehicleData(data=payload)
             entry.is_valid(raise_exception=True)
+            if not vehicles:
+                plate_limits.start_registration(
+                    request.user, entry.validated_data["plate"], entry.validated_data["state"]
+                )
             vehicle, _ = enroll_vehicle(user=request.user, **entry.validated_data)
             vehicles.append(vehicle)
         if snapshot is not None and len(vehicles) != len(enabled):
@@ -487,6 +497,7 @@ class GarageMonitoring(APIView):
         # Keep the old response shape for installed apps. Replaying the save must
         # never replace newer garage metadata or change a registration in place.
         first = vehicles[0]
+        plate_limits.check_garage_capacity(request.user, first.plate)
         values = dict(snapshot or {})
         name = values.pop("name", "")
         car, created = GarageCar.objects.select_for_update().get_or_create(
@@ -541,6 +552,14 @@ class VehicleDetail(generics.DestroyAPIView):
 
     def get_queryset(self):
         return Vehicle.objects.filter(user=self.request.user)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        plate_limits.lock_account(request.user)
+        vehicle = self.get_object()
+        self.perform_destroy(vehicle)
+        plate_limits.stopped_registration(request.user, vehicle.plate, vehicle.state)
+        return Response(status=204)
 
     @extend_schema(request=VehicleNotifications, responses={200: VehicleNotifications})
     @transaction.atomic

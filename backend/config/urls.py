@@ -6,7 +6,7 @@ from django.urls import include, path
 from django.views.generic import TemplateView
 from drf_spectacular.views import SpectacularAPIView
 
-from core import accounts, devices, nearby, private, public, recovery, site
+from core import accounts, contact, devices, nearby, private, public, recovery, site
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
 
@@ -66,6 +66,7 @@ urlpatterns = [
     ),
     path("app/login/", site.open_app, {"mode": "login"}),
     path("app/signup/", site.open_app, {"mode": "signup"}),
+    path("contact/submit/", contact.submit, name="contact-submit"),
     path("site-config.json", site.browser_config),
     path("web-config.json", site.browser_config, {"web": True}),
     path("admin/", admin.site.urls),

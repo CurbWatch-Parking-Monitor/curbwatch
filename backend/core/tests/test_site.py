@@ -22,6 +22,7 @@ class PublicSiteTests(SimpleTestCase):
                 self.assertIn("monitoring.js", html)
                 self.assertIn("privacy/index.html", html)
                 self.assertIn("terms/index.html", html)
+                self.assertIn("contact/index.html", html)
                 if path != "/":
                     self.assertIn("mailto:hello@curbwatch.io", html)
                 else:
@@ -44,13 +45,15 @@ class PublicSiteTests(SimpleTestCase):
 
     def test_static_links_and_assets(self):
         # The same relative links work on disk and through WhiteNoise.
-        for page in ("", "privacy/", "terms/", "support/"):
+        for page in ("", "privacy/", "terms/", "support/", "contact/"):
             with self.subTest(page=page):
                 url = f"/{page}index.html"
                 response = self.client.get(url)
                 self.assertIn(response.status_code, (301, 302))
                 self.assertEqual(urljoin(url, response["Location"]), f"/{page}")
         for asset in (
+            "contact/form.js",
+            "contact/form.css",
             "style.css",
             "theme.js",
             "demo.js",
@@ -60,6 +63,14 @@ class PublicSiteTests(SimpleTestCase):
         ):
             with self.subTest(asset=asset):
                 self.assertEqual(self.client.head(f"/{asset}").status_code, 200)
+
+    def test_contact_page_omits_analytics(self):
+        response = self.client.get("/contact/")
+        self.assertEqual(response.status_code, 200)
+        html = b"".join(response.streaming_content).decode()
+        self.assertIn("<h1>Contact us</h1>", html)
+        self.assertIn("Report abuse", html)
+        self.assertNotIn("monitoring.js", html)
 
     @patch.dict(os.environ, {"SENTRY_DSN": "server-only", "SENTRY_AUTH_TOKEN": "private"})
     def test_browser_monitoring_only_exposes_public_settings(self):

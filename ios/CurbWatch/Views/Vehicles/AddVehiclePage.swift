@@ -39,7 +39,13 @@ struct AddVehiclePage: View {
                 fields
                 checkResult
                 buttons
-                if !accountSave {
+                if accountSave {
+                    if model.garage.vehicles.count >= VehicleStore.garageLimit {
+                        VehicleFootnote(Text(verbatim: VehicleStoreError.garageFull.message))
+                    } else {
+                        VehicleFootnote("Only check vehicles you own or have permission to manage. You can monitor five plates. Add up to three per hour and five in 24 hours. Re-adding a plate after stopping all checks counts again.")
+                    }
+                } else {
                     VehicleFootnote("Demo vehicles are temporary.")
                 }
             }
@@ -245,7 +251,8 @@ struct AddVehiclePage: View {
                         .disabled(draft.saving)
                     if draft.notificationsEnabled { TicketPushControls(showTest: false) }
                     PrimaryButton(title: draft.saving ? "Saving…" : "Save and Monitor", symbol: "checkmark", action: save)
-                        .disabled(!draft.canSave || draft.state == nil || AccountSession.shared.user == nil)
+                        .disabled(!draft.canSave || draft.state == nil || AccountSession.shared.user == nil
+                                  || model.garage.vehicles.count >= VehicleStore.garageLimit)
                     if AccountSession.shared.user == nil {
                         Text("Reconnect to your account to save and monitor this plate.").font(.footnote)
                     }

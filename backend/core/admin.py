@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.debug import sensitive_post_parameters
 
+from . import plate_limits
 from .admin_forms import (
     DeliveryForm,
     DeviceForm,
@@ -36,12 +37,15 @@ from .admin_maps import (
 )
 from .developer.models import clear_vehicle_results
 from .models import (
+    AbuseReport,
     Block,
     City,
+    ContactInquiry,
     Delivery,
     DriverSettings,
     GarageCar,
     Notification,
+    PlateReview,
     PublicViolation,
     PushDevice,
     Stay,
@@ -238,7 +242,7 @@ class RecordAdmin(admin.ModelAdmin):
         obj = super().get_object(request, object_id, from_field)
         if obj and request.method == "POST":
             if self.model is Vehicle:
-                User.objects.select_for_update().only("pk").get(pk=obj.user_id)
+                plate_limits.lock_account(obj.user)
             if self.model in (Block, PublicViolation):
                 # Imports always lock the city before touching individual rows.
                 City.objects.select_for_update().only("code").get(pk=obj.city_id)
@@ -534,6 +538,91 @@ class VehicleAdmin(RelatedRecords, RecordAdmin):
         if user.isdecimal() and request.user.has_perm("core.view_user"):
             return HttpResponseRedirect(reverse("admin:core_user_change", args=[user]))
         return response
+
+
+class SubmissionAdmin(RecordAdmin):
+    """Only the workflow fields may be edited. Keep private details off list pages."""
+
+    readonly_fields = ("reference", "submitted_at", "updated_at", "email", "message")
+    search_fields = ("reference",)
+    search_help_text = "Search by the reference shown after submission."
+    list_filter = ("status", "submitted_at")
+    list_per_page = 25
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(ContactInquiry)
+class ContactInquiryAdmin(SubmissionAdmin):
+    list_display = ("reference", "status", "topic", "submitted_at", "updated_at")
+    list_filter = ("topic", *SubmissionAdmin.list_filter)
+    readonly_fields = (*SubmissionAdmin.readonly_fields, "topic")
+    fields = (
+        "reference",
+        "submitted_at",
+        "topic",
+        "message",
+        "email",
+        "status",
+        "internal_notes",
+        "updated_at",
+    )
+
+
+@admin.register(AbuseReport)
+class AbuseReportAdmin(SubmissionAdmin):
+    list_display = ("reference", "status", "category", "ongoing", "submitted_at", "updated_at")
+    list_filter = ("category", "ongoing", *SubmissionAdmin.list_filter)
+    readonly_fields = (*SubmissionAdmin.readonly_fields, "category", "ongoing", "plate", "state")
+    fields = (
+        "reference",
+        "submitted_at",
+        "category",
+        "ongoing",
+        "message",
+        "plate",
+        "state",
+        "email",
+        "status",
+        "internal_notes",
+        "updated_at",
+    )
+
+
+@admin.register(PlateReview)
+class PlateReviewAdmin(RecordAdmin):
+    list_display = (
+        "user",
+        "reason",
+        "flagged_at",
+        "additions",
+        "stops",
+        "distinct_added",
+        "distinct_checked",
+        "reviewed_at",
+    )
+    list_select_related = ("user",)
+    list_filter = ("reason", "reviewed_at")
+    search_fields = ("user__email",)
+    actions = ("mark_reviewed",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_review_permission(self, request):
+        return request.user.has_perm("core.change_platereview")
+
+    @admin.action(permissions=["review"], description="Mark selected flags as reviewed")
+    def mark_reviewed(self, request, queryset):
+        changed = queryset.filter(reviewed_at__isnull=True).update(reviewed_at=timezone.now())
+        self.message_user(request, f"Marked {changed} flag(s) as reviewed.")
 
 
 @admin.register(Ticket)

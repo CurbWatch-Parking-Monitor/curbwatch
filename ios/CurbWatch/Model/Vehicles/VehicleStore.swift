@@ -8,6 +8,7 @@ import Synchronization
 enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
     case signInRequired
     case invalidPlate
+    case garageFull
     /// Backend: "This license plate is already being tracked".
     case duplicatePlate
     /// No lookup for this exact plate. Backend: "Check this exact license plate for tickets before saving it."
@@ -29,6 +30,7 @@ enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
         switch self {
         case .signInRequired: String(localized: "Sign in to CurbWatch to check tickets.")
         case .invalidPlate: PlateText.problem
+        case .garageFull: String(localized: "This garage holds five vehicles. Remove one from your garage to save another. Account monitoring is managed separately in Settings.")
         case .duplicatePlate: String(localized: "This license plate is already saved.")
         case .lookupRequired: String(localized: "Check this plate for tickets before saving it.")
         case .lookupExpired: String(localized: "This ticket check has expired. Check the plate again before saving.")
@@ -182,6 +184,7 @@ private struct Lenient<Value: Decodable>: Decodable {
 @MainActor
 @Observable
 final class VehicleStore {
+    static let garageLimit = 5
     static let minimumRefreshInterval: TimeInterval = 2 * 60
     static let automaticRefreshInterval: TimeInterval = 60 * 60
 
@@ -403,6 +406,7 @@ final class VehicleStore {
         loadFixtureIfNeeded()
         guard portal.isAvailable else { throw .signInRequired }
         guard vehicle(withPlate: lookup.plate) == nil else { throw .duplicatePlate }
+        guard vehicles.count < Self.garageLimit else { throw .garageFull }
         guard let issued = issuedLookups[lookup.plate], issued == lookup else { throw .lookupRequired }
         let time = now()
         guard lookup.isFresh(at: time) else { throw .lookupExpired }

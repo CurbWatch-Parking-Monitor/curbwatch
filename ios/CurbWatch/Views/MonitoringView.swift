@@ -56,6 +56,7 @@ struct MonitoringView: View {
                 Text("DC matches your plate and registration state. CurbWatch checks tickets currently due about once an hour. A ticket disappearing from the portal does not confirm it was paid.")
             }
             Section("Plates monitored by this account") {
+                Text("Monitor up to five plates. Each plate and state counts once across all cities. Add up to three per hour and five in 24 hours. Stop monitoring a plate in every city to free a spot.")
                 if subscriptions.isEmpty { Text("No plates enrolled.") }
                 let groups = Dictionary(grouping: subscriptions, by: \.registration)
                 ForEach(groups.keys.sorted(), id: \.self) { registration in

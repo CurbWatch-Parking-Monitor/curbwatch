@@ -18,7 +18,7 @@ Scroll to check a block, save a spot and view a vehicle. **Try the demo** jumps 
 
 The site follows the device’s appearance by default. The sun or moon button overrides it until you switch back to the device’s current appearance. The header and browser tab share [one replaceable SVG](landing/logo.svg).
 
-The backend image serves the same pages at `/`, `/privacy/` and `/terms/`. Rebuild the image after editing the site. See the [operator guide](backend/README.md#public-website) for hosting details.
+The backend image serves the same pages at `/`, `/privacy/` and `/terms/`. The [Contact us page](landing/contact/index.html) at `/contact/` also opens directly to **Report abuse** at `/contact/#report-abuse`. Sending either form requires the running Django service. Rebuild the image after editing the site. See the [operator guide](backend/README.md#contact-inquiries-and-abuse-reports) for hosting and staff permissions.
 
 The public site and web app share [one 404 page](landing/404.html). Django and Nginx return it for missing pages, and the web app opens it for unknown links such as `/#settings/missing`. Rebuild both images after changing the page or its shared styles.
 
@@ -34,7 +34,7 @@ docker compose up --build -d --wait
 curl -fsS http://127.0.0.1:8086/health/
 ```
 
-The bootstrap command creates a private .env once. The API starts with maps for Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all three cities. Saving a vehicle while signed in starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
+The bootstrap command creates a private .env once. The API starts with maps for Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all three cities. You need a CurbWatch account to add vehicles or look up tickets. Saving a vehicle starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
 
 Nearby Streets selects the closest covered city for block activity, planned stays and saved parking. The offline iPhone map covers Syracuse. DC ticket monitoring uses a server-side [CapSolver integration](backend/README.md#private-ticket-checks). Vehicles also links to DC DMV. NYC account monitoring uses NYC Open Data. Expect weekly publication of new tickets.
 

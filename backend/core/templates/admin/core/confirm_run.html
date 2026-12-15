@@ -16,7 +16,13 @@
 {% endblock %}
 {% block content %}
 <div id="content-main">
-  {% if operation == "full" %}
+  {% if reason %}
+    <p>{{ reason }}</p>
+  {% elif operation == "full" and streets_only %}
+    <p>Reimport the street map bundled with this release. This replaces street blocks and contains no individual public violations.</p>
+  {% elif operation == "full" and citywide %}
+    <p>Refresh the street map, sweeping schedules and citywide ticket totals. Denver’s feed contains no individual public violations.</p>
+  {% elif operation == "full" %}
     <p>Recheck the entire available public ticket archive and rebuild the city map. Large imports can take hours and run in batches.</p>
     <p>The current map stays live until the new one passes validation. This does not check private plates.</p>
   {% else %}
@@ -36,7 +42,7 @@
       <a href="{{ cancel_url }}">Cancel</a>
     </form>
   {% else %}
-    {% if operation == "full" %}
+    {% if not reason and operation == "full" %}
       <p>An import is already queued or running.</p>
     {% elif vehicle %}
       <p>This account is inactive or a check is already queued or running.</p>

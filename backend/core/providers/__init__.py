@@ -19,6 +19,11 @@ from . import (
 )
 from .ticket_agencies import BALTIMORE, PASSPORT
 
+# These bundled snapshots can be reimported on request. They have no nightly feed.
+STREET_MAPS = {
+    "us-co-boulder": "boulder.json.gz",
+    "us-co-colorado-springs": "colorado-springs.json.gz",
+}
 IMPORTERS = {
     denver.CODE: denver,
     montgomery.CODE: montgomery,

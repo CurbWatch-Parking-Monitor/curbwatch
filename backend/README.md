@@ -162,13 +162,17 @@ The related links open filtered lists or start new records with the parent selec
 
 ### City data and operations
 
-After migration `0020_admin_run_requests`, use the **Run** column or open a record and select an action beside **History**. Review the scope and confirm to queue work. Superusers have all three actions. Other staff need the permissions below.
+After migration `0020_admin_run_requests`, use the **Run** column or open a record and select an action beside **History**. Both city actions stay visible to authorized staff, including while a job is pending. Review the scope and confirm to queue work. Superusers have all three actions. Other staff need the permissions below.
 
 | Location | Action | Required permissions |
 | --- | --- | --- |
 | Cities | **Run full import** rechecks all available public history and rebuilds the map, even outside the nightly window. Large imports can take hours. | Change city, Add/Change/Delete street block and Add/Change public violation |
 | Cities | **Check all plates** checks enrolled vehicles on active accounts in this city. The confirmation shows eligible monitor count before grouping matching lookups. | Change city and Change monitored vehicle |
 | Monitored vehicles | **Check plate** checks one saved enrollment in its city. Search by plate or account email to find the record. | Change monitored vehicle |
+
+**Run full import** uses the available source for that city. Boulder and Colorado Springs reload bundled streets. Denver refreshes its map and citywide totals. These three sources contain no individual public violations. For issuers without a public archive importer or cities without recurring lookups, the action explains the limitation before any work is queued. One-time court searches still require driver consent.
+
+**Public violations** lists saved municipal records. An empty archive can coexist with seeded maps. Refresh the list to see newly committed batches while the full import continues.
 
 The scheduler picks up requests every minute using the existing providers and workers. Pending work survives retries. Already queued or running checks are skipped. Check **History** for the staff request and **Celery runs** for worker outcomes. Public imports and private checks run separately. Plate checks keep the driver's alert preferences, can incur DC lookup charges and query NYC even when the latest release is unchanged.
 

@@ -8,6 +8,7 @@ from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
+from django.db.models import Q
 from django.http import Http404, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -58,7 +59,7 @@ from .models import (
 )
 from .monitoring import inspect_workers
 from .private import registration_rows, set_notifications
-from .providers import CHECKERS
+from .providers import CHECKERS, IMPORTERS, denver
 from .providers.ticket_diagnostics import (
     AWAITING_VERIFICATION,
     CO_ADDED,
@@ -339,6 +340,7 @@ class BlockAdmin(RecordAdmin):
 
 @admin.register(PublicViolation)
 class PublicViolationAdmin(RecordAdmin):
+    change_list_template = "admin/core/public_violations.html"
     form = ViolationForm
     fixed_on_change = ("city",)
     readonly_fields = ("ticket_number", "issued_on", "status", "first_seen", "updated_at")
@@ -347,6 +349,22 @@ class PublicViolationAdmin(RecordAdmin):
     list_filter = ("city", "in_feed", "issued_on", "status")
     search_fields = ("ticket_number",)
     ordering = ("-issued_on", "-id")
+
+    def changelist_view(self, request, extra_context=None):
+        context = dict(extra_context or {})
+        city_admin = self.admin_site.get_model_admin(City)
+        if city_admin.has_view_permission(request):
+            # Use the small city table, never a second count of the whole archive.
+            pending = city_admin.get_queryset(request).filter(
+                Q(admin_requested_at__isnull=False)
+                | Q(lease__isnull=False)
+                | Q(archive_state__pending=True),
+                pk__in=IMPORTERS.keys() - {denver.CODE},
+            )
+            if code := request.GET.get("city__code__exact"):
+                pending = pending.filter(pk=code)
+            context["pending_imports"] = pending.order_by("name").values_list("name", flat=True)
+        return super().changelist_view(request, context)
 
     def get_queryset(self, request):
         return super().get_queryset(request).defer("feature")

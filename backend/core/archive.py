@@ -17,6 +17,7 @@ from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
 from .providers import (
     IMPORTERS,
+    STREET_MAPS,
     buffalo,
     dc_source,
     denver,
@@ -334,6 +335,26 @@ def rebuild(city, provider, batch, moved, counts):
 
 def synchronize(code, claim=None, *, full=False, since=None):
     """Manual loads finish all batches. Workers yield a long backfill between months."""
+    if full and code in STREET_MAPS:
+        # Check the lease again after validation before replacing any blocks.
+        if claim and not City.objects.filter(pk=code, lease=claim).exists():
+            return None
+        with gzip.open(settings.BASE_DIR / "seeds" / STREET_MAPS[code], "rb") as source:
+            prepared = prepare(code, json.load(source))
+        with transaction.atomic():
+            city = City.objects.select_for_update().only("lease").get(pk=code)
+            if claim and str(city.lease) != claim:
+                return None
+            publish(code, prepared)
+            now = timezone.now()
+            City.objects.filter(pk=code).update(
+                lease=None,
+                failures=0,
+                last_success=now,
+                admin_requested_at=None,
+                next_check=now,
+            )
+        return prepared[0]["summary"]
     while True:
         result = sync_batch(code, claim, full, since)
         if not result or not result.get("pending") or claim:

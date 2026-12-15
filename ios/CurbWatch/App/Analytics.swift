@@ -194,7 +194,8 @@ final class Analytics {
 
     static func city(_ code: String?) -> String {
         guard let code, ["us-ny-syracuse", "us-ny-buffalo", "us-ny-new-york-city",
-                         "us-dc-washington", "us-md-montgomery-county"].contains(code) else { return "undisclosed" }
+                         "us-dc-washington", "us-md-montgomery-county", "us-co-denver",
+                         "us-co-boulder", "us-co-colorado-springs"].contains(code) else { return "undisclosed" }
         return code
     }
 

@@ -94,6 +94,9 @@ services:
         python manage.py migrate --noinput
         python manage.py import_city us-ny-syracuse seeds/syracuse.json --if-empty
         python manage.py import_city us-ny-buffalo seeds/buffalo.json.gz --if-empty
+        python manage.py import_city us-co-boulder seeds/boulder.json.gz --if-empty
+        python manage.py import_city us-co-colorado-springs seeds/colorado-springs.json.gz --if-empty
+        python manage.py import_city us-co-denver seeds/denver.json.gz --if-empty
         python manage.py import_city us-dc-washington seeds/washington-dc.json.gz --if-empty
         python manage.py import_city us-md-montgomery-county seeds/montgomery-county.json.gz --if-empty
         python manage.py install_ticket_agencies

@@ -69,6 +69,8 @@ def encode_blocks(blocks):
     if not blocks:
         return dict(code=None, revision=None, snapshot=None, truncated=False)
     city = blocks[0].city
+    streets_only = city.summary.get("granularity") == "streets"
+    annual = city.summary.get("granularity") == "citywide"
     names = list(city.summary["categories"])
     by_street = {}
     for b in blocks:
@@ -79,21 +81,28 @@ def encode_blocks(blocks):
             "from": details["from"],
             "to": details["to"],
             "lines": [[c for pt in line.coords for c in pt] for line in b.geometry],
-            "tickets": b.tickets,
-            "fine": details["fine"],
-            "cats": [[names.index(name), count] for name, count in details["categories"]],
         }
-        if city.weeks == 0:
-            entry["weekdays"] = details["weekdays"]
-        else:
-            entry["slots"] = sorted([int(slot), mask] for slot, mask in b.slots.items())
+        if annual:
+            if "sweeping" in details:
+                entry["sweeping"] = details["sweeping"]
+        elif not streets_only:
+            entry.update(
+                tickets=b.tickets,
+                fine=details["fine"],
+                cats=[[names.index(name), count] for name, count in details["categories"]],
+            )
+            if city.weeks == 0:
+                entry["weekdays"] = details["weekdays"]
+            else:
+                entry["slots"] = sorted([int(slot), mask] for slot, mask in b.slots.items())
         by_street.setdefault(b.street, []).append(entry)
     streets = [
         {"name": street, "blocks": sorted(rows, key=lambda r: r["block"])}
         for street, rows in sorted(by_street.items())
     ]
     snapshot = dict(
-        version=2 if city.weeks == 0 else 1,
+        version=4 if streets_only else 3 if annual else 2 if city.weeks == 0 else 1,
+        **({"citywide": city.summary["citywide"]} if annual else {}),
         city=city.name,
         timeZone=city.timezone,
         weeks=city.weeks,

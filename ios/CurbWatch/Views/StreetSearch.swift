@@ -295,6 +295,7 @@ struct StreetBlocksPage: View {
     }
 
     private var title: LocalizedStringKey {
+        if model.city?.citywide != nil || model.city?.streetsOnly == true { return "Mapped blocks" }
         guard let window = pickedWindow, let clock = model.clock else { return "Ticket activity during similar stays" }
         return "Ticket activity, \(clock.shortWeekday(window.weekday)) \(clock.hourText(window.startHour))"
     }

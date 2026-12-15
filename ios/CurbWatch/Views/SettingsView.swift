@@ -95,7 +95,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Map")
                 } footer: {
-                    Text("Browse Bethesda, Buffalo, Syracuse, New York City and Washington, DC. Nearby streets uses your approximate location to refresh blocks within 1 km. The map can download street data for the area in view.")
+                    Text("Browse Bethesda, Boulder, Buffalo, Colorado Springs, Denver, Syracuse, New York City and Washington, DC. Nearby streets uses your approximate location to refresh blocks within 1 km. The map can download street data for the area in view.")
                 }
 
                 AccountSettingsSection(model: model, onSignOut: onSignOut)
@@ -291,7 +291,7 @@ private struct DataDetails: View {
             }
             Section("Vehicles") {
                 Text("Additional Maryland issuers require separate enrollment. The selected service, Baltimore City Open Data or the issuing agency’s Passport portal, receives your plate and registration state for hourly checks.")
-                Text("Saving a vehicle authorizes recurring checks in supported cities. CurbWatch sends your plate to the Syracuse ticket portal. BuffaloNYBillPay receives your plate and state for Buffalo checks. Montgomery County receives your plate and registration state when county monitoring is enabled. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
+                Text("Saving a vehicle authorizes recurring checks in supported cities. CurbWatch sends your plate to the Syracuse ticket portal. BuffaloNYBillPay receives your plate and state for Buffalo checks. Montgomery County receives your plate and registration state when county monitoring is enabled. A one-time Colorado Springs check sends your saved plate to nCourt only when you request it. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
             }
             LegalLinks()
         }

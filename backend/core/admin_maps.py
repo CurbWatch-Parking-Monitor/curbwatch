@@ -36,7 +36,7 @@ class CityForm(forms.ModelForm):
     map_file = forms.FileField(
         label="Public map",
         required=False,
-        help_text="Upload a v1 hourly or v2 weekday JSON or JSON.gz snapshot. A replacement updates all street blocks.",
+        help_text="Upload a v1 hourly, v2 weekday, v3 citywide or v4 streets-only JSON or JSON.gz snapshot. A replacement updates all street blocks.",
     )
 
     class Meta:
@@ -128,6 +128,8 @@ def change_map(city, data, old=None, new=None, item=None):
     for block, sign in ((old, -1), (new, 1)):
         if block:
             summary["blocks"] += sign
+            if "scheduled_blocks" in summary and "sweeping" in block.map_details:
+                summary["scheduled_blocks"] += sign
             summary["tickets"] += sign * block.tickets
             for category, count in block.map_details["categories"]:
                 summary["categories"][category] += sign * count
@@ -141,7 +143,9 @@ class BlockForm(forms.ModelForm):
         help_text=(
             'Use the v1 block format, e.g. {"block":100,"from":"A","to":"B",'
             '"lines":[[-76.1,43,-76.1,43.01]]}. For v2 include seven Monday–Sunday counts in '
-            '"weekdays" and omit "slots". Changes update the published map.'
+            '"weekdays" and omit "slots". For v3 include only geometry, street details and an '
+            'optional "sweeping" label. For v4 include only geometry and street details. '
+            "Changes update the published map."
         ),
     )
 
@@ -201,7 +205,7 @@ class ViolationForm(forms.ModelForm):
             return data
         city = data["city"]
         provider = IMPORTERS.get(city.pk)
-        if not provider:
+        if not provider or not hasattr(provider, "identify"):
             self.add_error("city", "Choose a city with a municipal ticket source.")
             return data
         feature = data["feature"]

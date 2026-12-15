@@ -201,6 +201,7 @@ final class StreetIndex {
         let fine: Int?
         let categories: [String]
         let weekdays: [Int]?
+        let sweeping: String?
     }
 
     private func readMap(code: String, rect: MKMapRect? = nil, street: String? = nil) throws -> CityRiskMap? {
@@ -234,13 +235,14 @@ final class StreetIndex {
                 id: blocks.count, streetID: streetID, streetName: details.name, number: details.number,
                 from: details.start, to: details.end, lines: paths, ticketCount: details.tickets,
                 typicalFine: details.fine, topCategories: details.categories, masks: masks, key: key,
-                weekdays: details.weekdays
+                weekdays: details.weekdays, sweeping: details.sweeping
             ))
         }
         let city = try metadata(code)
         return CityRiskMap(city: city.city, timeZone: city.timeZone, weeks: city.weeks,
                            coverageStart: city.coverageStart, coverageEnd: city.coverageEnd,
-                           attribution: city.attribution, blocks: blocks, streets: streets)
+                           attribution: city.attribution, blocks: blocks, streets: streets,
+                           citywide: city.citywide, streetsOnly: city.streetsOnly)
     }
 
     /// The build tool stores each path as a count followed by integer MKMapPoint pairs.

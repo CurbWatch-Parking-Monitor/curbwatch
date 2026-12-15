@@ -144,6 +144,10 @@
                     </p>
                   </div>
                 </div>
+              } @else if (city.streetsOnly) {
+                <ng-container *ngTemplateOutlet="streetInfo" />
+              } @else if (city.citywide) {
+                <ng-container *ngTemplateOutlet="sweeping; context: { $implicit: b }" />
               } @else if (b.weekdays) {
                 <h2>{{ (b.tickets || 0).toLocaleString() }} matched tickets</h2>
                 <p>{{ city.data.coverageStart }} – {{ city.data.coverageEnd }}</p>
@@ -157,9 +161,9 @@
                   </p>
                 </div>
               }
-              @if (b.weekdays) {
+              @if (city.streetsOnly || city.citywide || b.weekdays) {
                 <button class="more" (click)="resize(size === 'full' ? 'summary' : 'full')">
-                  Block details
+                  {{ city.citywide ? "Citywide tickets" : "Block details" }}
                   <cw-icon [name]="size === 'full' ? 'down' : 'up'" />
                 </button>
               } @else {
@@ -212,9 +216,11 @@
                   }
                 }
                 <p class="fine">
-                  {{ city.data.attribution }} · {{ city.data.coverageStart }} –
-                  {{ city.data.coverageEnd }}. Past block activity does not
-                  predict an individual ticket. Check posted signs.
+                  {{ city.data.attribution }}
+                  @if (!city.streetsOnly) { · {{ city.data.coverageStart }} – {{ city.data.coverageEnd }}. }
+                  @if (!city.citywide && !city.streetsOnly) {
+                    Past block activity does not predict an individual ticket. Check posted signs.
+                  }
                 </p>
               }
             </div>
@@ -260,15 +266,15 @@
                 </div>
                 <div>
                   <h2>
-                    {{ remaining ? "Leave by " + time(end(s)) : "Time’s up" }}
+                    {{ remaining ? "Leave by " + stayTime(end(s)) : "Time’s up" }}
                   </h2>
-                  <p>{{ s.hours }} hr stay, parked at {{ time(s.start) }}</p>
+                  <p>{{ s.hours }} hr stay, parked at {{ stayTime(s.start) }}</p>
                   @if (remaining && stayBlock) {
                     <p>
                       {{
                         s.rise && s.rise > now
                           ? "Activity usually picks up at
-              " + time(s.rise)
+              " + stayTime(s.rise)
                           : "Check posted signs before leaving."
                       }}
                     </p>
@@ -302,7 +308,7 @@
                 class="more"
                 (click)="resize(size === 'full' ? 'summary' : 'full')"
               >
-                {{ stayBlock?.weekdays ? "Tickets by weekday" : "Your stay, hour by hour" }}
+                {{ !stayBlock || city.streetsOnly ? "Stay details" : city.citywide ? "Street sweeping" : stayBlock.weekdays ? "Tickets by weekday" : "Your stay, hour by hour" }}
                 <span
                   >{{ size === "full" ? "Less" : "More" }}
                   <cw-icon [name]="size === 'full' ? 'down' : 'up'"
@@ -310,7 +316,11 @@
               </button>
               @if (size === "full") {
                 @if (stayBlock; as b) {
-                  @if (b.weekdays) {
+                  @if (city.streetsOnly) {
+                    <ng-container *ngTemplateOutlet="streetInfo" />
+                  } @else if (city.citywide) {
+                    <ng-container *ngTemplateOutlet="sweeping; context: { $implicit: b }" />
+                  } @else if (b.weekdays) {
                     <ng-container *ngTemplateOutlet="weekdayCounts; context: { $implicit: b }" />
                   } @else {
                   <cw-hourly-chart
@@ -359,7 +369,11 @@
               <button class="soft" (click)="go('search')">Change</button>
             </header>
             <div class="content save-stay">
-              @if (b.weekdays) {
+              @if (city.streetsOnly) {
+                <p>Check posted signs for time limits and parking rules.</p>
+              } @else if (city.citywide) {
+                <p>Check signs for sweeping times on your side of the street.</p>
+              } @else if (b.weekdays) {
                 <p>Only weekday counts are available for this block.</p>
               } @else {
               <p class="stayrate" [attr.data-level]="result?.level">
@@ -497,7 +511,9 @@
                     <b class="pill" [attr.data-level]="r.level"
                       >{{ r.percent }}%</b
                     >
-                  } @else {
+                  } @else if (city.citywide) {
+                    <small>{{ b.sweeping || "Check signs" }}</small>
+                  } @else if (!city.streetsOnly) {
                     <small>{{ b.weekdays ? (b.tickets || 0) + " tickets" : "No data" }}</small>
                   }
                 </button>
@@ -630,8 +646,35 @@
         </div>
       </div>
     </ng-template>
-    <ng-template #facts let-b
-      ><div class="facts">
+    <ng-template #streetInfo>
+      <div class="sweep">
+        <h2>Street map</h2>
+        <p>Block ticket history is unavailable here. Check posted signs for parking rules.</p>
+        <button class="row" (click)="go('vehicles'); resize('full')">
+          Look up parking tickets <cw-icon name="right" />
+        </button>
+      </div>
+    </ng-template>
+    <ng-template #sweeping let-b>
+      <div class="sweep">
+        <h2>Street sweeping</h2>
+        <p>{{ b.sweeping ? "Area schedule · " + b.sweeping : "No area schedule published here." }}</p>
+        <p class="fine">Check signs for your side of the street. Denver publishes ticket counts citywide only.</p>
+        <a href="https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules" target="_blank" rel="noreferrer"
+           (click)="store.events.record('portal_opened',{purpose:'services'})">Check your address with Denver</a>
+      </div>
+    </ng-template>
+    <ng-template #facts let-b>
+      @if (city.citywide; as counts) {
+        <div>
+          <h2>{{ counts.total.toLocaleString() }} tickets citywide</h2>
+          <p class="fine">Most common violations · {{ counts.year }} as of {{ city.data.coverageEnd }}</p>
+          @for (entry of counts.top; track entry[0]) {
+            <div class="row">{{ entry[0] }} <b>{{ entry[1].toLocaleString() }}</b></div>
+          }
+        </div>
+      } @else if (!city.streetsOnly) {
+      <div class="facts">
         <div>
           <cw-icon name="receipt" /><small>Typical fine</small
           ><b>{{ b.fine ? "$" + b.fine : "—" }}</b>
@@ -646,8 +689,9 @@
           <cw-icon name="meter" /><small>Tickets</small
           ><b>{{ b.tickets || 0 }}</b>
         </div>
-      </div></ng-template
-    >
+      </div>
+      }
+    </ng-template>
     @if (settings) {
       <cw-settings
         [page]="settings"

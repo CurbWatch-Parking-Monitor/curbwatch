@@ -2,6 +2,9 @@ import {
   BUFFALO,
   colors,
   DC,
+  BOULDER,
+  DENVER,
+  SPRINGS,
   MONTGOMERY,
   NYC,
   places,
@@ -102,24 +105,27 @@ export function overview(width: number, height: number) {
   const landscape = height <= 470;
   const left = width < 730 ? 80 : 150;
   const right = width < 730 && height < 830 ? 141 : 90;
-  const bottom = landscape ? 95 : 285;
+  const bottom = landscape ? 120 : 285;
   const paddingTop = landscape ? 70 : 110;
   const scale = Math.min(
-    Math.max(20, (width - left - right) / (east - west)),
+    Math.max(2, (width - left - right) / (east - west)),
     Math.max(22, (height - bottom - paddingTop) / (top - south)),
   );
   const center: Point = [
     (west + east) / 2 + (right - left) / (2 * scale),
-    latitude((top + south) / 2 - (bottom - paddingTop) / (2 * scale)),
+    latitude((top + south) / 2 - Math.min(10, (bottom - paddingTop) / (2 * scale))),
   ];
   return { center, zoom: Math.log2(scale / scaleAt(0)) };
 }
 
 // Include a city even when only the edge of its street grid is on screen.
 const coverage: Record<string, Bounds> = {
+  [BOULDER]: { west: -105.302, east: -105.178, south: 39.956, north: 40.095 },
+  [SPRINGS]: { west: -104.924, east: -104.581, south: 38.715, north: 39.036 },
+  [DENVER]: { west: -105.12, east: -104.59, south: 39.6, north: 39.9 },
   [SYR]: { west: -76.22, east: -76.06, south: 42.97, north: 43.1 },
   [BUFFALO]: { west: -78.93, east: -78.78, south: 42.81, north: 42.98 },
-  // Downtown Bethesda overlaps the broader DC bounds.
+  // Check downtown Bethesda first because the DC bounding box overlaps it.
   [MONTGOMERY]: { west: -77.103, east: -77.085, south: 38.975, north: 38.995 },
   [DC]: { west: -77.13, east: -76.89, south: 38.8, north: 39.01 },
   [NYC]: { west: -74.27, east: -73.69, south: 40.48, north: 40.93 },
@@ -265,12 +271,13 @@ export function constrain(
   fit: ReturnType<typeof overview>,
 ) {
   zoom = Math.max(fit.zoom, Math.min(19, zoom));
-  const radius = Math.min(6, 5 * (zoom - fit.zoom));
+  const progress = Math.min(1, zoom - fit.zoom);
+  const radius = progress * ((east - west) / 2 + 3);
   const clamp = (value: number, center: number) =>
     Math.min(center + radius, Math.max(center - radius, value));
   const center: Point = [
     clamp(p[0], fit.center[0]),
-    clamp(p[1], fit.center[1]),
+    Math.max(32, Math.min(49, clamp(p[1], fit.center[1]))),
   ];
   return { center, zoom };
 }

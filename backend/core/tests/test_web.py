@@ -203,6 +203,24 @@ class BrowserTests(APITestCase):
         self.assertFalse(Vehicle.objects.exists())
         check.assert_not_called()
 
+    @patch("core.providers.colorado_springs.lookup", return_value="review_required")
+    def test_springs_check_needs_browser_consent_csrf_and_a_saved_vehicle(self, lookup):
+        self.write("auth/signup/", PROFILE)
+        publish(CODE, prepare(CODE, fixture()))
+        vehicle = Vehicle.objects.create(
+            user=User.objects.get(), city_id=CODE, plate="TEST", state="CO"
+        )
+        path = f"vehicles/{vehicle.pk}/colorado-springs/"
+        body = {"confirmed": True}
+        self.assertEqual(self.client.post(WEB + path, body, format="json").status_code, 403)
+        self.assertEqual(self.write(path, {"confirmed": False}).status_code, 400)
+        lookup.assert_not_called()
+        self.assertEqual(self.write(path, body).json(), {"result": "review_required"})
+        lookup.assert_called_once_with("TEST")
+        vehicle.delete()
+        self.assertEqual(self.write(path, body).status_code, 404)
+        lookup.assert_called_once()
+
     @override_settings(WEB_PUSH_PUBLIC_KEY="example", WEB_PUSH_PRIVATE_KEY="example")
     @patch("core.webpush.send", return_value=True)
     def test_push_reminders(self, send):

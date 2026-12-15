@@ -6,6 +6,9 @@ backend/**
 !backend/**/*.py
 !backend/requirements.txt
 !backend/seeds/buffalo.json.gz
+!backend/seeds/denver.json.gz
+!backend/seeds/boulder.json.gz
+!backend/seeds/colorado-springs.json.gz
 !backend/seeds/washington-dc.json.gz
 !backend/seeds/montgomery-county.json.gz
 !backend/seeds/new-york-city.json.gz

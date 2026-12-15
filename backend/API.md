@@ -116,6 +116,12 @@ On **204 No Content**, clear the token from Keychain and return to sign-in. All 
 
 ## Public activity
 
+The **v4** maps for `us-co-boulder` and `us-co-colorado-springs` use `America/Denver`, `weeks=0`, `categories=[]` and city summary `granularity="streets"`. They supply street geometry and address ranges only. Nearby and viewport blocks include stable keys. Treat zero mapped tickets as unavailable history. Activity returns null `chance`. Both cities have `ticket_checks=false` for recurring monitoring.
+
+The `us-co-denver` map uses `America/Denver` and **v3** snapshots. Check for `weeks=0`, `categories=[]` and `citywide` with a numeric `year` and a `categories` object of citation type to count. Sum these counts once per city for the published year through `coverageEnd`. Nearby and viewport responses repeat the citywide figures even when returning a subset of blocks. The city summary has `granularity="citywide"`, `citywide` and `scheduled_blocks`.
+
+Blocks may include a `sweeping` string for an area schedule or night sweeping. They omit ticket counts, masks, fines and weekday history in the snapshot. Zero mapped tickets in the city summary or block search means no block-level data. Activity returns `level="insufficient_data"` and null `chance`. Denver has `ticket_checks=false`.
+
 The default `us-ny-new-york-city` map uses Eastern time and includes the borough in street names. Use the nearby block key for saved stays. A physical segment can have `block=0` and a Queens address range in `from` and `to`. Full aggregate snapshots include a numeric `segment` ID. After a live NYC refresh, `summary.placement` reports borough totals and match counts. The public map excludes account records and vehicle identifiers.
 
 The default `us-dc-washington` map uses `America/New_York`. Keep the quadrant in street names and use the supplied block key. DC blocks can start between hundreds or span multiple hundreds. Use the actual coverage dates for the reporting period. DC has `ticket_checks=true` only when both `ENABLE_CHECKS` and `ENABLE_DC_CHECKS` are enabled; the checks worker also needs `CAPSOLVER_API_KEY`.
@@ -165,6 +171,10 @@ A chance of 0.25 means at least one ticket occurred on that block during the win
 ~~~
 
 The initial write returns 201. Retry the same body for 200. Submit extend=true with a greater hours value to extend an active stay. Resubmit with left_at when the user explicitly leaves. The planned end does not set departure. A conflicting edit returns 409. Restarting uses a new UUID. **GET parking/** lists retained history newest first. There is no automatic deletion.
+
+## One-time Colorado Springs search
+
+**POST vehicles/{uuid}/colorado-springs/** and **POST web/vehicles/{uuid}/colorado-springs/** make one nCourt search for an existing vehicle owned by the signed-in driver. Submit `{"confirmed":true}` after telling the driver this sends the saved plate once to the court. The court searches across states. `{"result":"no_payable_records"}` means an explicit empty result for that plate. Recent or nonpayable cases may be absent. `{"result":"review_required"}` means the driver must check the court directly. It makes no claim that a ticket exists. HTTP 503 means a failed lookup. The limit is ten requests per account per hour across web and native clients. No court details are persisted. This endpoint does not enroll the driver in recurring checks.
 
 ## Optional vehicle monitoring
 

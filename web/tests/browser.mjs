@@ -5,11 +5,13 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
-import { BUFFALO, DC, MONTGOMERY, NYC, places, SYR } from "../src/risk.ts";
+import { DENVER, BOULDER, SPRINGS, BUFFALO, DC, MONTGOMERY, NYC, places, SYR } from "../src/risk.ts";
 import { validateBatch } from "./events-schema.mjs";
 const observed = new Set();
 let historyReads = 0;
 let testingCounty = false;
+let testingColorado = false;
+let courtRequests = 0;
 let repeatPage = true;
 const database = { profile: {}, cars: [], current: null };
 const history = new Map();
@@ -276,14 +278,32 @@ const server = createServer(async (req, res) => {
       const request = JSON.parse(body);
       const code = viewport
         ? request.code
-        : [DC, MONTGOMERY, NYC, BUFFALO].find(
+        : [DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO].find(
             (id) =>
               places[id].point[0] === request.longitude &&
               places[id].point[1] === request.latitude,
           );
-      assert.ok([DC, MONTGOMERY, NYC, BUFFALO].includes(code));
+      assert.ok([DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO].includes(code));
       const [x, y] = places[code].point;
       if (!viewport) areaRequests.push([x, y]);
+      if ([DENVER, BOULDER, SPRINGS].includes(code)) {
+        // Draw actual downtown geometry and variable-length coverage in the PWA.
+        const snapshot = JSON.parse(
+          gunzipSync(await readFile(`../backend/seeds/${code.slice(6)}.json.gz`)),
+        );
+        for (const street of snapshot.streets) {
+          street.blocks = street.blocks.filter(({ lines }) =>
+            lines.some(
+              ([lon, lat]) => Math.abs(lon - x) < 0.01 && Math.abs(lat - y) < 0.008,
+            ),
+          );
+          for (const block of street.blocks) block.key = String(block.segment);
+        }
+        snapshot.streets = snapshot.streets.filter((s) => s.blocks.length);
+        return res.end(
+          JSON.stringify({ code, revision: "test-revision", truncated: false, snapshot }),
+        );
+      }
       if (code === MONTGOMERY) {
         const snapshot = JSON.parse(
           gunzipSync(await readFile("../backend/seeds/montgomery-county.json.gz")),
@@ -344,7 +364,7 @@ const server = createServer(async (req, res) => {
     if (path === "/api/v1/web/cities/")
       return res.end(
         JSON.stringify({ results: [
-          ...cityCodes.map((code) => ({ code, ticket_checks: true })),
+          ...cityCodes.map((code) => ({ code, ticket_checks: !code.startsWith("us-co-") })),
           { code: "us-ny-example", name: "Example, NY", ticket_checks: true },
           ...[
             ["us-md-frederick", "Frederick", "frederickmd"],
@@ -355,6 +375,16 @@ const server = createServer(async (req, res) => {
           })),
         ] }),
       );
+    if (testingColorado && path === "/api/v1/web/vehicles/") {
+      const car = { ...registration, state: "CO", plate: "CWTEST" };
+      return res.end(JSON.stringify({ results: [car, { ...car, id: "copy" }], count: 2, next: null }));
+    }
+    if (testingColorado && path === "/api/v1/web/vehicles/" + registration.id + "/colorado-springs/") {
+      assert.equal(req.method, "POST");
+      assert.deepEqual(await read(req), { confirmed: true });
+      courtRequests++;
+      return res.end(JSON.stringify({ result: courtRequests === 1 ? "no_payable_records" : "review_required" }));
+    }
     if (testingCounty && path === "/api/v1/web/vehicles/") {
       const vehicle = { ...registration, plate: "DEMO123", state: "VA", city: MONTGOMERY };
       return res.end(JSON.stringify({ results: [vehicle], count: 1, next: null }));
@@ -839,7 +869,7 @@ try {
   await button("Change").waitFor();
   await page.waitForURL("**/#risk");
   // The initial search above covers a Syracuse-only server. Now offer both remote maps.
-  cityCodes = [SYR, DC, MONTGOMERY, NYC, BUFFALO];
+  cityCodes = [SYR, DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO];
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
@@ -882,6 +912,9 @@ try {
   if (!process.env.PWA_URL) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const [width, height, id, street] of [
+      [390, 844, DENVER, "14TH ST"],
+      [390, 844, BOULDER, "Walnut St"],
+      [1280, 800, SPRINGS, "E Pikes Peak Ave"],
       [1280, 800, DC, "10th St NW"],
       [375, 812, MONTGOMERY, "Fairmont Ave"],
       [320, 568, NYC, "W 40 St"],
@@ -909,6 +942,76 @@ try {
         .locator(".eyebrow")
         .filter({ hasText: places[id].name })
         .waitFor();
+      if (id === BOULDER || id === SPRINGS) {
+        await page.getByRole("heading", { name: "Street map" }).waitFor();
+        assert.equal(await page.locator("cw-hourly-chart, .dial, .facts").count(), 0);
+        await shot(id.slice(6));
+        testingColorado = true;
+        await click("Look up parking tickets");
+        await button("Copy plate").waitFor();
+        await button("Show summary").waitFor();
+        assert.equal(await page.locator("cw-colorado option").count(), 1);
+        assert.equal(await button("Add").count(), 0);
+        const first = page.locator("cw-colorado a").first();
+        if (id === BOULDER) {
+          assert.equal(await first.getAttribute("href"), "https://boulder.aimsparking.com/tickets/?cmd=search");
+          await page.getByText(/Enter the ticket number and plate/).waitFor();
+          assert.equal(await page.locator("cw-colorado a").nth(1).getAttribute("href"), "https://payments.metropolis.io/");
+          await page.evaluate(() => {
+            Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+              writeText: async (plate) => { window.copiedPlate = plate; },
+            } });
+          });
+          await click("Copy plate");
+          await see("Plate copied.");
+          assert.equal(await page.evaluate(() => window.copiedPlate), "CWTEST");
+          await page.evaluate(() => { delete navigator.clipboard; delete window.copiedPlate; });
+          await page.getByRole("status").filter({ hasText: "Plate copied." }).click();
+          await shot("boulder-vehicles");
+        } else {
+          assert.equal(new URL(await first.getAttribute("href")).host, "www.ncourt.com");
+          await click("Check CWTEST with nCourt");
+          await page.getByText(/The court found no payable records/).waitFor();
+          await shot("springs-check");
+          await click("Check CWTEST with nCourt");
+          await page.getByText(/Check the court site to verify/).waitFor();
+          assert.equal(courtRequests, 2);
+          assert.equal(await page.getByText(/The court found no payable records/).count(), 0);
+        }
+        testingColorado = false;
+        await button("Show summary").press("Enter");
+        await click("Ticket risk");
+      }
+      if (id === DENVER) {
+        assert.equal(new URL(page.url()).origin, url);
+        assert.match(await page.title(), /CurbWatch/);
+        assert.equal(await page.locator("vite-error-overlay, webpack-dev-server-client-overlay").count(), 0);
+        await page.getByRole("heading", { name: "Street sweeping" }).waitFor();
+        assert.equal(await page.locator("cw-hourly-chart, .dial").count(), 0);
+        const address = page.getByRole("link", { name: "Check your address with Denver" });
+        assert.equal(await address.getAttribute("href"), "https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules");
+        await shot("denver");
+        await click("Citywide tickets");
+        await page.getByRole("heading", { name: /tickets citywide/ }).waitFor();
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await shot("denver-summary");
+        await click("Vehicles");
+        await page.getByRole("heading", { name: "Colorado parking tickets" }).waitFor();
+        assert.equal(await button("Add").count(), 0);
+        const links = page.locator("cw-garage a");
+        assert.equal(await links.count(), 6);
+        for (const link of await links.all()) {
+          const url = new URL(await link.getAttribute("href"));
+          assert.equal(url.protocol, "https:");
+          assert.equal(url.search, url.host === "www.ncourt.com" ? "?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD"
+            : url.host === "boulder.aimsparking.com" ? "?cmd=search" : "");
+          assert.equal(await link.getAttribute("rel"), "noreferrer");
+        }
+        await shot("denver-vehicles");
+        await click("Parked");
+        await see("Check signs for sweeping times on your side of the street.");
+        await click("Ticket risk");
+      }
       if (id === MONTGOMERY) {
         await page.locator(".weekday-counts").waitFor();
         assert.equal(await page.locator(".weekday-counts b").count(), 7);
@@ -1038,7 +1141,7 @@ try {
         await shot("nyc-overview-pan");
       }
     }
-    assert.deepEqual(areaRequests, [places[DC].point, places[MONTGOMERY].point, places[NYC].point, places[BUFFALO].point]);
+    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[DC].point, places[MONTGOMERY].point, places[NYC].point, places[BUFFALO].point]);
     await shot("buffalo");
     await click("Vehicles");
     await button("Buffalo ticket history").waitFor();
@@ -1061,6 +1164,9 @@ try {
   const vehicleLinks = page.locator("cw-garage").getByRole("link");
   assert.equal(await vehicleLinks.count(), 0);
   await shot("vehicles-empty");
+  await click("Colorado parking tickets");
+  await page.getByRole("link", { name: /Colorado Springs parking tickets/ }).waitFor();
+  await click("Back");
   await click("Ticket monitoring");
   await see("No enrolled vehicles.");
   if (!process.env.PWA_URL)

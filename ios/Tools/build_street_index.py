@@ -15,6 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = "us-ny-syracuse"
 REMOTE = {
+    "us-co-denver": "denver.json.gz",
+    "us-co-boulder": "boulder.json.gz",
+    "us-co-colorado-springs": "colorado-springs.json.gz",
     "us-ny-new-york-city": "new-york-city.json.gz",
     "us-md-montgomery-county": "montgomery-county.json.gz",
     "us-dc-washington": "washington-dc.json.gz",
@@ -48,6 +51,7 @@ def record(code, street, block, categories):
     info = json.dumps(dict(name=street, number=block["block"], start=block["from"], end=block["to"],
                            tickets=block.get("tickets", 0), fine=block.get("fine"),
                            categories=[categories[i] for i, _ in block.get("cats", [])],
+                           **({"sweeping": block["sweeping"]} if "sweeping" in block else {}),
                            **({"weekdays": block["weekdays"]} if "weekdays" in block else {})),
                       separators=(",", ":")).encode()
     bounds = min(xs), max(xs), min(ys), max(ys)
@@ -61,9 +65,10 @@ def make_tiles(code, path):
         city = json.load(f)
     streets = city.pop("streets")
     daily = city["version"] == 2 and city["weeks"] == 0
-    if not daily and city["version"] != 1:
+    colorado = code.startswith("us-co-") and city["version"] in (3, 4) and city["weeks"] == 0
+    if not daily and not colorado and city["version"] != 1:
         raise ValueError("Unsupported street snapshot")
-    if city["timeZone"] != "America/New_York":
+    if city["timeZone"] != ("America/Denver" if colorado else "America/New_York"):
         raise ValueError("Update the map clock before adding a new time zone")
     city["streets"] = []
     groups = defaultdict(list)
@@ -71,6 +76,8 @@ def make_tiles(code, path):
         name = street["name"]
         for block in street["blocks"]:
             weekdays = block.get("weekdays")
+            if colorado and any(k in block for k in ("slots", "weekdays", "tickets", "fine", "cats")):
+                raise ValueError("Colorado maps have no block ticket history")
             if daily:
                 if (not isinstance(weekdays, list) or len(weekdays) != 7
                         or not all(type(n) is int and n >= 0 for n in weekdays)

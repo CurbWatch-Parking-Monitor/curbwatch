@@ -213,6 +213,8 @@ final class RiskModel {
     private(set) var truncated = false
     private var noCoverage = false
     private var cityCode: String?
+    var isColorado: Bool { cityCode?.hasPrefix("us-co-") == true }
+    var isDenver: Bool { cityCode == ColoradoParking.denver }
     var isMontgomery: Bool { cityCode == MontgomeryTicketServices.code }
     var isBuffalo: Bool { cityCode == BuffaloTicketServices.code }
     var isWashingtonDC: Bool { cityCode == DCTicketServices.code }

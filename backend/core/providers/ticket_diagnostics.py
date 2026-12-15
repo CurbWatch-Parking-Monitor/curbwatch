@@ -8,6 +8,7 @@ from enum import StrEnum
 
 import sentry_sdk
 from django.core.cache import cache
+from django.db import transaction
 
 from .syracuse_portal import PortalError
 from .ticket_agencies import BALTIMORE, PASSPORT
@@ -72,6 +73,49 @@ class ParseCounts:
     def has_rows(self):
         # eTIMS may still show ticket rows after a change to its payment fields.
         return bool(self.returned or self.parsed or self.visible_rows)
+
+
+# A state registration is a lead for requesting permission, never proof of a
+# Colorado ticket. A one-time court lookup may use a plate from any state.
+CO_ADDED = "CO_PLATE_ADDED"
+SPRINGS_REVIEW = "COSPRINGS_LOOKUP_REVIEW"
+COLORADO_REVIEW = {
+    CO_ADDED: "Colorado · Latest registration",
+    SPRINGS_REVIEW: "Colorado Springs · Court response needs review",
+}
+
+
+def colorado_review(vehicle, signal):
+    """After commit, keep a local pointer and send only a fixed signal to staff."""
+    if signal not in COLORADO_REVIEW or (signal == CO_ADDED and vehicle.state != "CO"):
+        return
+    ref = (vehicle.pk, vehicle.confirmed_at)
+
+    def notify():
+        # A new registration generates one event, regardless of the number of
+        # city monitors. Repeated unverified court results are hourly at most.
+        try:
+            cache.set(review_key(signal), ref, timeout=86400)
+            if signal == SPRINGS_REVIEW and not cache.add("ticket-parser:" + signal, 1, 3600):
+                return
+        except Exception:
+            pass
+        try:
+            if sentry_sdk.is_initialized() and sentry_sdk.get_client().capture_event(
+                {
+                    "level": "warning",
+                    "message": f"{signal} — Check the staff review filter. Get driver permission before testing.",
+                    "fingerprint": [signal],
+                    "tags": {"city": signal.partition("_")[0], "signal": signal},
+                    "threads": {"values": []},
+                }
+            ):
+                return
+        except Exception:
+            pass
+        logging.getLogger(__name__).warning("%s", signal)
+
+    transaction.on_commit(notify)
 
 
 def review_key(signal: str):

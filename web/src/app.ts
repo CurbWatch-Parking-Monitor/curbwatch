@@ -207,6 +207,9 @@ export class App {
   time(t: number) {
     return clock(t, this.zone);
   }
+  stayTime(t: number) {
+    return clock(t, this.stay?.code?.startsWith("us-co-") ? "America/Denver" : "America/New_York");
+  }
   async refreshCoverage() {
     const available = new Set([SYR]);
     if (navigator.onLine) {

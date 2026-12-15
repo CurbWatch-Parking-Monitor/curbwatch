@@ -6,11 +6,15 @@ The developer reference bundles [Scalar API Reference](https://github.com/scalar
 
 The Angular app uses the same municipal snapshots as iOS. [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) provides camera and map controls. The [Syracuse context layer](web/public/syracuse-context.json) contains modified [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The separate JSON database is downloadable at `/syracuse-context.json`. [This script](web/scripts/context.mjs) documents the bounds, rounding and feature selection.
 
-The [regional map](web/public/region.json) uses [public-domain Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) geography at 1:10 million scale. The [overview script](web/scripts/region.py) clips and simplifies the geography and adds street lines from the Buffalo, DC and New York City datasets listed below.
+The [regional map](web/public/region.json) uses [public-domain Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) geography at 1:10 million scale. The [overview script](web/scripts/region.py) clips and simplifies the geography and adds street lines from the Boulder, Buffalo, Colorado Springs, Denver, DC and New York City datasets listed below.
 
 The scanner uses [Tesseract.js](https://github.com/naptha/tesseract.js), its WebAssembly core and [English training data](https://github.com/tesseract-ocr/tessdata_best) under Apache 2.0. The web build includes package licenses in `/licenses/` and bundles the Angular dependency notices as `/licenses/3rdpartylicenses.txt` in the Docker image.
 
 The website bundles Inter under the [SIL Open Font License 1.1](landing/fonts/Inter.txt). The interactive demo uses aggregate counts from [City of Syracuse Open Data](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) via the [iPhone snapshot](ios/CurbWatch/Resources/syracuse-risk.json). Its street map is illustrative.
+
+Boulder and Colorado Springs use U.S. Census Bureau 2026 TIGER/Line [edges](https://www2.census.gov/geo/tiger/TIGER2026/EDGES/) and [places](https://www2.census.gov/geo/tiger/TIGER2026/PLACE/). The [generator](backend/seeds/colorado.py) selects named, addressed street segments in Boulder and El Paso counties and clips them to municipal boundaries.
+
+The Denver map uses the City and County of Denver’s [street centerlines](https://www.arcgis.com/home/item.html?id=8174a75527d0464fa49d24be32646bb1), [street sweeping schedules](https://www.arcgis.com/home/item.html?id=7d8b51c3026c47718e1cecb6385758c8) and [citations issued](https://www.arcgis.com/home/item.html?id=cf9bfe7b0a5d466baeef5419cbe735e6). CurbWatch matches streets to sweeping areas and reports annual citywide totals by type. Denver provides its data as is for informational use. See each source for terms and limitations.
 
 The Bethesda map uses Montgomery County [DOT Parking Tickets](https://data.montgomerycountymd.gov/d/uyb2-cfmc), [street centerlines](https://data.montgomerycountymd.gov/d/9fzp-duv8) and [urban district boundaries](https://data.montgomerycountymd.gov/d/wqcs-ewvy). CurbWatch matches block addresses and calculates weekday counts.
 

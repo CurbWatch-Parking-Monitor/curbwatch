@@ -409,7 +409,7 @@ private struct HomePage: View {
             }
         case .outside:
             VStack(alignment: .leading, spacing: 18) {
-                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a street in Bethesda, Syracuse, New York City or Washington, DC to view ticket history. Use Nearby streets in Buffalo.")
+                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a mapped street to view parking information. Use Nearby streets in Buffalo.")
                 VStack(spacing: 10) {
                     if !model.online { PrimaryButton(title: "Explore Syracuse", symbol: "sparkle.magnifyingglass") { model.exploreBusiestBlock() } }
                     if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
@@ -417,7 +417,7 @@ private struct HomePage: View {
             }
         case .choosing(let candidates):
             VStack(alignment: .leading, spacing: 14) {
-                Message("A few streets are close by. Pick yours to see its risk.")
+                Message(model.isColorado ? "A few streets are close by. Pick yours to see parking information." : "A few streets are close by. Pick yours to see its risk.")
                 RowGroup(items: candidates) { candidate in
                     Button {
                         model.select(candidate.block)
@@ -455,6 +455,8 @@ private struct ResultHeader: View {
         let here = model.isShowingYourBlock
         let caption: LocalizedStringKey = if model.displayedCityCode == NYCTicketServices.code {
             here ? "New York City · You're on" : "New York City · Checking"
+        } else if model.displayedCityCode?.hasPrefix("us-co-") == true, let city = model.city {
+            here ? "\(city.city) · You're on" : "\(city.city) · Checking"
         } else if model.displayedCityCode == MontgomeryTicketServices.code {
             here ? "Bethesda, MD · You're on" : "Bethesda, MD · Checking"
         } else if model.displayedCityCode == BuffaloTicketServices.code {
@@ -523,6 +525,31 @@ private struct ResultSummary: View {
             }
             .sensoryFeedback(.selection, trigger: model.stayHours)
             .sensoryFeedback(.impact(weight: .light), trigger: block.id)
+        } else if model.city?.streetsOnly == true {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Street map").font(.headline)
+                Text("Block ticket history is unavailable here. Check posted signs for parking rules.")
+                    .foregroundStyle(.secondary)
+                Button("Look up parking tickets") {
+                    panel.showSection(.vehicles)
+                    panel.size = .full
+                }
+            }
+        } else if model.city?.citywide != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Street sweeping").font(.headline)
+                if let schedule = block.sweeping {
+                    Text("Area schedule · \(schedule)")
+                } else {
+                    Text("No area schedule published here.")
+                }
+                Text("Check signs for your side of the street. Denver publishes ticket counts citywide only.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Check your address with Denver", destination: ColoradoParking.sweeping)
+                    .observingPortal("services")
+                Button("Citywide tickets") { panel.size = panel.size == .full ? .summary : .full }
+            }
         } else if let days = block.weekdays, let clock = model.clock, let city = model.city {
             VStack(alignment: .leading, spacing: 14) {
                 Text("\(block.ticketCount) matched tickets").font(.headline)
@@ -638,7 +665,20 @@ private struct ResultDetails: View {
                 if let better = model.betterTime(for: block) {
                     BetterTimeRow(better: better, stayHours: model.stayHours, clock: clock)
                 }
-                BlockHistory(count: block.ticketCount, category: block.topCategories.first, fine: block.typicalFine)
+                if let city = model.city, let counts = city.citywide {
+                    let format = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: city.timeZone)
+                    Text("\(counts.total.formatted()) tickets citywide").font(.headline)
+                    Text("Most common violations · \(String(counts.year)) as of \(city.coverageEnd.formatted(format))")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    ForEach(counts.mostCommon, id: \.name) { category in
+                        LabeledContent(category.name, value: category.count.formatted())
+                    }
+                    Text(city.attribution).font(.caption2).foregroundStyle(.secondary)
+                } else if let city = model.city, city.streetsOnly {
+                    Text(city.attribution).font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    BlockHistory(count: block.ticketCount, category: block.topCategories.first, fine: block.typicalFine)
+                }
                 if let insights = model.insights {
                     ExploreCityRow(insights: insights, onExplore: onExplore)
                 }
@@ -659,7 +699,7 @@ private struct ResultDetails: View {
                         .scrollIndicators(.hidden)
                     }
                 }
-                if let city = model.city {
+                if let city = model.city, city.citywide == nil, !city.streetsOnly {
                     let format = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: city.timeZone)
                     if model.displayedCityCode == NYCTicketServices.code {
                         Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")

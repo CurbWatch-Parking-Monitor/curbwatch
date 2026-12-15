@@ -39,14 +39,16 @@ import UserNotifications
 
         issued.balanceCents += 1000
         await fixtures.portal.then(car.plate, .success([issued]))
-        #expect(await store.refresh(car.id, force: true) == .checked(new: 0, updated: 1))
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        #expect(await store.refresh(car.id) == .checked(new: 0, updated: 1))
         #expect(inbox.events.isEmpty)
 
         let sustained = Support.ticket("ABC", status: 16)
         let new = Support.ticket("NEW", status: 1)
         await fixtures.portal.then(car.plate, .success([sustained, new, new]))
         await fixtures.portal.then(other.plate, .success([Support.ticket("XYZ", status: 12)]))
-        await store.refreshAll(force: true)
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        await store.refreshAll()
         #expect(inbox.events.map(\.number) == ["ABC", "NEW", "XYZ"])
         #expect(inbox.events.map(\.vehicleID) == [car.id, car.id, other.id])
         #expect(inbox.events.map(\.previousStatus) == ["Issued", nil, "Paid in full"])
@@ -59,7 +61,8 @@ import UserNotifications
         let reopened = open()
         #expect(reopened.ticketAlertsEnabled)
         await fixtures.portal.then(car.plate, .success([sustained, new]))
-        await reopened.refresh(car.id, force: true)
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        await reopened.refresh(car.id)
         #expect(inbox.events.count == 3)
     }
 
@@ -88,7 +91,8 @@ import UserNotifications
         store.setTicketAlerts(true)
         inbox.unavailable = true
         await fixtures.portal.then(car.plate, .success([Support.ticket("NEW")]))
-        await store.refresh(car.id, force: true)
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        await store.refresh(car.id)
         let first = try #require(inbox.events.first)
         inbox.unavailable = false
         await open().refreshIfStale()
@@ -103,16 +107,19 @@ import UserNotifications
         store.setTicketAlerts(true)
         inbox.unavailable = true
         await fixtures.portal.then(car.plate, .success([Support.ticket("ONE")]))
-        await store.refresh(car.id, force: true)
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        await store.refresh(car.id)
         store.setTicketAlerts(false)
         await fixtures.portal.then(car.plate, .success([Support.ticket("TWO")]))
-        await store.refresh(car.id, force: true)
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        await store.refresh(car.id)
         #expect(!open().ticketAlertsEnabled)
         store.setTicketAlerts(true)
         await store.refreshIfStale()
         #expect(inbox.events.map(\.number) == ["ONE"])
         await fixtures.portal.then(car.plate, .success([Support.ticket("THREE")]))
-        await store.refresh(car.id, force: true)
+        fixtures.clock.advance(VehicleStore.minimumRefreshInterval)
+        await store.refresh(car.id)
         store.remove(car.id)
         let reopened = open()
         #expect(!reopened.monitorsTickets)

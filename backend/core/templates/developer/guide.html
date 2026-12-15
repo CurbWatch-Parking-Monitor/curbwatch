@@ -19,7 +19,7 @@ td,th{padding:.6rem;text-align:left;vertical-align:top;border-bottom:1px solid #
 <body><main>
 <a href="/docs/">← API reference</a>
 <h1>Connect to CurbWatch</h1>
-<p>Open <a href="{{ web }}/#settings/developer">Profile → API access</a> on the web to create a key. Grant only the permissions and vehicles you need. Save the secret when shown. Keep it in a server-side secret store. Replacing or revoking it disconnects agents and stops webhooks.</p>
+<p>Open <a href="{{ web }}/#settings/developer">Settings → API &amp; MCP</a> on the web to create a key. Grant only the permissions and vehicles you need. Save the secret when shown. Keep it in a server-side secret store. Replacing or revoking it disconnects agents and stops webhooks.</p>
 <h2>Try a free request</h2>
 <pre>curl -H "X-API-Key: $CURBWATCH_KEY" {{ origin }}/api/public/v1/usage/</pre>
 <p>Free accounts get 100 reads and five fresh checks each UTC calendar month. Leave at least one second between calls across clients, even for usage, status, city listings and polling. These four operations have no monthly cost. Each list page is one read. Follow <code>next_page</code> until null.</p>

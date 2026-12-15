@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .issuers import officer_fields
+
 
 class PortalError(Exception):
     pass
@@ -75,6 +77,7 @@ def normalize_ticket(raw, expected_plate=None):
     issued_at = issue_time(raw.get("issue_date"))
     return {
         "ticket_number": number,
+        **officer_fields(raw),
         "issued_at": issued_at,
         "time_source": "ticket_issue_date" if issued_at else "unknown",
         "description": "; ".join(dict.fromkeys(d for d in descriptions if d))

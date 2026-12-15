@@ -12,9 +12,11 @@ from django.db.models.functions import TruncMonth
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
+from . import leaderboards
 from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
-from .providers import IMPORTERS, dc_source, new_york_city, syracuse, washington_dc
+from .providers import IMPORTERS, dc_source, new_york_city, nyc_source, syracuse, washington_dc
+from .providers.issuers import identifier, officer_fields, ticket_details
 from .providers.rollups import Activity
 from .public_imports import DAY, dc_download, nyc_download, syracuse_download
 from .schedule import next_night
@@ -37,7 +39,8 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
     with connection.cursor() as cursor:
         cursor.execute("""
             CREATE TEMP TABLE incoming (
-                number text PRIMARY KEY, issued_on date, status text, feature jsonb NOT NULL
+                number text PRIMARY KEY, issued_on date, status text, feature jsonb NOT NULL,
+                badge_number text, officer_id text
             ) ON COMMIT DROP
         """)
         try:
@@ -47,7 +50,20 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                     number, day, status = provider.identify(feature)
                     if not isinstance(number, str) or not number.strip():
                         raise ValueError("Missing source ticket number")
-                    copy.write_row((number, day, status, Jsonb(feature)))
+                    if provider is new_york_city:
+                        # Keep the ten-field map record compatible with earlier imports.
+                        badge = None
+                        officer = None
+                        if len(feature) == nyc_source.ISSUE_WIDTH:
+                            officer = identifier(feature.pop())
+                        elif len(feature) != nyc_source.ISSUE_WIDTH - 1:
+                            raise ValueError("Unexpected NYC issue columns")
+                    else:
+                        fields = officer_fields(feature["attributes"])
+                        badge, officer = fields.get("badge_number"), fields.get("officer_id")
+                        if fields:
+                            feature["attributes"] = ticket_details(feature["attributes"])
+                    copy.write_row((number, day, status, Jsonb(feature), badge, officer))
         except IntegrityError as exc:
             if provider in (washington_dc, new_york_city):
                 raise ValueError("Duplicate ticket in municipal download") from exc
@@ -97,16 +113,23 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                 JOIN core_violationkey k ON k.ticket_number=i.number AND k.city_id=%s
             ) AS src ON saved.id=src.id AND saved.city_id=%s AND {match}
             WHEN MATCHED AND (NOT saved.in_feed OR saved.feature IS DISTINCT FROM src.feature
+                OR (src.badge_number IS NOT NULL AND saved.badge_number IS DISTINCT FROM src.badge_number)
+                OR (src.officer_id IS NOT NULL AND saved.officer_id IS DISTINCT FROM src.officer_id)
                 OR saved.issued_on IS DISTINCT FROM src.issued_on OR saved.status IS DISTINCT FROM src.status)
                 THEN UPDATE SET issued_on=src.issued_on,status=src.status,feature=src.feature,
+                    badge_number=coalesce(src.badge_number,saved.badge_number),
+                    officer_id=coalesce(src.officer_id,saved.officer_id),
                     in_feed=true,updated_at=now()
             WHEN NOT MATCHED BY TARGET THEN
-                INSERT (id,city_id,ticket_number,issued_on,status,feature,in_feed,first_seen,updated_at)
-                VALUES (src.id,src.city_id,src.number,src.issued_on,src.status,src.feature,true,now(),now())
+                INSERT (id,city_id,ticket_number,issued_on,status,feature,badge_number,officer_id,
+                        in_feed,first_seen,updated_at)
+                VALUES (src.id,src.city_id,src.number,src.issued_on,src.status,src.feature,
+                        src.badge_number,src.officer_id,true,now(),now())
         """,
             [city.pk, city.pk, *args],
         )
         cursor.execute("DROP TABLE incoming")
+        leaderboards.refresh_days(city.pk, provider, match, args)
         return moved
 
 
@@ -271,6 +294,22 @@ def sync_batch(code, claim, full, since):
     current = City.objects.defer("snapshot").filter(pk=code).first()
     if claim and (not current or str(current.lease) != claim):
         return None
+    # An upgraded installation may have years of tickets but no daily summaries.
+    # Finish one month per worker lease, without downloading the archive again.
+    if current and (missing := leaderboards.missing_months(current)):
+        with transaction.atomic():
+            city = City.objects.select_for_update().defer("snapshot").get(pk=code)
+            if claim and str(city.lease) != claim:
+                return None
+            if city.archive_state != current.archive_state:
+                raise ValueError("Archive changed during leaderboard backfill, retry")
+            leaderboards.refresh_month(code, provider, missing[0])
+            if missing[0] in leaderboards.missing_months(city):
+                raise ValueError("Daily counts disagree with the municipal archive")
+            if len(missing) == 1 and not city.archive_state.get("pending"):
+                leaderboards.publish_leaderboards(code, provider)
+            City.objects.filter(pk=code).update(lease=None, next_check=timezone.now(), failures=0)
+            return {"pending": True}
     if provider is new_york_city:
         batch = nyc_download(current, full, since)
     elif provider is washington_dc:
@@ -335,6 +374,7 @@ def sync_batch(code, claim, full, since):
                     city.save(update_fields=["summary"])
                 batch.state["published"] = True
                 city.archive_state = batch.state
+                leaderboards.publish_leaderboards(code, provider)
             now = timezone.now()
             City.objects.filter(pk=code).update(
                 archive_state=city.archive_state,

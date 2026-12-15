@@ -51,6 +51,19 @@ def street_name(display):
     return " ".join(words)
 
 
+def street_address(value):
+    """Parse the printed address even when no MAR geometry is available."""
+    location = (value or "").strip().upper()
+    quad = re.search(r"\b(NW|NE|SW|SE)\b", location)
+    if quad:
+        location = location[: quad.end()]
+    match = re.fullmatch(
+        r"(?:(?:FRONT|SIDE|REAR|BLOCK)(?: OF)? |AT |ON )?(\d+|UNIT)\s+(?:(BLK|BLOCK)(?: OF)? )?(.+)",
+        " ".join(location.split()),
+    )
+    return location, quad, match
+
+
 def issue_hour(raw):
     text = str(raw).strip()
     if not re.fullmatch("[0-9]{1,4}", text):
@@ -148,15 +161,8 @@ class StreetIndex:
             raise ValueError("No DC street geometry matched MAR")
 
     def resolve(self, a):
-        location = (a.get("LOCATION") or "").strip().upper()
+        location, quad, match = street_address(a.get("LOCATION"))
         key, method = self.links.get(a.get("MAR_ID"), (None, "unknown_id"))
-        quad = re.search(r"\b(NW|NE|SW|SE)\b", location)
-        if quad:
-            location = location[: quad.end()]
-        match = re.fullmatch(
-            r"(?:(?:FRONT|SIDE|REAR|BLOCK)(?: OF)? |AT |ON )?(\d+|UNIT)\s+(?:(BLK|BLOCK)(?: OF)? )?(.+)",
-            " ".join(location.split()),
-        )
         name = street_name(match[3]) if match and quad else None
         if match:
             low = 1 if match[1] == "UNIT" else int(match[1])

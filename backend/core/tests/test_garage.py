@@ -1,14 +1,16 @@
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from core.models import PushDevice, Session, Ticket, User, Vehicle
+from core.models import Delivery, Notification, PushDevice, Session, Ticket, User, Vehicle
 from core.providers import new_york_city, washington_dc
 from core.snapshots import prepare, publish
-from core.tasks import dispatch
+from core.tasks import dispatch, reconcile
 
 from .test_api import API, CACHE, CODE, PROFILE, fixture
 
@@ -43,6 +45,7 @@ class GarageTests(APITestCase):
         ticket = Ticket.objects.create(vehicle=existing, number="TEST", details={})
         first = self.client.post(URL, DATA, format="json")
         self.assertEqual(first.status_code, 200, first.content)
+        self.assertTrue(all(r["notifications_enabled"] for r in first.json()))
         self.assertEqual(
             {r["city"]: r["license_type"] for r in first.json()},
             {CODE: "", washington_dc.CODE: "", new_york_city.CODE: "COM"},
@@ -58,6 +61,65 @@ class GarageTests(APITestCase):
             {c.kwargs["args"][1] for c in send.call_args_list}, {r["id"] for r in first.json()}
         )
 
+    def test_mute_is_per_owner_plate_and_state_and_survives_reenrollment(self):
+        other = User.objects.create_user(**dict(PROFILE, email="other@example.invalid"))
+        for owner, state, plate in [
+            (other, "NY", "00TEST"),
+            (self.user, "PA", "00TEST"),
+            (self.user, "NY", "01TEST"),
+        ]:
+            Vehicle.objects.create(user=owner, city_id=CODE, plate=plate, state=state)
+        with self.settings(ENABLE_DC_CHECKS=False):
+            response = self.client.post(URL, DATA | {"notifications_enabled": False}, format="json")
+        self.assertEqual(len(response.json()), 2)
+        self.assertFalse(any(v["notifications_enabled"] for v in response.json()))
+        # Older clients omit the flag. A newly enabled city inherits the same preference.
+        vehicles = self.client.post(URL, DATA, format="json").json()
+        self.assertEqual(len(vehicles), 3)
+        self.assertFalse(any(v["notifications_enabled"] for v in vehicles))
+        url = API + "vehicles/" + vehicles[0]["id"] + "/"
+        self.assertEqual(self.client.patch(url, {}, format="json").status_code, 400)
+        enable = {"notifications_enabled": True}
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.patch(url, enable, format="json").status_code, 404)
+        self.assertEqual(Vehicle.objects.filter(notifications_enabled=True).count(), 3)
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.client.patch(url, enable, format="json").json(), enable)
+        self.assertFalse(Vehicle.objects.filter(notifications_enabled=False).exists())
+
+    @override_settings(MAIL_ENABLED=True, PUSH_PLATFORMS=["ios"])
+    def test_mute_cancels_queued_alerts_and_keeps_collecting_tickets(self):
+        session = Session.objects.create(
+            user=self.user, digest="test", expires_at=timezone.now() + timedelta(days=1)
+        )
+        PushDevice.objects.create(session=session, platform="ios", token="AB" * 32)
+        self.client.post(URL, DATA, format="json")
+        vehicle = Vehicle.objects.get(city_id=CODE)
+        url = API + "vehicles/" + str(Vehicle.objects.get(city_id=washington_dc.CODE).id) + "/"
+        vehicle.last_success = timezone.now()
+        vehicle.save()
+        row = {"ticket_number": "TEST", "status": "Open"}
+        reconcile(vehicle, [row])
+        self.assertEqual(Delivery.objects.filter(state="pending").count(), 2)
+        self.assertEqual(
+            self.client.patch(url, {"notifications_enabled": False}, format="json").status_code, 200
+        )
+        self.assertEqual(Delivery.objects.filter(state="cancelled").count(), 2)
+        vehicle.refresh_from_db()
+        changed = [dict(row, status="Paid"), dict(row, ticket_number="NEW")]
+        reconcile(vehicle, changed)
+        self.assertEqual(Ticket.objects.count(), 2)
+        self.assertEqual(Ticket.objects.get(number="TEST").details["status"], "Paid")
+        self.assertEqual(Notification.objects.count(), 1)
+        self.assertEqual(Delivery.objects.count(), 2)
+        self.client.patch(url, {"notifications_enabled": True}, format="json")
+        vehicle.refresh_from_db()
+        reconcile(vehicle, changed)
+        self.assertFalse(Delivery.objects.filter(state="pending").exists())
+        reconcile(vehicle, [dict(row, ticket_number="LATER")])
+        self.assertEqual(Notification.objects.count(), 2)
+        self.assertEqual(Delivery.objects.filter(state="pending").count(), 2)
+
     def test_invalid_save_is_atomic(self):
         for fields in [
             dict(confirmed=False),
@@ -65,6 +127,7 @@ class GarageTests(APITestCase):
             dict(state="XX"),
             dict(plate="UNKNOWN"),
             dict(license_type="ZZZ"),
+            dict(notifications_enabled="invalid"),
         ]:
             self.assertEqual(self.client.post(URL, DATA | fields, format="json").status_code, 400)
         self.assertEqual(
@@ -106,8 +169,8 @@ class GarageTests(APITestCase):
         web = API + "web/"
         client.get(web + "bootstrap/", secure=True)
 
-        def post(path, body, owner):
-            return client.post(
+        def write(path, body, owner, method=client.post):
+            return method(
                 web + path,
                 body,
                 format="json",
@@ -117,14 +180,19 @@ class GarageTests(APITestCase):
                 HTTP_X_CURBWATCH_OWNER=str(owner),
             )
 
-        other = post("auth/signup/", dict(PROFILE, email="garage@example.invalid"), 0).json()[
+        other = write("auth/signup/", dict(PROFILE, email="garage@example.invalid"), 0).json()[
             "user"
         ]["id"]
-        self.assertEqual(post("vehicles/garage/", DATA, self.user.pk).status_code, 403)
+        self.assertEqual(write("vehicles/garage/", DATA, self.user.pk).status_code, 403)
         self.assertFalse(Vehicle.objects.exists())
-        self.assertEqual(post("vehicles/garage/", DATA, other).status_code, 200)
+        self.assertEqual(write("vehicles/garage/", DATA, other).status_code, 200)
         self.assertEqual(self.client.get(API + "vehicles/").json()["count"], 0)
         self.assertEqual(Vehicle.objects.filter(user_id=other).count(), 3)
+        path = f"vehicles/{Vehicle.objects.first().pk}/"
+        mute = {"notifications_enabled": False}
+        self.assertEqual(write(path, mute, self.user.pk, client.patch).status_code, 403)
+        self.assertEqual(write(path, mute, other, client.patch).json(), mute)
+        self.assertFalse(Vehicle.objects.filter(notifications_enabled=True).exists())
 
     def test_database_garage_restore_edit_remove_and_isolation(self):
         url = API + "account-data/"
@@ -167,7 +235,10 @@ class GarageTests(APITestCase):
             User.objects.create_user(**(PROFILE | {"email": "another@example.invalid"}))
         )
         assert self.client.get(url).json() == {
-            "profile": {}, "cars": [], "current": None, "pushRegistered": False
+            "profile": {},
+            "cars": [],
+            "current": None,
+            "pushRegistered": False,
         }
         assert self.client.put(detail, edit, format="json").status_code == 404
         assert self.client.delete(detail + "?revision=2").status_code == 404

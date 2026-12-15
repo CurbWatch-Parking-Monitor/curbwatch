@@ -176,6 +176,7 @@ class Vehicle(Refreshable):
     plate = models.CharField(max_length=12)
     state = models.CharField(max_length=2)
     license_type = models.CharField(max_length=3, blank=True, default="")
+    notifications_enabled = models.BooleanField(default=True)
     source_updated_at = models.DateTimeField(null=True, blank=True)
     confirmed_at = models.DateTimeField(auto_now_add=True)
 
@@ -184,6 +185,12 @@ class Vehicle(Refreshable):
 
     class Meta:
         verbose_name = "monitored vehicle"
+        indexes = [
+            models.Index(fields=["city", "plate", "state", "license_type"], name="vehicle_lookup"),
+            models.Index(
+                fields=["lease"], condition=models.Q(lease__isnull=False), name="vehicle_lease"
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "city", "state", "plate", "license_type"],
@@ -197,6 +204,8 @@ class Ticket(models.Model):
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE)
     number = models.CharField(max_length=80)
+    badge_number = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    officer_id = models.CharField(max_length=64, null=True, blank=True, editable=False)
     details = models.JSONField()
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -226,6 +235,8 @@ class PublicViolation(models.Model):
 
     city = models.ForeignKey(City, on_delete=models.PROTECT)
     ticket_number = models.TextField()
+    badge_number = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    officer_id = models.CharField(max_length=64, null=True, blank=True, editable=False)
     issued_on = models.DateField(null=True)
     status = models.TextField(null=True)
     feature = models.JSONField()

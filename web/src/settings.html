@@ -41,7 +41,7 @@
         <h3>Import earlier records</h3>
         <p>Found {{ legacy.cars.length }} vehicles and {{ legacy.stays.length }} stays in this browser. Check the registration details. Your earlier profile will also be imported if available.</p>
         @for (car of legacy.cars; track car.plate) {
-          <label>NYC license type · {{ car.state }} {{ car.plate }}
+          <label>License Type · {{ car.state }} {{ car.plate }}
             <select [(ngModel)]="car.license_type">
               @for (t of types; track t) { <option>{{ t }}</option> }
             </select>
@@ -85,17 +85,54 @@
       /></label>
       @if (p.remind || p.remote) {
         <p class="fine">
-          Alerts show while open, 15 minutes before activity rises, 15 minutes
-          before expiry and when time is up. Background alerts share only
-          notification details and delivery times. Offline delivery can be
-          delayed.
+          Get reminders 15 minutes before ticket activity rises, 15 minutes
+          before your parking time ends and when time is up.
         </p>
-        @if (store.pushKey) {
+        @switch (store.notificationPermission) {
+          @case ("default") {
+            <p class="fine">
+              Would you like browser notifications for these reminders?
+            </p>
+            <button
+              class="soft"
+              [disabled]="store.requestingNotifications"
+              (click)="store.requestNotifications()"
+            >
+              Allow browser notifications
+            </button>
+          }
+          @case ("granted") {
+            <p class="fine" role="status">
+              Browser notifications are on.
+              @if (!p.remote || !store.supportsPush) {
+                Keep CurbWatch open to receive reminders.
+              }
+            </p>
+          }
+          @case ("denied") {
+            <p class="fine" role="status">
+              Reminders appear in CurbWatch. To allow browser notifications,
+              change this site’s permissions in your browser.
+            </p>
+          }
+          @default {
+            <p class="fine">
+              Browser notifications are unavailable here. Reminders still appear
+              in CurbWatch while it’s open.
+            </p>
+          }
+        }
+        @if (
+          p.remote ||
+          (store.supportsPush && store.notificationPermission === "granted")
+        ) {
+          <p class="fine">
+            Background alerts can reach you when CurbWatch is closed. They share
+            reminder types and delivery times with the server.
+          </p>
           <button class="soft" (click)="background()">
             {{ p.remote ? "Turn off" : "Enable" }} background alerts
           </button>
-        } @else {
-          <p class="fine">Background push is unavailable on this server.</p>
         }
       }
       <button class="row" (click)="show('privacy')">
@@ -121,9 +158,6 @@
         <p>{{ store.user.email }}</p>
         <button class="row" (click)="show('monitor')">
           Ticket monitoring <cw-icon name="right" />
-        </button>
-        <button class="row" (click)="show('developer')">
-          API access <cw-icon name="right" />
         </button>
         <button class="row" (click)="show('inbox')">
           Notifications <cw-icon name="right" />
@@ -217,7 +251,7 @@
         >
         @if (code === nyc) {
           <label
-            >License type<select [(ngModel)]="license">
+            >License Type<select [(ngModel)]="license">
               <option value="">Choose a code</option>
               @for (t of types; track t) {
                 <option>{{ t }}</option>
@@ -268,15 +302,18 @@
       } @empty {
         <p>No enrolled vehicles.</p>
       }
-      @for (s of services; track s.url) {
-        <a [href]="s.url" target="_blank" rel="noreferrer">{{ s.label }} ↗</a>
-      }
     }
     @if (page === "tickets") {
-      <h2>{{ selected?.plate }}</h2>
+      @if (selected; as v) {
+        <h2>{{ v.plate }}</h2>
+        <cw-vehicle-notifications [registration]="v" />
+      }
       @for (t of tickets; track t.number) {
         <article>
-          <h3>{{ t.number }} · {{ t.details.status }}</h3>
+          <div class="ticket-meta">
+            <h3>{{ t.number }}</h3>
+            <cw-ticket-status [ticket]="t.details" [full]="true" />
+          </div>
           <p>{{ t.details.description }} {{ t.details.location_name }}</p>
           <p>
             {{
@@ -336,9 +373,6 @@
       }
     }
     @if (page === "profile") {
-      <button class="row" (click)="show('developer')">
-        API access <cw-icon name="right" />
-      </button>
       <p>Your profile is saved to your account separately from your login details.</p>
       <label>Name<input [(ngModel)]="profile.name" maxlength="100" /></label
       ><label>Email<input [(ngModel)]="profile.email" type="email" /></label>
@@ -415,7 +449,7 @@
         Activity describes past enforcement. Check signs before parking.
       </p>
       <p>Your profile, vehicles, tickets, preferences and saved parking locations are stored in your account. Sign out on shared devices.</p>
-      <p>Push permission · {{ permission }}</p>
+      <p>Browser notifications · {{ store.notificationPermission }}</p>
       <p>
         Use your browser’s site settings to manage camera, notification and
         location permissions.

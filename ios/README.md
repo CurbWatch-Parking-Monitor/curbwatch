@@ -73,7 +73,7 @@ With the [default backend](../backend/README.md#washington-dc), sign in, enable 
 
 In DC, **Vehicles** includes Add and DC DMV services. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. The two DMV links also appear in account monitoring. They never include a saved plate. On-device Syracuse checks are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
 
-Signed-in drivers use **Save and Monitor** with or without a vehicle name. The registration state defaults to NY and the NYC license type to PAS (passenger). The save enrolls the plate in all enabled cities and leaves the checked draft available for retry on failure. Demo data stays local. Settings → Ticket monitoring manages individual enrollments. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
+Signed-in drivers use **Save and Monitor** with or without a vehicle name. The registration state defaults to NY and License Type to PAS (passenger). Monitoring notifications default to on. Change them on the vehicle or in Settings → Ticket monitoring. Muting alerts keeps ticket history up to date. The save enrolls the plate in all enabled cities and leaves the checked draft available for retry on failure. Demo data stays local. Settings → Ticket monitoring manages individual enrollments. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
 
 ## What's built
 
@@ -163,7 +163,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 - Add a plate by typing it or scanning it: the live camera (VisionKit) or a photo (Vision), read
   on the phone. A scanned plate needs the same text in two frames, and you confirm every
   character before checking it. The camera never guesses the state.
-- A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
+- CurbWatch looks up a plate on the City of Syracuse’s public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
 - Turn on **Push alerts for monitored vehicles** in Settings or when saving a plate. After you allow notifications and this iPhone registers, **Send test push** appears in Settings only on TestFlight installs. The server checks monitored plates while the app is closed. A ticket push opens Vehicles. The test creates no tickets. Follow the [server setup and TestFlight checklist](../backend/README.md#apple-push-on-apollo-labs) before distributing a build.
 - Turn on **Settings → Notifications → On-device ticket alerts** to watch saved Syracuse plates locally. Allow
@@ -173,17 +173,14 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 - Opening Vehicles checks plates last checked at least an hour ago. With alerts on, CurbWatch
   also checks while active, on return, and during iOS Background App Refresh. iOS chooses when
   background checks run. A change is reported when observed, so a status that starts and ends
-  between checks can be missed. Check Now requests an earlier check (once per minute per plate).
+  between checks can be missed. Check Now requests an earlier check (once every two minutes per plate across iPhone and web).
 - All checks share the same queue. Tickets are merged by number and never deleted by a check.
   Pending on-device alerts wait in memory until iOS accepts them or the session ends. Turning alerts off
   clears unsent alerts. Removing a vehicle removes its pending alerts.
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the
   currently loaded Syracuse street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
   appears only at a corner, and a place it can't match isn't mapped.
-- **Privacy**. The account stores plates, states, NYC license types and tickets. The on-device portal client uses
-  `https://mvb.syr.gov`, read-only: the tickets page for a session cookie, the ticket search and a
-  ticket's detail (`TicketPortal`). Nothing ever goes to a payment page, there's no web view, and
-  there are no analytics.
+- **Privacy**. The account stores plates, states, license types and tickets. The signed-in app uses the CurbWatch lookup endpoint. CurbWatch forwards the plate to Syracuse. The direct portal client is only compiled for debug fixtures and tests.
 
 The subscription preview is hidden in Settings for early builds. To restore it, add
 `CW_SUBSCRIPTION_PREVIEW` to the app target’s Active Compilation Conditions.
@@ -262,7 +259,7 @@ python3 ios/Tools/build_risk_snapshot.py
 | Folder | What's in it |
 | --- | --- |
 | `CurbWatch/Model` | Data loading (`CityRiskMap`), risk math (`RiskEngine`), GPS-to-block matching (`BlockMatcher`), location (`LocationService`), parking session and reminders (`Parking`), screen state (`RiskModel`) |
-| `CurbWatch/Model/Vehicles` | Saved vehicles (`VehicleStore`, `VehicleRecords`), the read-only ticket site client (`TicketPortal`, `PortalParser`), placing tickets on streets (`TicketLocator`), the scanner's plate filter (`PlateCandidates`) |
+| `CurbWatch/Model/Vehicles` | Saved vehicles (`VehicleStore`, `VehicleRecords`), the authenticated ticket lookup client (`AccountTicketLookup`, `PortalParser`), placing tickets on streets (`TicketLocator`), the scanner's plate filter (`PlateCandidates`) |
 | `CurbWatch/Views` | The screen (`RiskHomeView`), the panel's state (`PanelModel`), its pages (`RiskPanel`, `StreetSearch`, `ParkedPage`) and rail (`PanelRail`), shared panel pieces (`PanelComponents`), dial, hourly chart, map |
 | `CurbWatch/Views/Splash` | The launch splash: the mark's outlines and colours (`CurbWatchMark`), the animation (`LaunchSplashView`), its window (`LaunchSplash`) |
 | `CurbWatch/Views/Vehicles` | The Vehicles pages (list, vehicle, ticket, Add a Vehicle, scanner), the plate card and shared rows |

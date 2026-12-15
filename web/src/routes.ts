@@ -3,7 +3,7 @@ export type Tab = (typeof tabs)[number];
 
 export const settingsPages: Record<string, string> = {
   home: "Settings",
-  developer: "API access",
+  developer: "API & MCP",
   account: "Account",
   profile: "Profile",
   monitor: "Ticket monitoring",

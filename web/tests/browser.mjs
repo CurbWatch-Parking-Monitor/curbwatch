@@ -27,10 +27,127 @@ const fixture = {
       issued_at: "2026-11-20T17:00:00Z",
       balance_cents: 3200,
       fine_cents: 3200,
-      status: "Open",
+      status_id: 13,
+      status: "Status 13",
+    },
+    {
+      ticket_number: "0002",
+      description: "Parking violation",
+      issued_at: "2026-03-02T16:18:00Z",
+      balance_cents: 0,
+      fine_cents: 4000,
+      status_id: 19,
+      status: "Paid in full",
+    },
+    {
+      ticket_number: "0003",
+      description: "Parking violation",
+      issued_at: "2026-02-03T15:17:00Z",
+      balance_cents: 0,
+      fine_cents: 4000,
+      status_id: 12,
+      status: "Adjudication dismissed",
+    },
+    {
+      ticket_number: "0004",
+      description: "Parking violation",
+      issued_at: "2026-01-30T14:53:00Z",
+      balance_cents: 0,
+      fine_cents: 4000,
+      status_id: 16,
+      status: "Adjudication sustained",
     },
   ],
 };
+const registration = {
+  id: "00000000-0000-4000-8000-000000000123",
+  city: DC,
+  plate: "TEST482",
+  state: "NY",
+  license_type: "",
+  notifications_enabled: false,
+  failures: 0,
+};
+let rejectChange = false;
+let lookupFailure;
+const subscriptions = [];
+
+// Requests from a service-worker-controlled WebKit page can bypass page.route.
+// Return the same records and failures from the HTTP server and Playwright.
+function garageResponse(path, method, data) {
+  if (path === "/api/v1/web/vehicles/") {
+    assert.equal(method, "GET");
+    return { json: { results: subscriptions, next: null } };
+  }
+  if (path === "/api/v1/web/tickets/") {
+    assert.equal(method, "GET");
+    return { json: { results: [], next: null } };
+  }
+  if (path === "/api/v1/web/vehicles/" + registration.id + "/") {
+    assert.equal(method, "PATCH");
+    assert.deepEqual(data, {
+      notifications_enabled: !registration.notifications_enabled,
+    });
+    if (rejectChange) return { status: 503, json: {} };
+    registration.notifications_enabled = data.notifications_enabled;
+    return { json: data };
+  }
+  if (path === "/api/v1/web/garage-cars/" + database.cars[0]?.id + "/") {
+    assert.equal(method, "PUT");
+    assert.equal(data.revision, database.cars[0].revision);
+    database.cars[0] = { ...data, revision: data.revision + 1 };
+    return { json: database.cars[0] };
+  }
+  assert.equal(method, "POST");
+  if (path === "/api/v1/web/vehicles/garage/") {
+    const { car, importing, ...fields } = data;
+    assert.equal(importing, false);
+    if (data.plate === "TEST482") {
+      assert.deepEqual(fields, {
+        plate: "TEST482",
+        state: "NY",
+        license_type: "PAS",
+        notifications_enabled: false,
+        confirmed: true,
+      });
+      assert.equal(car.tickets[0].ticket_number, "0001");
+    } else {
+      assert.deepEqual(fields, {
+        plate: "NEW731",
+        state: "PA",
+        license_type: "COM",
+        notifications_enabled: true,
+        confirmed: true,
+      });
+      enrollments++;
+      if (enrollments === 1) {
+        return { status: 503, json: { detail: "Retry enrollment" } };
+      }
+    }
+    const saved = data.plate === "TEST482"
+      ? registration
+      : { ...fields, id: crypto.randomUUID(), city: SYR };
+    database.cars.push({ ...car, id: crypto.randomUUID(), revision: 1 });
+    subscriptions.push(saved);
+    return { json: [saved] };
+  }
+  assert.equal(path, "/api/v1/web/lookup/");
+  assert.deepEqual(data, {
+    plate: lookupFailure || lookups < 2 ? "TEST482" : "NEW731",
+    confirmed: true,
+  });
+  if (lookupFailure) {
+    const status = lookupFailure;
+    lookupFailure = undefined;
+    return {
+      status,
+      headers: status === 429 ? { "Retry-After": "37" } : {},
+      json: {},
+    };
+  }
+  lookups++;
+  return { json: lookups <= 2 ? fixture : { tickets: [] } };
+}
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/web-config.json") {
@@ -97,6 +214,29 @@ const server = createServer(async (req, res) => {
         JSON.stringify({ results: [...history.values()], next: null }),
       );
     }
+    if (path === "/api/v1/web/profile/api-key/")
+      return res.end(
+        JSON.stringify({
+          usage: {
+            plan: "Free",
+            reads: { remaining: 100, limit: 100 },
+            checks: { remaining: 5, limit: 5 },
+            requests_per_second: 1,
+            reset_at: "2027-01-01T00:00:00Z",
+          },
+          key: {
+            prefix: "cw_test",
+            created: "2026-12-01T00:00:00Z",
+            scopes: ["activity:read"],
+            vehicles: [],
+          },
+          docs: "/docs/",
+          mcp: "https://api.example.invalid/mcp",
+          vehicles: [],
+          agents: [],
+          hooks: [],
+        }),
+      );
     const viewport = path === "/api/v1/web/streets/viewport/";
     if (viewport || path === "/api/v1/web/streets/nearby/") {
       assert.equal(req.method, "POST");
@@ -163,47 +303,13 @@ const server = createServer(async (req, res) => {
     }
     if (path === "/api/v1/web/cities/")
       return res.end(
-        JSON.stringify({ results: cityCodes.map((code) => ({ code })) }),
+        JSON.stringify({ results: cityCodes.map((code) => ({ code, ticket_checks: true })) }),
       );
-    if (path === "/api/v1/web/vehicles/garage/") {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      const data = JSON.parse(body);
-      const { car, importing, ...registration } = data;
-      assert.equal(importing, false);
-      if (data.plate === "TEST482") {
-        assert.deepEqual(registration, {
-          plate: "TEST482",
-          state: "NY",
-          license_type: "PAS",
-          confirmed: true,
-        });
-        assert.equal(car.tickets[0].ticket_number, "0001");
-      } else {
-        assert.deepEqual(registration, {
-          plate: "NEW731",
-          state: "PA",
-          license_type: "COM",
-          confirmed: true,
-        });
-        enrollments++;
-        if (enrollments === 1) {
-          res.statusCode = 503;
-          return res.end(JSON.stringify({ detail: "Retry enrollment" }));
-        }
-      }
-      database.cars.push({ ...car, id: crypto.randomUUID(), revision: 1 });
-      return res.end(JSON.stringify([{ ...registration, city: SYR }]));
-    }
-    assert.equal(path, "/api/v1/web/lookup/");
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    assert.deepEqual(JSON.parse(body), {
-      plate: lookups === 0 ? "TEST482" : "NEW731",
-      confirmed: true,
-    });
-    lookups++;
-    return res.end(JSON.stringify(lookups === 1 ? fixture : { tickets: [] }));
+    const response = garageResponse(
+      path, req.method, req.method === "GET" ? null : await read(req),
+    );
+    res.writeHead(response.status ?? 200, response.headers ?? {});
+    return res.end(JSON.stringify(response.json));
   }
   try {
     const bytes = await readFile(
@@ -538,6 +644,64 @@ try {
   if (needsRetry) await click("Retry");
   assert.ok((await verified).ok());
   await see("5h 0m");
+  if (!process.env.PWA_URL) {
+    // Exercise the permission choices without showing an OS prompt or sending push.
+    await page.evaluate(() => {
+      window.reminderTest = { prompts: 0, alerts: [] };
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: {
+          permission: "default",
+          async requestPermission() {
+            window.reminderTest.prompts++;
+            if (window.reminderTest.prompts === 2) this.permission = "granted";
+            return this.permission;
+          },
+        },
+      });
+      ServiceWorkerRegistration.prototype.showNotification = async (
+        title,
+        options,
+      ) => {
+        window.reminderTest.alerts.push({ title, ...options });
+      };
+    });
+    await click("Profile and settings");
+    const reminders = page.getByRole("checkbox", { name: "Parking reminders" });
+    const prompts = () => page.evaluate(() => window.reminderTest.prompts);
+    assert.equal(await prompts(), 0);
+    await reminders.check();
+    assert.equal(await prompts(), 1);
+    await button("Allow browser notifications").scrollIntoViewIfNeeded();
+    await shot("notification-request");
+    await click("Allow browser notifications");
+    await page.getByText(/Browser notifications are on/).waitFor();
+    assert.equal(await prompts(), 2);
+    assert.equal(await button("Enable background alerts").count(), 0);
+    await shot("notifications-on");
+    await click("Close settings");
+    await page.clock.setFixedTime(new Date("2026-12-08T14:45:00-05:00"));
+    await page.waitForFunction(() => window.reminderTest.alerts.length);
+    const [alert] = await page.evaluate(() => window.reminderTest.alerts);
+    assert.equal(alert.title, "CurbWatch");
+    assert.equal(alert.data, "parked");
+    assert.equal(alert.tag, "parking-ending");
+    assert.match(alert.body, /15 minutes/);
+    assert.doesNotMatch(alert.body, /Marshall/);
+    await click("Profile and settings");
+    await reminders.uncheck();
+    await page.evaluate(() => (Notification.permission = "denied"));
+    await reminders.check();
+    await page.getByText(/change this site’s permissions/).waitFor();
+    assert.equal(await prompts(), 2);
+    await click("Close settings");
+    await page.clock.setFixedTime(new Date("2026-12-08T15:00:00-05:00"));
+    await see("Time’s up on Marshall St");
+    assert.equal(
+      await page.evaluate(() => window.reminderTest.alerts.length),
+      1,
+    );
+  }
   await page.clock.setFixedTime(new Date("2026-12-08T15:01:00-05:00"));
   await page.reload();
   await click("Start Again");
@@ -551,7 +715,28 @@ try {
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
+  assert.equal(await page.title(), "CurbWatch · Parking activity");
+  assert.equal(page.url(), url + "/#settings/home");
+  assert.equal(
+    await page.getByLabel("Save new parking to my account").count(),
+    0,
+  );
   await shot("settings");
+  await click("API & MCP");
+  if (process.env.PWA_URL) {
+    await see("Create an API key");
+  } else {
+    await page.getByText("Connected MCP agents (0)").click();
+    await see("https://api.example.invalid/mcp");
+    await button("Copy MCP URL").waitFor();
+    await shot("api-mcp");
+  }
+  await click("Back to settings");
+  await click("Profile");
+  await button("Save profile").waitFor();
+  assert.equal(await button("API & MCP").count(), 0);
+  await click("Back to settings");
+
   await click("Parking history");
   await see("Marshall St · 5 hr");
   assert.equal(await page.locator("dialog article").count(), 2);
@@ -625,8 +810,38 @@ try {
     await page.emulateMedia({ reducedMotion: "no-preference" });
   }
   await click("Vehicles");
+  await see("No vehicles yet");
+  await button("Ticket monitoring").waitFor();
+  const vehicleLinks = page.locator("cw-garage").getByRole("link");
+  assert.equal(await vehicleLinks.count(), 0);
+  await shot("vehicles-empty");
+  await click("Ticket monitoring");
+  await see("No enrolled vehicles.");
+  if (!process.env.PWA_URL)
+    await button("Authorize recurring checks").waitFor();
+  assert.equal(await page.locator('cw-settings a[href^="https:"]').count(), 0);
+  await shot("ticket-monitoring");
+  await click("Close settings");
   await click("Add");
+  const license = page.getByRole("combobox", {
+    name: "License Type",
+    exact: true,
+  });
+  assert.equal(await license.inputValue(), "PAS");
+  const alerts = page.getByRole("switch", { name: "Monitoring notifications" });
+  assert.equal(await alerts.isChecked(), true);
+  assert.equal(
+    await page.locator("cw-garage").getByRole("checkbox").count(),
+    0,
+  );
+  assert.equal(
+    await page
+      .getByText(/authorized to monitor|Saving starts account monitoring/)
+      .count(),
+    0,
+  );
   await shot("add");
+  await alerts.uncheck();
   // Exercise the bundled OCR worker and English model with synthetic pixels.
   const photo = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -660,38 +875,122 @@ try {
     "",
   );
   await suggestion.first().click();
-  assert.equal(await page.getByRole("checkbox").isChecked(), false);
+  assert.equal(await alerts.isChecked(), false);
+  // In the optional Compose run, keep synthetic plate traffic on the same fixtures.
   if (process.env.PWA_URL) {
-    // Never enroll the synthetic plate with a live provider.
-    await page.route("**/api/v1/web/vehicles/garage/", (route) => {
-      const { car } = route.request().postDataJSON();
-      database.cars = [{ ...car, id: crypto.randomUUID(), revision: 1 }];
-      return route.fulfill({
-        json: [{ plate: car.plate, state: car.state, city: SYR }],
-      });
-    });
     await page.route("**/api/v1/web/account-data/", (route) =>
       route.fulfill({ json: database }),
     );
-    await page.route("**/api/v1/web/lookup/", (route) => {
-      assert.deepEqual(route.request().postDataJSON(), {
-        plate: "TEST482",
-        confirmed: true,
+    for (const endpoint of ["vehicles/**", "garage-cars/**", "lookup/", "tickets/**"]) {
+      await page.route("**/api/v1/web/" + endpoint, (route) => {
+        const req = route.request();
+        assert.ok(req.headers()["x-curbwatch-owner"]);
+        return route.fulfill(
+          garageResponse(new URL(req.url()).pathname, req.method(), req.postDataJSON()),
+        );
       });
-      lookups++;
-      return route.fulfill({ json: fixture });
-    });
+    }
   }
   await page.getByLabel("Plate number").fill("test-482");
-  await page.getByRole("checkbox").check();
   await click("Check, save and monitor");
   await page.getByText("Sample ticket").waitFor();
+  const checkCooldown = async (time) => {
+    const check = button("Check again in " + time);
+    await check.waitFor();
+    assert.ok(await check.isDisabled());
+  };
+  await checkCooldown("2:00");
+  const ticketTags = page.locator(".ticket-row cw-ticket-status");
+  assert.deepEqual(await ticketTags.allInnerTexts(), [
+    "Owed",
+    "Paid",
+    "Dismissed",
+    "Adjudication sustained",
+  ]);
+  assert.equal(await ticketTags.first().getAttribute("title"), "Status 13");
+  assert.equal(
+    await page.locator(".ticket-row strong").first().innerText(),
+    "$32.00",
+  );
+  assert.equal(await alerts.isChecked(), false);
   await shot("detail");
+  await alerts.check();
+  await page
+    .locator("cw-vehicle-notifications input:enabled:checked")
+    .waitFor();
+  assert.equal(registration.notifications_enabled, true);
+  await page.getByLabel("Vehicle name (optional)").fill("Test car");
+  assert.ok(await page.getByLabel("Registration state").isDisabled());
+  await click("Save");
+  await page.locator(".cardrow").first().click();
+  assert.equal(await alerts.isChecked(), true);
+  rejectChange = true;
+  await alerts.click();
+  await page
+    .getByText("Couldn’t save monitoring notifications. Try again.")
+    .waitFor();
+  assert.equal(await alerts.isChecked(), true);
+  rejectChange = false;
+  await alerts.uncheck();
+  await page
+    .locator("cw-vehicle-notifications input:enabled:not(:checked)")
+    .waitFor();
+  assert.equal(registration.notifications_enabled, false);
+  await click("Back");
+  await page.locator(".cardrow").first().click();
+  assert.equal(await alerts.isChecked(), false);
   await page.getByText("Sample ticket").click();
+  assert.equal(
+    await page.locator(".ticket-meta cw-ticket-status").innerText(),
+    "Status 13",
+  );
   await click("Show on Map");
   await click("Vehicles");
   await page.locator(".cardrow").first().waitFor();
+  assert.equal(await vehicleLinks.count(), 0);
+  await shot("vehicles-saved");
+  await click("Ticket monitoring");
+  await page
+    .locator("cw-settings")
+    .getByRole("button", { name: /NY TEST482/ })
+    .click();
+  await see("No tickets reported yet.");
+  assert.equal(await alerts.isChecked(), false);
+  await alerts.check();
+  await page
+    .locator("cw-vehicle-notifications input:enabled:checked")
+    .waitFor();
+  await click("Close settings");
+  await page.locator(".cardrow").first().click();
+  assert.equal(await alerts.isChecked(), true);
+  await click("Back");
+  await click("Add");
+  assert.equal(await alerts.isChecked(), true);
+  await click("Back");
+  await checkCooldown("2:00");
+  const checkTime = await page.evaluate(() => Date.now());
+  const advanceChecks = (seconds) =>
+    page.clock.setFixedTime(new Date(checkTime + seconds * 1000));
+  await advanceChecks(119);
+  await checkCooldown("0:01");
   assert.equal(lookups, 1);
+  await advanceChecks(120);
+  await click("Check Now");
+  await checkCooldown("2:00");
+  assert.equal(lookups, 2);
+  await page.locator(".cardrow").first().click();
+  await checkCooldown("2:00");
+  // The same plate was just checked in another browser.
+  lookupFailure = 429;
+  await advanceChecks(240);
+  await click("Check Now");
+  await checkCooldown("0:37");
+  await advanceChecks(277);
+  lookupFailure = 503;
+  await click("Check Now");
+  await checkCooldown("2:00");
+  await click("Back");
+  await checkCooldown("2:00");
   if (!process.env.PWA_URL) {
     assert.equal(enrollments, 0);
     assert.equal(database.cars.length, 1);
@@ -710,12 +1009,11 @@ try {
     await click("Add");
     await page.getByLabel("Plate number").fill("new-731");
     await page.getByLabel("Registration state").selectOption("PA");
-    await page.getByLabel("NYC license type").selectOption("COM");
-    // Verify keyboard consent as well as the pointer path above.
-    const consent = page.getByRole("checkbox");
-    assert.equal(await consent.isChecked(), false);
-    await consent.press("Space");
-    assert.equal(await consent.isChecked(), true);
+    await page.getByLabel("License Type").selectOption("COM");
+    assert.equal(await alerts.isChecked(),true);
+    await alerts.press("Space");
+    assert.equal(await alerts.isChecked(),false);
+    await alerts.press("Space");
     await click("Check, save and monitor");
     await see("No tickets found. Confirm that NEW731 is correct.");
     assert.equal(enrollments, 0);
@@ -724,7 +1022,7 @@ try {
     await click("Confirm, save and monitor");
     await see("No tickets on record.");
     assert.equal(enrollments, 2);
-    assert.equal(lookups, 2);
+    assert.equal(lookups, 3);
   }
   const paths = await page.evaluate(async () =>
     Promise.all(

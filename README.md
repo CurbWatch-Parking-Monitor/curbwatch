@@ -4,7 +4,7 @@ The [native iOS app](ios/), [installable Angular web app](web/) and [self-hosted
 
 ## Installable web app
 
-After [setting up the backend](#start-the-backend), run `docker compose --profile web up --build -d --wait` and open [CurbWatch on localhost](http://localhost:8088/). The web app requires an account. **Log in** and **Sign up** on the [public website](http://localhost:8086/) open the corresponding form on the app’s own origin. The public demo remains available without an account. See [web setup, testing and deployment](web/README.md) for HTTPS, notifications and offline use.
+After [setting up the backend](#start-the-backend), run `docker compose up --build -d --wait` and open [CurbWatch on localhost](http://localhost:8088/). The web app requires an account. **Log in** and **Sign up** on the [public website](http://localhost:8086/) open the corresponding form on the app’s own origin. The public demo remains available without an account. See [web setup, testing and deployment](web/README.md) for HTTPS, notifications and offline use.
 
 ## Public API and MCP
 

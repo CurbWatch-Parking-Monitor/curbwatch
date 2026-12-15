@@ -18,23 +18,19 @@ from core.tasks import dispatch, refresh
 
 from .test_api import CACHE, CODE, PROFILE, fixture
 
-CHECKS = dict(
-    CACHES=CACHE,
-    SYNC_PUBLIC=False,
-    ENABLE_CHECKS=True,
-    ENABLE_DC_CHECKS=True,
-    ENABLE_NYC_CHECKS=True,
-)
 ROW = {"ticket_number": "123", "status": "Open", "balance_cents": 1000}
 
 
 def queued():
-    with patch("core.tasks.refresh.apply_async") as send:
+    with (
+        patch("core.tasks.nightly_window", return_value=False),
+        patch("core.tasks.refresh.apply_async") as send,
+    ):
         dispatch()
     return [call.kwargs["args"] for call in send.call_args_list]
 
 
-@override_settings(**CHECKS)
+@override_settings(CACHES=CACHE)
 class SharedChecks(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -183,7 +179,7 @@ class SharedChecks(TestCase):
         self.assertEqual(Vehicle.objects.filter(failures=1).count(), 2)
 
 
-@override_settings(**CHECKS)
+@override_settings(CACHES=CACHE)
 class ConcurrentChecks(TransactionTestCase):
     # Include the partitioned archive's SQL-only foreign keys in Django's cascading flush.
     available_apps = ["core"]

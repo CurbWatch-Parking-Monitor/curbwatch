@@ -209,7 +209,7 @@ class TicketDiagnostics(SimpleTestCase):
         self.assertEqual(self.events, [])
 
 
-@override_settings(CACHES=CACHE, ENABLE_CHECKS=True, ENABLE_DC_CHECKS=True, ENABLE_NYC_CHECKS=True)
+@override_settings(CACHES=CACHE)
 class ParserReviewTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -300,7 +300,6 @@ class ParserReviewTests(TestCase):
         self.assertNotContains(self.client.get(url), "Ticket parser review")
         self.assertEqual(self.client.get(url, {"parser_review": signal}).status_code, 400)
 
-    @override_settings(ENABLE_MONTGOMERY_CHECKS=True)
     def test_montgomery_review_only_for_matching_registration(self):
         vehicle = self.vehicle(montgomery, montgomery.NAME, plate="DEMO123", state="MD")
 
@@ -333,7 +332,6 @@ class ParserReviewTests(TestCase):
         self.assertEqual(Ticket.objects.count(), 2)
         self.assertFalse(Delivery.objects.exists())
 
-    @override_settings(ENABLE_MONTGOMERY_CHECKS=True)
     @patch.object(sentry_sdk, "is_initialized", return_value=False)
     def test_county_first_positive_is_reviewable_without_sentry(self, initialized):
         vehicle = self.vehicle(montgomery, montgomery.NAME, plate="DEMO123", state="MD")

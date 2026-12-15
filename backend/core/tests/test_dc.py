@@ -202,7 +202,6 @@ class DCSource(SimpleTestCase):
 
 
 class DCSeed(TestCase):
-    @override_settings(SYNC_PUBLIC=True, ENABLE_CHECKS=False)
     def test_both_default_maps_enter_the_nightly_queue(self):
         publish(CODE, prepare(CODE, fixture()))
         publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
@@ -236,9 +235,10 @@ class DCSeed(TestCase):
             self.assertEqual(City.objects.get(pk=dc.CODE).revision, updated[0]["revision"])
 
 
-@override_settings(CACHES=CACHE, ENABLE_CHECKS=True, ENABLE_DC_CHECKS=False)
+@override_settings(CACHES=CACHE)
 class DCIntegration(APITestCase):
     def setUp(self):
+        self.enterContext(patch("core.tasks.nightly_window", return_value=False))
         cache.clear()
         publish(CODE, prepare(CODE, fixture()))
         self.rows = [ticket(i) for i in dc.QUADRANTS] + [
@@ -259,7 +259,6 @@ class DCIntegration(APITestCase):
         self.enterContext(patch.object(dc, "fetch_tickets", return_value=self.rows))
         synchronize(dc.CODE)
 
-    @override_settings(ENABLE_DC_CHECKS=True)
     @patch("core.tasks.time.sleep")
     def test_dc_enrollment_passes_state_and_retries_without_losing_tickets(self, sleep):
         cities = self.client.get(API + "cities/").json()["results"]
@@ -290,16 +289,11 @@ class DCIntegration(APITestCase):
                 self.assertEqual(vehicle.failures, 0)
         self.assertEqual(Notification.objects.count(), 1)
 
-    @override_settings(ENABLE_DC_CHECKS=True, ENABLE_CHECKS=False)
-    def test_global_flag_still_disables_dc(self):
-        cities = self.client.get(API + "cities/").json()["results"]
-        self.assertFalse(any(c["ticket_checks"] for c in cities))
-
     def test_nearby_stay_and_vehicle_scope(self):
         city = API + "cities/" + dc.CODE + "/"
         cities = self.client.get(API + "cities/").json()["results"]
         self.assertEqual(
-            {c["code"]: c["ticket_checks"] for c in cities}, {dc.CODE: False, CODE: True}
+            {c["code"]: c["ticket_checks"] for c in cities}, {dc.CODE: True, CODE: True}
         )
         coords = dict(latitude=38.9, longitude=-77)
         area = self.client.post(API + "streets/nearby/", coords | {"radius_m": 100}, format="json")
@@ -318,7 +312,7 @@ class DCIntegration(APITestCase):
         )
         self.assertEqual(activity.json()["ticketed_days"], 1)
         self.client.force_authenticate(User.objects.create_user(**PROFILE))
-        data = dict(city=dc.CODE, plate="TEST", state="DC", confirmed=True)
+        data = dict(city=dc.CODE, plate="TEST", state="DC", confirmed=False)
         self.assertEqual(self.client.post(API + "vehicles/", data, format="json").status_code, 400)
         stay = dict(
             client_id=str(uuid.uuid4()),

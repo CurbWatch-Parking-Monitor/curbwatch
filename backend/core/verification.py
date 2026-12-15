@@ -19,7 +19,7 @@ from .models import EmailChallenge
 
 def queue_verification(user):
     """Caller has just inserted or locked this unverified user in the same transaction."""
-    if not settings.MAIL_ENABLED:
+    if "mail" not in settings.DELIVERY_PROVIDERS:
         return False
     prior = EmailChallenge.objects.select_for_update().filter(user=user).first()
     now = timezone.now()

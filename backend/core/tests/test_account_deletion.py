@@ -30,7 +30,7 @@ DELETE = AUTH + "delete-account/"
 PASSWORD = {"current_password": PROFILE["password"]}
 
 
-@override_settings(CACHES=CACHE, MAIL_ENABLED=False)
+@override_settings(CACHES=CACHE, DELIVERY_PROVIDERS=frozenset())
 class AccountDeletion(APITestCase):
     def setUp(self):
         cache.clear()

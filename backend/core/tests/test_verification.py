@@ -25,7 +25,7 @@ WEB = API + "web/"
 
 @override_settings(
     CACHES=CACHE,
-    MAIL_ENABLED=True,
+    DELIVERY_PROVIDERS={"mail"},
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
 )
 class VerificationTests(APITestCase):
@@ -107,8 +107,7 @@ class VerificationTests(APITestCase):
         self.assertEqual(flush_deliveries(), {"cancelled": 1})
         EmailChallenge.objects.update(failures=0, expires_at=timezone.now())
         self.assertEqual(self.confirm(code).status_code, 400)
-        with self.settings(SYNC_PUBLIC=False, ENABLE_CHECKS=False):
-            dispatch()
+        dispatch()
         self.assertFalse(EmailChallenge.objects.exists() or Delivery.objects.exists())
         self.assertFalse(User.objects.get().email_verified)
 
@@ -171,13 +170,13 @@ class VerificationTests(APITestCase):
         self.assertFalse(User.objects.get().email_verified)
         self.assertEqual(self.confirm(verify).status_code, 401)
 
-    @override_settings(MAIL_ENABLED=False)
+    @override_settings(DELIVERY_PROVIDERS=frozenset())
     def test_transport_unavailable_does_not_verify_or_break_signup(self):
         self.signup()
         self.assertEqual(self.client.post(REQUEST).status_code, 503)
         self.assertFalse(Delivery.objects.exists() or EmailChallenge.objects.exists())
         self.assertEqual(self.confirm("12345678").status_code, 400)
-        with self.settings(MAIL_ENABLED=True):
+        with self.settings(DELIVERY_PROVIDERS={"mail"}):
             self.assertEqual(self.client.post(REQUEST).status_code, 202)
 
     def test_browser_session_csrf_owner_and_bootstrap(self):
@@ -221,7 +220,7 @@ class VerificationTests(APITestCase):
         self.assertEqual(self.client.post(url, {"state": "pending"}).status_code, 403)
 
 
-@override_settings(CACHES=CACHE, MAIL_ENABLED=True)
+@override_settings(CACHES=CACHE, DELIVERY_PROVIDERS={"mail"})
 class ConcurrentVerificationTests(TransactionTestCase):
     available_apps = ["core"]
 

@@ -4,13 +4,12 @@ import re
 from itertools import groupby
 from operator import attrgetter
 
-from django.conf import settings
 from django.db import transaction
 
 from .models import City, User, Vehicle
 from .providers import (
+    CHECKERS,
     buffalo,
-    enabled_checkers,
     montgomery,
     montgomery_portal,
     new_york_city,
@@ -21,7 +20,7 @@ from .providers.ticket_agencies import TICKET_ONLY
 
 def garage_checkers():
     # Baltimore and Passport issuers require separate, per-agency confirmation.
-    return enabled_checkers().keys() - TICKET_ONLY.keys() if settings.ENABLE_CHECKS else set()
+    return CHECKERS.keys() - TICKET_ONLY.keys()
 
 
 def monitoring_cities():

@@ -1,36 +1,32 @@
 name: curbwatch-mobile
+# Compose shares only provider names with producers. Secrets stay in delivery.
+configs:
+  delivery-providers:
+    content: &delivery-providers |
+      ${BREVO_SMTP_LOGIN:+${BREVO_SMTP_KEY:+mail}}
+      ${APNS_TEAM_ID:+${APNS_KEY_ID:+${APNS_PRIVATE_KEY:+ios}}}
+      ${FCM_SERVICE_ACCOUNT_JSON:+android}
+
 x-app: &app
   image: ghcr.io/curbwatch-parking-monitor/curbwatch-api:${CURBWATCH_VERSION:-latest}
   restart: unless-stopped
+  configs: [delivery-providers]
+  # Compose does not recreate services for changes to inline config content alone.
+  labels:
+    io.curbwatch.delivery-providers: *delivery-providers
   environment: &app-env
     SENTRY_DSN: ${SENTRY_DSN:-}
     SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-development}
     SENTRY_RELEASE: ${SENTRY_RELEASE:-}
-    MAIL_ENABLED: ${MAIL_ENABLED:-false}
-    APNS_ENABLED: ${APNS_ENABLED:-false}
     APNS_SANDBOX: ${APNS_SANDBOX:-true}
-    FCM_ENABLED: ${FCM_ENABLED:-false}
     WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
     API_ORIGIN: ${API_ORIGIN:-https://api.curbwatch.io}
     MCP_ORIGIN: ${MCP_ORIGIN:-${API_ORIGIN:-https://api.curbwatch.io}}
     WEB_ORIGIN: ${WEB_ORIGIN:-https://app.curbwatch.io}
-    DEVELOPER_API: ${DEVELOPER_API:-true}
-    DEVELOPER_MCP: ${DEVELOPER_MCP:-true}
-    DEVELOPER_CHECKS: ${DEVELOPER_CHECKS:-true}
-    DEVELOPER_CHECK_CITIES: "${DEVELOPER_CHECK_CITIES-*}"
-    DEVELOPER_DAILY_CHECKS: ${DEVELOPER_DAILY_CHECKS:-100}
-    DEVELOPER_HOOKS: ${DEVELOPER_HOOKS:-true}
     SECRET_KEY: ${SECRET_KEY:?Run python3 backend/bootstrap.py}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
     DB_PASSWORD: ${DB_PASSWORD:?}
     BROKER_PASSWORD: ${BROKER_PASSWORD:?}
-    SYNC_PUBLIC: ${SYNC_PUBLIC:-true}
-    ENABLE_CHECKS: ${ENABLE_CHECKS:-true}
-    ENABLE_NYC_CHECKS: ${ENABLE_NYC_CHECKS:-true}
-    ENABLE_DC_CHECKS: ${ENABLE_DC_CHECKS:-true}
-    ENABLE_BALTIMORE_CHECKS: ${ENABLE_BALTIMORE_CHECKS:-true}
-    PASSPORT_ENABLED_CITIES: ${PASSPORT_ENABLED_CITIES:-}
-    ENABLE_MONTGOMERY_CHECKS: ${ENABLE_MONTGOMERY_CHECKS:-true}
   depends_on:
     init: {condition: service_completed_successfully}
     broker: {condition: service_healthy}
@@ -119,7 +115,6 @@ services:
       timeout: 5s
       retries: 5
   web:
-    profiles: ["web"]
     image: ghcr.io/curbwatch-parking-monitor/curbwatch-web:${CURBWATCH_VERSION:-latest}
     depends_on:
       api: {condition: service_healthy}
@@ -160,6 +155,7 @@ services:
     command: ["celery", "-A", "config", "worker", "-Q", "checks", "-c", "1", "-l", "INFO"]
   delivery:
     <<: *app
+    configs: []
     environment:
       <<: *app-env
       DELIVERY_WORKER: "true"

@@ -1,12 +1,13 @@
 import json
 import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Group, Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -46,7 +47,6 @@ def timestamp(field):
     return {f"{field}_0": "2026-05-05", f"{field}_1": "12:00:00"}
 
 
-@override_settings(ENABLE_CHECKS=True, ENABLE_NYC_CHECKS=True, ENABLE_DC_CHECKS=True)
 class AdminWrites(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -353,7 +353,7 @@ class AdminWrites(TestCase):
         )
         self.assertEqual(Vehicle.objects.get().plate, "DEMO1")
         self.assertEqual(Ticket.objects.get(), ticket)
-        with self.settings(ENABLE_CHECKS=False):
+        with patch.dict("core.providers.CHECKERS", {}, clear=True):
             self.assertContains(
                 self.client.post(
                     url(Vehicle, "add"), dict(self.payload, plate="NEW", confirmed="on")

@@ -7,7 +7,6 @@ from datetime import datetime
 from decimal import Decimal
 
 import httpx
-from django.conf import settings
 
 from .buffalo import CODE as CODE
 from .nyc_finance import STATES, valid_plate
@@ -152,8 +151,6 @@ def check(plate: str, state: str):
         or state not in STATES
     ):
         raise PortalError("Buffalo requires a plate and registration state")
-    if not settings.ENABLE_CHECKS:
-        raise PortalError("Ticket checks disabled")
     try:
         with httpx.Client(
             timeout=20,

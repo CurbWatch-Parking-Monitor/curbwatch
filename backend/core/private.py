@@ -1,7 +1,6 @@
 import re
 from uuid import UUID
 
-from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,8 +25,8 @@ from .models import (
     Vehicle,
 )
 from .providers import (
+    CHECKERS,
     colorado_springs,
-    enabled_checkers,
     montgomery,
     montgomery_portal,
     new_york_city,
@@ -222,7 +221,7 @@ class VehicleData(serializers.ModelSerializer):
         ]
 
     def validate(self, data):
-        if not settings.ENABLE_CHECKS or data["city"].pk not in enabled_checkers():
+        if data["city"].pk not in CHECKERS:
             raise serializers.ValidationError({"city": "Ticket checks unavailable."})
         kind = data.get("license_type", "").upper()
         if error := registration_error(data["city"].pk, data["plate"], data["state"], kind):

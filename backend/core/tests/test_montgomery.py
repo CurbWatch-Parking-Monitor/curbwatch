@@ -124,9 +124,7 @@ class CountySource(SimpleTestCase):
             prepare(city.CODE, snapshot | dict(weeks=52))
 
 
-@override_settings(
-    CACHES=CACHE, ENABLE_CHECKS=True, ENABLE_MONTGOMERY_CHECKS=True, SYNC_PUBLIC=False
-)
+@override_settings(CACHES=CACHE)
 class CountyIntegration(APITestCase):
     def setUp(self):
         cache.clear()
@@ -266,11 +264,9 @@ class CountyIntegration(APITestCase):
             self.client.get(API + "tickets/", dict(vehicle=vehicle.pk)).json()["count"], 0
         )
 
-    def test_opt_in_and_flag(self):
+    def test_explicit_opt_in(self):
         url = API + "vehicles/garage/"
         data = dict(plate="Demo-123", state="VA", confirmed=True)
-        with self.settings(ENABLE_MONTGOMERY_CHECKS=False):
-            self.assertEqual(self.client.post(url, data, format="json").status_code, 400)
         for invalid in (dict(confirmed=False), dict(state="PR"), dict(plate="UNKNOWN")):
             self.assertEqual(self.client.post(url, data | invalid, format="json").status_code, 400)
         self.assertFalse(Vehicle.objects.exists())

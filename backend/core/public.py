@@ -1,4 +1,3 @@
-from django.conf import settings
 from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
@@ -16,14 +15,14 @@ from rest_framework.views import APIView
 from .activity import activity
 from .leaderboards import weekly_streets
 from .models import Block, City
-from .providers import enabled_checkers
+from .providers import CHECKERS
 
 
 class CityInfo(serializers.ModelSerializer):
     ticket_checks = serializers.SerializerMethodField()
 
     def get_ticket_checks(self, obj) -> bool:
-        return settings.ENABLE_CHECKS and obj.pk in enabled_checkers()
+        return obj.pk in CHECKERS
 
     class Meta:
         model = City

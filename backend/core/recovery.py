@@ -39,7 +39,7 @@ class RequestReset(ResetView):
     def post(self, request):
         form = RequestForm(data=request.data)
         form.is_valid(raise_exception=True)
-        if not settings.MAIL_ENABLED:
+        if "mail" not in settings.DELIVERY_PROVIDERS:
             return Response({"detail": "Password recovery is unavailable."}, status=503)
         email = form.validated_data["email"].lower()
         if cache.add("reset:" + digest(email.encode()), True, timeout=60):

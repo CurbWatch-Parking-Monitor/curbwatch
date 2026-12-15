@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 cd "$tmp"
 project="curbwatch-release-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
 compose() {
-  docker compose -p "$project" -f compose.yaml --profile web "$@"
+  docker compose -p "$project" -f compose.yaml "$@"
 }
 cleanup() {
   if [[ -e .env ]]; then
@@ -22,7 +22,7 @@ docker run --rm --pull=never "$api" cat /compose.yaml > compose.yaml
 docker run --rm --pull=never "$api" cat bootstrap.py > backend/bootstrap.py
 python3 backend/bootstrap.py
 compose pull --policy missing broker redis
-compose up --no-build --pull never -d --wait --wait-timeout 300
+compose up --no-build --pull never -d --wait --wait-timeout 300 api web mcp checks imports delivery webhooks
 curl -fsS "http://$(compose port api 8000)/health/"
 curl -fsS "http://$(compose port web 8080)/index.html" -o /dev/null
 compose exec -T api python manage.py migrate --check

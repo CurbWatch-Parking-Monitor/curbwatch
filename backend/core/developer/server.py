@@ -135,8 +135,6 @@ def allowed(ip, path, authorization):
 async def app(scope, receive, send):
     if scope["type"] != "http":
         return await service(scope, receive, send)
-    if not settings.DEVELOPER_MCP:
-        return await JSONResponse({"error": "unavailable"}, 503)(scope, receive, send)
     ip = (scope.get("client") or ["unknown"])[0]
     authorization = dict(scope["headers"]).get(b"authorization")
     if not await sync_to_async(allowed)(ip, scope["path"], authorization):

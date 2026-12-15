@@ -6,7 +6,6 @@ from datetime import date
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import urlencode, urlsplit
 
-from django.conf import settings
 from django.core.cache import cache
 
 from .montgomery_portal import STATES, valid_plate
@@ -174,8 +173,8 @@ def tickets(payload, agency, operator, state_id, plate):
 
 
 def check(plate, state, *, city):
-    if city not in PASSPORT or city not in settings.PASSPORT_ENABLED_CITIES:
-        raise PortalError("Passport monitoring disabled for this city")
+    if city not in PASSPORT:
+        raise PortalError("Unknown Passport issuer")
     if not valid_plate(plate) or state not in STATES:
         raise PortalError("Invalid Passport registration")
     agency = PASSPORT[city]

@@ -92,7 +92,7 @@ class DenverSource(SimpleTestCase):
                 prepare(CODE, sample() | bad)
 
 
-@override_settings(CACHES=CACHE, ENABLE_CHECKS=True)
+@override_settings(CACHES=CACHE)
 class DenverIntegration(APITestCase):
     def setUp(self):
         cache.clear()

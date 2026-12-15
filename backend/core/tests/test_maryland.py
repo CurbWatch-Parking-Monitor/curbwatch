@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from core.admin_maps import BlockForm
 from core.developer import queries
 from core.models import City, Ticket, User, Vehicle
-from core.providers import baltimore, enabled_checkers, passport
+from core.providers import CHECKERS, baltimore, passport
 from core.providers.syracuse_portal import PortalError
 from core.providers.ticket_agencies import BALTIMORE, PASSPORT
 from core.providers.ticket_diagnostics import review_key
@@ -47,7 +47,7 @@ def positive(rows):
     return {"status": 200, "count": len(rows), "data": rows}
 
 
-@override_settings(CACHES=CACHE, PASSPORT_ENABLED_CITIES={PG, FREDERICK})
+@override_settings(CACHES=CACHE)
 class PassportTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
@@ -74,7 +74,7 @@ class PassportTests(SimpleTestCase):
                     ).encode(),
                     json.dumps(EMPTY).encode(),
                 ]
-                self.assertEqual(enabled_checkers()[code]("TEST123", state=state), [])
+                self.assertEqual(CHECKERS[code]("TEST123", state=state), [])
                 self.assertEqual({c.args[0] for c in connect.call_args_list}, {host})
                 self.assertEqual(conn.request.call_count, 3)
                 for call in conn.request.call_args_list[:2]:
@@ -103,12 +103,10 @@ class PassportTests(SimpleTestCase):
                     set(conn.request.call_args.kwargs["headers"]), {"User-Agent", "Accept"}
                 )
 
-    @override_settings(PASSPORT_ENABLED_CITIES=set())
-    def test_disabled_even_on_direct_call(self):
+    def test_unknown_agency_rejected_before_lookup(self):
         with patch.object(passport, "HTTPSConnection") as connect:
-            self.assertFalse(PASSPORT.keys() & enabled_checkers().keys())
             with self.assertRaises(PortalError):
-                passport.check("TEST123", "MD", city=PG)
+                passport.check("TEST123", "MD", city="unknown")
             connect.assert_not_called()
 
     def test_refuse_mismatched_agency_state_or_redirect_before_search(self):
@@ -130,7 +128,7 @@ class PassportTests(SimpleTestCase):
     def test_every_tenant_resolves_its_own_operator_and_state(self):
         for i, (code, agency) in enumerate(PASSPORT.items(), 1):
             operator = agency.operator or str(5000 + i)
-            with self.subTest(code=code), self.settings(PASSPORT_ENABLED_CITIES={code}):
+            with self.subTest(code=code):
                 with patch.object(
                     passport,
                     "get_json",
@@ -142,12 +140,12 @@ class PassportTests(SimpleTestCase):
                     ],
                 ) as get:
                     for _ in range(2):
-                        self.assertEqual(enabled_checkers()[code]("TEST123", state="MD"), [])
+                        self.assertEqual(CHECKERS[code]("TEST123", state="MD"), [])
                     self.assertEqual(get.call_count, 4)
                     self.assertEqual(get.call_args.args[0], agency)
                     self.assertEqual(get.call_args.args[2]["operatorid"], operator)
                     self.assertEqual(get.call_args.args[2]["stateid"], str(i))
-                    self.assertEqual(PASSPORT.keys() & enabled_checkers().keys(), {code})
+                    self.assertIn(code, CHECKERS)
 
     def test_unknown_or_partial_response_is_never_empty(self):
         for result in (
@@ -167,13 +165,7 @@ class PassportTests(SimpleTestCase):
                 passport.tickets(result, PASSPORT[PG], "1420", "100", "TEST123")
 
 
-@override_settings(
-    CACHES=CACHE,
-    ENABLE_CHECKS=True,
-    ENABLE_BALTIMORE_CHECKS=True,
-    PASSPORT_ENABLED_CITIES={PG, FREDERICK},
-    SYNC_PUBLIC=False,
-)
+@override_settings(CACHES=CACHE)
 class MarylandMonitoring(APITestCase):
     def setUp(self):
         cache.clear()
@@ -200,17 +192,17 @@ class MarylandMonitoring(APITestCase):
 
     def test_ticket_only_catalog_and_explicit_consent(self):
         call_command("install_ticket_agencies", verbosity=0)
-        self.assertEqual(City.objects.count(), 3)
+        self.assertEqual(City.objects.count(), len(PASSPORT) + 1)
         cities = self.client.get(API + "cities/").json()["results"]
         self.assertEqual(
-            {c["code"] for c in cities if c["ticket_checks"]}, {PG, FREDERICK, BALTIMORE}
+            {c["code"] for c in cities if c["ticket_checks"]}, set(PASSPORT) | {BALTIMORE}
         )
         self.assertTrue(
             all(c["coverage_start"] is None and c["summary"]["ticket_only"] for c in cities)
         )
         self.assertEqual(
             {c["code"]: c["summary"]["provider"] for c in cities},
-            {PG: "Passport", FREDERICK: "Passport", BALTIMORE: "Baltimore City Open Data"},
+            dict.fromkeys(PASSPORT, "Passport") | {BALTIMORE: "Baltimore City Open Data"},
         )
         self.assertFalse(queries.cities()["results"])
         self.assertEqual(self.client.get(API + "streets/leaderboards/").json(), [])

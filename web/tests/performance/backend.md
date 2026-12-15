@@ -22,7 +22,7 @@ Two prototypes helped choose the implementation.
 
 ## Repeated whole-city views
 
-Use a fresh disposable local web stack with the NYC seed and mail, push and external checks disabled. The test creates four synthetic accounts. From the repository root run the following with the actual loopback port.
+Use a fresh disposable local web stack with the NYC seed, no mail or push credentials and only the web service and its dependencies running. The test creates four synthetic accounts. From the repository root run the following with the actual loopback port.
 
 ```sh
 node web/tests/performance/reuse.mjs http://127.0.0.1:8088

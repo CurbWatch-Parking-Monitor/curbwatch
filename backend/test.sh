@@ -2,16 +2,12 @@
 # Run from the repo root, after generating .env. All state is disposable.
 set -eu
 project="curbwatch-test-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
-export MAIL_ENABLED=false APNS_ENABLED=false FCM_ENABLED=false
+export APNS_TEAM_ID='' APNS_KEY_ID=''
 export BREVO_SMTP_LOGIN='' BREVO_SMTP_KEY='' APNS_PRIVATE_KEY='' FCM_SERVICE_ACCOUNT_JSON=''
 export SENTRY_DSN=
 export SENTRY_WEB_DSN=''
 export WEB_PUSH_PRIVATE_KEY='' WEB_PUSH_PUBLIC_KEY=''
-export PORT=0 MCP_PORT=0 SYNC_PUBLIC=false SENTRY_LANDING_DSN=''
-# Exercise Compose defaults without inheriting local overrides. The isolated
-# database has no enrolled vehicles and provider tests use synthetic responses.
-export ENABLE_CHECKS='' ENABLE_NYC_CHECKS='' ENABLE_DC_CHECKS='' ENABLE_MONTGOMERY_CHECKS=''
-export ENABLE_BALTIMORE_CHECKS='' PASSPORT_ENABLED_CITIES=''
+export PORT=0 MCP_PORT=0 SENTRY_LANDING_DSN=''
 export NYC_APP_TOKEN='' CAPSOLVER_API_KEY=''
 compose() {
     docker compose -p "$project" "$@"
@@ -20,20 +16,40 @@ cleanup() {
     compose down -v --rmi local
 }
 trap cleanup EXIT
-compose up --build -d --wait --wait-timeout 300
+# Run a seeded stack without Beat so tests never start live municipal downloads.
+compose up --build -d --wait --wait-timeout 300 api checks imports webhooks delivery mcp
+# The API learns what is configured without receiving any provider secrets.
+compose exec -T api python manage.py shell -c 'from django.conf import settings; assert not settings.DELIVERY_PROVIDERS'
+(
+    before=$(compose config --hash api)
+    export BREVO_SMTP_LOGIN=example BREVO_SMTP_KEY=fixture APNS_TEAM_ID=example APNS_KEY_ID=example APNS_PRIVATE_KEY=fixture
+    export FCM_SERVICE_ACCOUNT_JSON='{"private_key":"fixture","client_email":"test@example.invalid","project_id":"demo","token_uri":"https://example.invalid"}'
+    # A normal Compose update must recreate producers when credentials appear.
+    test "$before" != "$(compose config --hash api)"
+    for service in api delivery; do
+        compose run --rm -T --no-deps "$service" python manage.py shell <<'PY'
+import os
+from django.conf import settings
+assert settings.DELIVERY_PROVIDERS == {"ios", "android", "mail"}
+for secret in (settings.EMAIL_HOST_PASSWORD, settings.APNS_PRIVATE_KEY, settings.FCM_CREDENTIALS):
+    assert bool(secret) == (os.getenv("DELIVERY_WORKER") == "true")
+PY
+    done
+)
 compose exec -T api python manage.py makemigrations --check --dry-run
 compose exec -T api python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yaml
 compose exec -T api python manage.py shell <<'PY'
 import hashlib, json, urllib.request, zlib
 from django.test import Client
 from core.models import City, PublicViolation
+from core.providers.ticket_agencies import TICKET_ONLY
 
 points = {"us-ny-syracuse": (43.042, -76.136), "us-dc-washington": (38.898, -77.026)}
 nyc = "us-ny-new-york-city"
 points[nyc] = (40.754, -73.986)
 points["us-md-montgomery-county"] = (38.988, -77.097)
 points["us-ny-buffalo"] = (42.890, -78.874)
-monitoring = set(points) | {"us-md-baltimore-city"}
+monitoring = set(points) | TICKET_ONLY.keys()
 denver = "us-co-denver"
 points[denver] = (39.740, -104.990)
 street_maps = {"us-co-boulder": (40.017, -105.279), "us-co-colorado-springs": (38.834, -104.823)}

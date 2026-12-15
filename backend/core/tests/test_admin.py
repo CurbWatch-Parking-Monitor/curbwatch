@@ -3,7 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -209,7 +209,6 @@ class RunHistory(TestCase):
         self.assertEqual(run.error_type, "ValueError")
         self.assertNotIn("private response", str(vars(run)))
 
-    @override_settings(SYNC_PUBLIC=True)
     def test_backoff_and_skipped_claims(self):
         publish(CODE, prepare(CODE, fixture()))
         claim = str(uuid.uuid4())

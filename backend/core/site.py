@@ -1,13 +1,29 @@
-"""Public, runtime-only settings for the landing page and the PWA."""
+"""Public website views and runtime settings for the landing page and the PWA."""
 
 import os
 import re
+from functools import cache
 
 from django.conf import settings
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import HttpResponseNotFound, HttpResponseRedirect, JsonResponse
 from django.http.request import split_domain_port
+from django.views import defaults
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
+
+
+@cache
+def _not_found_html():
+    # The web build ships the same static document as the landing site.
+    return (settings.WHITENOISE_ROOT / "404.html").read_bytes()
+
+
+def page_not_found(request, exception):
+    if not request.accepts("text/html") or request.path_info.startswith(
+        ("/api/", "/admin/", "/static/")
+    ):
+        return defaults.page_not_found(request, exception)
+    return HttpResponseNotFound(_not_found_html())
 
 
 @never_cache

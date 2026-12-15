@@ -10,6 +10,8 @@ from core import accounts, devices, nearby, private, public, recovery, site
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
 
+handler404 = site.page_not_found
+
 
 def health(request):
     with connection.cursor() as cursor:

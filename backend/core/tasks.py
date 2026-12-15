@@ -34,6 +34,7 @@ from .providers import (
     nyc_finance,
 )
 from .providers.issuers import officer_fields, ticket_details
+from .providers.ticket_agencies import TICKET_ONLY
 from .providers.ticket_diagnostics import review_registration
 from .schedule import next_night, nightly_window
 
@@ -95,7 +96,7 @@ def reconcile(vehicle, rows):
     # Load a county history once, including when hundreds of unchanged tickets
     # are returned together. The parser has already checked unique numbers.
     saved = None
-    if vehicle.city_id == montgomery.CODE and rows:
+    if vehicle.city_id in (montgomery.CODE, *TICKET_ONLY) and rows:
         saved = {t.number: t for t in Ticket.objects.filter(vehicle=vehicle).order_by()}
         if not saved and not vehicle.last_success:
             tickets = Ticket.objects.bulk_create(
@@ -134,7 +135,7 @@ def reconcile(vehicle, rows):
         )
         status_event = status_changed
         balance_event = ticket.details.get("balance_cents") != row.get("balance_cents")
-        if vehicle.city_id in (new_york_city.CODE, montgomery.CODE, buffalo.CODE):
+        if vehicle.city_id in (new_york_city.CODE, montgomery.CODE, buffalo.CODE, *TICKET_ONLY):
             status_changed |= ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
             changed = {k: v for k, v in identifiers.items() if getattr(ticket, k) != v}

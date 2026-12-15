@@ -332,7 +332,16 @@ const server = createServer(async (req, res) => {
     }
     if (path === "/api/v1/web/cities/")
       return res.end(
-        JSON.stringify({ results: cityCodes.map((code) => ({ code, ticket_checks: true })) }),
+        JSON.stringify({ results: [
+          ...cityCodes.map((code) => ({ code, ticket_checks: true })),
+          ...[
+            ["us-md-frederick", "Frederick", "frederickmd"],
+            ["us-md-prince-georges-county", "Prince George’s County", "princegeorgescountymd"],
+          ].map(([code, name, tenant]) => ({
+            code, name: name + ", MD", ticket_checks: true,
+            summary: { ticket_only: true, provider: "Passport", portal: "https://" + tenant + ".rmcpay.com/" },
+          })),
+        ] }),
       );
     if (testingCounty && path === "/api/v1/web/vehicles/") {
       const vehicle = { ...registration, plate: "DEMO123", state: "VA", city: MONTGOMERY };
@@ -1024,7 +1033,7 @@ try {
     await button("Add").waitFor();
     await shot("buffalo-vehicles");
     await click("Buffalo ticket history");
-    await page.getByRole("combobox", { name: "City", exact: true }).selectOption(BUFFALO);
+    await page.getByRole("combobox", { name: "City or county", exact: true }).selectOption(BUFFALO);
     await page.getByText(/BuffaloNYBillPay receives/).waitFor();
     await click("Close settings");
     await click("Ticket risk");
@@ -1046,6 +1055,20 @@ try {
     await button("Authorize recurring checks").waitFor();
   assert.equal(await page.locator('cw-settings a[href^="https:"]').count(), 0);
   await shot("ticket-monitoring");
+  if (!process.env.PWA_URL) {
+    const selector = page.locator("cw-settings").getByRole("combobox", { name: "City or county" });
+    for (const [code, tenant] of [
+      ["us-md-frederick", "frederickmd"],
+      ["us-md-prince-georges-county", "princegeorgescountymd"],
+    ]) {
+      await selector.selectOption(code);
+      await page.getByText(/Passport receives your plate and state/).waitFor();
+      const state = page.locator("cw-settings").getByRole("combobox", { name: "Registration state" });
+      assert.equal(await state.inputValue(), "MD");
+      assert.equal(await page.locator("cw-settings a").first().getAttribute("href"), "https://" + tenant + ".rmcpay.com/");
+    }
+    await selector.selectOption(SYR);
+  }
   await click("Close settings");
   await click("Add");
   const license = page.getByRole("combobox", {

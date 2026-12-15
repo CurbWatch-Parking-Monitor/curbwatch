@@ -19,6 +19,9 @@ struct MonitoredVehicle: Decodable, Identifiable {
         case BuffaloTicketServices.code: "Buffalo"
         case DCTicketServices.code: "DC"
         case MontgomeryTicketServices.code: "Montgomery County, MD"
+        case "us-md-prince-georges-county": "Prince George’s County, MD"
+        case let code where code.hasPrefix("us-md-"):
+            code.dropFirst(6).replacingOccurrences(of: "-", with: " ").capitalized + ", MD"
         case "us-ny-syracuse": "Syracuse"
         default: city
         }

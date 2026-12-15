@@ -1,0 +1,34 @@
+"""Allowlisted issuers with recurring checks and no street map."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class PassportAgency:
+    name: str
+    tenant: str
+    signal: str
+    operator: str | None = None
+
+    @property
+    def origin(self):
+        return f"https://{self.tenant}.rmcpay.com"
+
+
+# Only two public captures pin an operator. Other tenants must identify
+# themselves through their own settings before receiving a registration.
+PASSPORT = {
+    "us-md-prince-georges-county": PassportAgency(
+        "Prince George’s County", "princegeorgescountymd", "PGCOUNTY", "1420"
+    ),
+    "us-md-frederick": PassportAgency("Frederick", "frederickmd", "FREDERICK", "1363"),
+    "us-md-annapolis": PassportAgency("Annapolis", "annapolisparking", "ANNAPOLIS"),
+    "us-md-howard-county": PassportAgency("Howard County", "howardcountymd", "HOWARD"),
+    "us-md-greenbelt": PassportAgency("Greenbelt", "greenbeltmd", "GREENBELT"),
+    "us-md-hyattsville": PassportAgency("Hyattsville", "hyattsville", "HYATTSVILLE"),
+    "us-md-laurel": PassportAgency("Laurel", "laurelmd", "LAUREL"),
+}
+BALTIMORE = "us-md-baltimore-city"
+TICKET_ONLY = {code: agency.name for code, agency in PASSPORT.items()} | {
+    BALTIMORE: "Baltimore City"
+}

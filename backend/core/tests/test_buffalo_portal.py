@@ -36,6 +36,7 @@ def read(payload):
 class TicketParsing(TestCase):
     def test_other_cities_settings_do_not_disable_buffalo(self):
         with patch("core.providers.settings", Mock()) as config:
+            config.PASSPORT_ENABLED_CITIES = set()
             config.ENABLE_DC_CHECKS = False
             config.ENABLE_NYC_CHECKS = False
             self.assertIs(enabled_checkers()[buffalo.CODE], buffalo.check)

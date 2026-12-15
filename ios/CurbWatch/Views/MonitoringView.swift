@@ -3,7 +3,23 @@ import SwiftUI
 
 struct MonitoringView: View {
     private struct Page<T: Decodable>: Decodable { let results: [T] }
-    private struct City: Decodable { let code: String; let ticket_checks: Bool }
+    private struct AgencyInfo: Decodable {
+        let ticket_only: Bool?
+        let provider: String?
+        let portal: URL?
+    }
+
+    private struct City: Decodable {
+        let code: String
+        let ticket_checks: Bool
+        let name: String?
+        let summary: AgencyInfo?
+    }
+
+    private struct Registration {
+        var number = ""
+        var state = PlateState(code: "MD")!
+    }
     private struct Enrollment: Encodable {
         let plate: String
         let state: String
@@ -19,6 +35,8 @@ struct MonitoringView: View {
     @State private var error: String?
     @State private var adding: Enrollment?
     @State private var stopping: MonitoredVehicle?
+    @State private var agencies: [City] = []
+    @State private var registrations: [String: Registration] = [:]
     @State private var countyPlate = ""
     @State private var countyState = PlateState(code: "MD")!
     @State private var buffaloPlate = ""
@@ -37,6 +55,7 @@ struct MonitoringView: View {
                 plateEnrollment(name: "Montgomery County", code: MontgomeryTicketServices.code,
                                 number: $countyPlate, state: $countyState)
             }
+            marylandAgencies
             if available.contains(BuffaloTicketServices.code) {
                 plateEnrollment(name: "Buffalo", code: BuffaloTicketServices.code,
                                 number: $buffaloPlate, state: $buffaloState)
@@ -124,6 +143,9 @@ struct MonitoringView: View {
         } message: { enrollment in
             if enrollment.city == NYCTicketServices.code {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate, state and license type to NYC Open Data and saves matching parking tickets to your account. New tickets are published weekly. Alerts can arrive after the ticket date.")
+            } else if let agency = agencies.first(where: { $0.code == enrollment.city }),
+                      let provider = agency.summary?.provider, let name = agency.name {
+                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and state to \(provider) for \(name) and saves ticket history to your account.")
             } else if enrollment.city == MontgomeryTicketServices.code {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and state to Montgomery County and saves matching tickets to your account.")
             } else if enrollment.city == BuffaloTicketServices.code {
@@ -141,11 +163,23 @@ struct MonitoringView: View {
         }
     }
 
+    private var marylandAgencies: some View {
+        ForEach(agencies, id: \.code) { agency in
+            let registration = Binding<Registration>(
+                get: { registrations[agency.code] ?? Registration() },
+                set: { registrations[agency.code] = $0 }
+            )
+            plateEnrollment(name: agency.name ?? agency.code, code: agency.code,
+                            number: registration.number, state: registration.state, agency: agency.summary)
+        }
+    }
+
     private func plateEnrollment(
-        name: String, code: String, number: Binding<String>, state: Binding<PlateState>
+        name: String, code: String, number: Binding<String>, state: Binding<PlateState>,
+        agency: AgencyInfo? = nil
     ) -> some View {
         let plate = PlateText.validated(number.wrappedValue)
-        let county = code == MontgomeryTicketServices.code
+        let county = code == MontgomeryTicketServices.code || agency != nil
         let states = PlateState.byName.filter { !county || !["AS", "GU", "MP", "PR", "VI"].contains($0.code) }
         return Section {
             TextField("\(name) plate number", text: number)
@@ -171,7 +205,12 @@ struct MonitoringView: View {
         } header: {
             Text(name)
         } footer: {
-            if county {
+            if let agency, let provider = agency.provider {
+                Text("\(provider) receives your plate and state. Checks run about hourly. Records can be delayed or incomplete.")
+                if let portal = agency.portal, portal.scheme == "https" {
+                    Link("Verify balances with \(name)", destination: portal)
+                }
+            } else if county {
                 Text("Montgomery County receives your plate and state. Tickets can take up to seven days to appear.")
             } else {
                 Text("BuffaloNYBillPay receives your plate and state. A missing ticket does not confirm payment.")
@@ -234,7 +273,12 @@ struct MonitoringView: View {
             }
             subscriptions = try await account.monitoredVehicles()
             let cities = try await MobileAPI.shared.send("cities/", method: "GET")
-            available = Set(try JSONDecoder().decode(Page<City>.self, from: cities).results.filter(\.ticket_checks).map(\.code))
+            let enabled = try JSONDecoder().decode(Page<City>.self, from: cities).results.filter(\.ticket_checks)
+            available = Set(enabled.map(\.code))
+            agencies = enabled.filter {
+                $0.code.hasPrefix("us-md-") && $0.summary?.ticket_only == true &&
+                    $0.name != nil && $0.summary?.provider != nil
+            }
         } catch { self.error = error.localizedDescription }
     }
 }

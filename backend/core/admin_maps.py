@@ -81,7 +81,7 @@ class CityForm(forms.ModelForm):
                     len(values["name"]) <= 150 and len(values["timezone"]) <= 64, "Invalid city"
                 )
                 require(all(len(b.street) <= 180 for b in blocks), "Street name too long")
-                if not self.instance._state.adding:
+                if self.instance.coverage_end is not None:
                     require(values["coverage_end"] >= self.instance.coverage_end, "Older coverage")
             except (*INVALID_DATA, EOFError, zlib.error, RecursionError) as exc:
                 self.add_error("map_file", f"Invalid public map. {exc}")
@@ -92,6 +92,8 @@ class CityForm(forms.ModelForm):
             publish(city.code, self.prepared)
             City.objects.filter(pk=city.pk).update(next_check=city.next_check)
             city.refresh_from_db(fields=["name", "timezone", "state"])
+        elif city.coverage_end is None:
+            city.save(update_fields=["name", "timezone", "next_check"])
         elif {"name", "timezone"}.intersection(self.changed_data):
             data = json.loads(bytes(city.snapshot))
             data.update(city=city.name, timeZone=city.timezone)
@@ -149,6 +151,10 @@ class BlockForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "city" in self.fields:
+            self.fields["city"].queryset = self.fields["city"].queryset.filter(
+                coverage_end__isnull=False
+            )
         if self.instance.pk and not self.is_bound and "street" in self.fields:
             data = json.loads(bytes(self.instance.city.snapshot))
             self.initial["block_data"] = find_block(data, self.instance)[1]

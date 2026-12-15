@@ -52,3 +52,23 @@ I compared the archived records to the [urban district boundaries](https://data.
 1. Ask [the county data team](https://www3.montgomerycountymd.gov/311/SolutionView.aspx?AspxAutoDetectCookieSupport=1&SolutionId=1-217B2Q) for local 24-hour timestamps or explicit AM/PM values, the division code list, and a way to distinguish facilities from streets. Request a more frequent release for recent activity. No request has been sent.
 2. Before expanding, verify district codes and use separate per-district coverage checks. Keep the map and vehicle checks independently configurable in the [provider registry](../backend/core/providers/__init__.py).
 3. Expand across Maryland by issuing agency. I found no statewide street-level citation feed in the [state catalog](https://opendata.maryland.gov/). [Maryland Courts](https://www.mdcourts.gov/dashboard/about) counts parking and red-light trial requests. [Baltimore City](https://www.arcgis.com/home/item.html?id=d2a2330d6a374ad39a24a0d7f7b58f19) has a separate dataset that needs parking-code filtering, as described in the [earlier review](city-data-research.md#baltimore-md--strongest-monitoring-candidate). [Prince George’s County](https://www.princegeorgescountymd.gov/departments-offices/revenue-authority/parking-violations/payment-information) has its own payment service. A Maryland registration alone does not identify the issuer.
+
+## Monitoring by issuer
+
+The [Maryland directory](maryland-coverage.csv) covers the 23 counties and 157 incorporated municipalities listed by the [Maryland Manual](https://www.msa.maryland.gov/msa/mdmanual/01glance/html/munic.html). Baltimore City is counted once. Towns spanning county lines have one row each. Bethesda uses Montgomery County. Frederick and Baltimore city records are separate from their namesake counties. County monitoring does not imply coverage of independently issued municipal tickets.
+
+The directory records the source review, separate from the deployment’s enabled issuers. A manual link may lead to parking information or a payment form. Neither establishes an hourly feed. An incomplete review or missing feed means no automated service has been verified for that issuer. The [MVA jurisdiction listing](https://mva.maryland.gov/media/542/download?inline=) also covers campuses and traffic enforcement, so a listing alone is insufficient for automatic enrollment.
+
+| Issuer | Public portal | Monitoring status |
+| --- | --- | --- |
+| Montgomery County | [eTIMS](https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp) | Hourly by default. The map covers downtown Bethesda. |
+| Baltimore City | [Finance](https://pay.baltimorecity.gov/parkingfines/) | Hourly by default against published parking records. No street map. |
+| Prince George’s County | [Passport](https://princegeorgescountymd.rmcpay.com/) | Off. Captured empty search, operator 1420. |
+| City of Frederick | [Passport](https://frederickmd.rmcpay.com/) | Off. Captured empty search, operator 1363. |
+| Annapolis | [Passport](https://annapolisparking.rmcpay.com/) | Off. Verify issuer and ticket type. |
+| Howard County | [Passport](https://howardcountymd.rmcpay.com/) | Off. Verify tenant settings. |
+| Greenbelt | [Passport](https://greenbeltmd.rmcpay.com/) | Off. Verify tenant settings. |
+| Hyattsville | [Passport](https://hyattsville.rmcpay.com/) | Off. Verify tenant settings. |
+| Laurel | [Passport](https://laurelmd.rmcpay.com/) | Off. Verify tenant settings. |
+
+[Operator instructions and validation limits](../backend/README.md#passport-rmc) apply separately to each Passport issuer. No production ticket search was run against Passport during this review.

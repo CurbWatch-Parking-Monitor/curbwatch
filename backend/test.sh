@@ -11,6 +11,7 @@ export PORT=0 MCP_PORT=0 SYNC_PUBLIC=false SENTRY_LANDING_DSN=''
 # Exercise Compose defaults without inheriting local overrides. The isolated
 # database has no enrolled vehicles and provider tests use synthetic responses.
 export ENABLE_CHECKS='' ENABLE_NYC_CHECKS='' ENABLE_DC_CHECKS='' ENABLE_MONTGOMERY_CHECKS=''
+export ENABLE_BALTIMORE_CHECKS='' PASSPORT_ENABLED_CITIES=''
 export NYC_APP_TOKEN='' CAPSOLVER_API_KEY=''
 compose() {
     docker compose -p "$project" "$@"
@@ -31,11 +32,12 @@ nyc = "us-ny-new-york-city"
 points[nyc] = (40.754, -73.986)
 points["us-md-montgomery-county"] = (38.988, -77.097)
 points["us-ny-buffalo"] = (42.890, -78.874)
-assert set(City.objects.values_list("code", flat=True)) == set(points)
+monitoring = set(points) | {"us-md-baltimore-city"}
+assert set(City.objects.values_list("code", flat=True)) == monitoring
 assert not PublicViolation.objects.exists()
 client = Client(HTTP_HOST="127.0.0.1")
 cities = client.get("/api/v1/cities/").json()["results"]
-assert {city["code"] for city in cities if city["ticket_checks"]} == set(points), "Monitoring defaults"
+assert {city["code"] for city in cities if city["ticket_checks"]} == monitoring, "Monitoring defaults"
 for code, (lat, lon) in points.items():
     result = client.post(
         "/api/v1/streets/nearby/",
@@ -54,5 +56,5 @@ for borough, lat, lon in [
     assert area["code"] == nyc and any(s["name"].endswith(borough) and any(b["tickets"] for b in s["blocks"]) for s in area["snapshot"]["streets"]), borough
 PY
 compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api python manage.py import_city us-ca-example /input/us-ca-example.json
-compose exec -T api python manage.py shell -c 'from core.models import City; from core.providers import IMPORTERS; assert City.objects.count()==len(IMPORTERS)+1'
+compose exec -T api python manage.py shell -c 'from core.models import City; from core.providers import IMPORTERS; assert City.objects.filter(coverage_end__isnull=False).count()==len(IMPORTERS)+1'
 compose -f compose.yaml -f compose.override.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput

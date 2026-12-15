@@ -147,6 +147,12 @@ ENABLE_NYC_CHECKS = os.getenv("ENABLE_NYC_CHECKS", "true").lower() == "true"
 ENABLE_DC_CHECKS = os.getenv("ENABLE_DC_CHECKS", "true").lower() == "true"
 ENABLE_MONTGOMERY_CHECKS = os.getenv("ENABLE_MONTGOMERY_CHECKS", "true").lower() == "true"
 
+ENABLE_BALTIMORE_CHECKS = os.getenv("ENABLE_BALTIMORE_CHECKS", "true").lower() == "true"
+# Only enable issuers whose agreement permits recurring Passport API access.
+PASSPORT_ENABLED_CITIES = frozenset(
+    code.strip() for code in os.getenv("PASSPORT_ENABLED_CITIES", "").split(",") if code.strip()
+)
+
 # Only the delivery worker receives the actual provider credentials.
 MAIL_ENABLED = os.getenv("MAIL_ENABLED", "false").lower() == "true"
 DEFAULT_FROM_EMAIL = "CurbWatch <notifications@curbwatch.io>"

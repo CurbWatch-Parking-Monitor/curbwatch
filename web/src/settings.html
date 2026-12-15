@@ -217,9 +217,9 @@
       }
       @if (cities.length) {
         <label
-          >City<select
+          >City or county<select
             [(ngModel)]="code"
-            (ngModelChange)="plate = ''; state = code === dc ? 'DC' : code === montgomery ? 'MD' : 'NY'"
+            (ngModelChange)="plate = ''; state = $event === dc ? 'DC' : $event.startsWith('us-md-') ? 'MD' : 'NY'"
           >
             @for (c of cities; track c.code) {
               <option [value]="c.code">{{ names[c.code].name }}</option>
@@ -247,7 +247,7 @@
         }
         <label
           >Registration state<select [(ngModel)]="state">
-            @for (s of (code === montgomery ? countyStates : states); track s) {
+            @for (s of (maryland ? countyStates : states); track s) {
               <option>{{ s }}</option>
             }
           </select></label
@@ -264,6 +264,14 @@
           <p class="fine">
             NYC publishes new tickets weekly. Your plate, state and registration
             type are sent to NYC Open Data.
+          </p>
+        }
+        @if (agencies[code]; as agency) {
+          <p class="fine">
+            {{ agency.summary?.provider }} receives your plate and state for {{ agency.name }}.
+            Checks run about hourly. Records can be delayed or incomplete.
+            Verify balances on the
+            <a [href]="agency.summary?.portal" target="_blank" rel="noreferrer">{{ agency.name }} portal</a>.
           </p>
         }
         @if (code === montgomery) {

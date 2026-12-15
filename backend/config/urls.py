@@ -4,9 +4,8 @@ from django.db import connection
 from django.http import JsonResponse
 from django.urls import include, path
 from django.views.generic import TemplateView
-from drf_spectacular.views import SpectacularAPIView
 
-from core import accounts, contact, devices, nearby, private, public, recovery, site
+from core import accounts, contact, devices, nearby, private, public, recovery, site, staff_docs
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
 
@@ -69,8 +68,9 @@ urlpatterns = [
     path("contact/submit/", contact.submit, name="contact-submit"),
     path("site-config.json", site.browser_config),
     path("web-config.json", site.browser_config, {"web": True}),
+    path("admin/api-docs/", include(staff_docs)),
     path("admin/", admin.site.urls),
     path("health/", health),
-    path("api/schema/", SpectacularAPIView.as_view()),
+    path("api/schema/", staff_docs.native_schema),
     path("api/v1/", include(api)),
 ]

@@ -1,10 +1,10 @@
 # CurbWatch mobile API
 
-Base path `/api/v1/`. Keep trailing slashes. Use JSON request bodies and HTTPS. List responses contain count, next, previous and results, with up to 50 items per page. The OpenAPI schema lives at `/api/schema/` outside the versioned prefix.
+Base path `/api/v1/`. Keep trailing slashes. Use JSON request bodies and HTTPS. List responses contain count, next, previous and results, with up to 50 items per page. Sign in with an active Django staff account to open the [private Scalar reference](https://admin.curbwatch.io/admin/api-docs/) or its [OpenAPI JSON](https://admin.curbwatch.io/admin/api-docs/openapi.json). The reference covers native and browser routes. The admin session grants access to documentation only.
 
 ## Browser sessions
 
-The Angular client uses the separate same-origin `/api/v1/web/` namespace. The OpenAPI document describes the native contract. Native tokens only work on the bearer routes. The two clients share account records, expiry and password revocation.
+The Angular client uses the separate same-origin `/api/v1/web/` namespace. The native-only schema at `/api/schema/` on single-host installations also requires a staff session. Native tokens only work on the bearer routes. The two clients share account records, expiry and password revocation.
 
 * First call `GET web/bootstrap/` to set the readable CSRF cookie and receive `user` (or null), `push_key`, `ticket_push` and, for authenticated sessions, `expires_at`. Only bootstrap, login, signup and password recovery are available without a session in the browser namespace. Copy the latest `csrftoken` cookie to `X-CSRFToken` on unsafe methods including login and signup. Sign-in rotates it.
 * Prefix the account routes below with `web/`. Login and signup set a host-only, Secure, HttpOnly, SameSite=Lax `__Host-curbwatch` cookie and return only `user` and `expires_at`. Logout revokes that browser session. Browser endpoints reject authorization headers and return private, non-cacheable responses.

@@ -56,7 +56,7 @@ All traces are sampled. The site reports JavaScript errors, page performance and
 - The API, MCP and optional web app bind to loopback on PORT (8086), MCP_PORT (8087) and WEB_PORT (8088). Add the API and web hostnames to ALLOWED_HOSTS as a comma-separated list, keeping 127.0.0.1 for the health check.
 - Put a TLS reverse proxy on the same host. Forward Host and overwrite X-Forwarded-Proto and X-Forwarded-For with the actual scheme and client address. The API expects one trusted proxy. Redirect HTTP to HTTPS, apply request limits at the proxy, and keep authorization headers and request bodies out of logs.
 - Create a staff account with `docker compose exec api python manage.py createsuperuser`. Use /admin/ over HTTPS for account administration and operations. Restrict admin access to trusted operators.
-- See the [mobile API](API.md) and the generated schema at /api/schema/. Signup works immediately. Before public launch plan for email verification, account removal and the disclosures for location retention and third-party lookups.
+- See the [mobile API](API.md) and the [staff Scalar reference](https://admin.curbwatch.io/admin/api-docs/). The admin index links to the reference. Serve the page, its local Scalar bundle and OpenAPI JSON through the admin gateway only. Keep the native schema at `/api/schema/` off public proxies. The public developer reference remains at `/docs/`. Signup works immediately. Before public launch plan for email verification, account removal and the disclosures for location retention and third-party lookups.
 - Back up .env and the database to protected storage. Test a restore separately before upgrades. Database dumps include private locations and ticket history.
 
 ~~~sh

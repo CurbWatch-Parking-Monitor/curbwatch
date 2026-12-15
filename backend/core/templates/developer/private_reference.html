@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>CurbWatch • Private API</title>
+  <style>
+    body { margin: 0; }
+    nav.staff { display: flex; gap: 20px; padding: 12px 20px; background: #153448; color: white; font: 14px system-ui; }
+    nav.staff a { color: inherit; }
+    nav.staff a:last-child { margin-left: auto; }
+  </style>
+</head>
+<body>
+  <nav class="staff" aria-label="Staff links">
+    <a href="{% url 'admin:index' %}">← Admin</a>
+    <strong>Private API</strong>
+    <a href="{% url 'staff-openapi' %}" download="curbwatch-private.json">OpenAPI JSON</a>
+  </nav>
+  <div id="reference"></div>
+  <script src="{% url 'staff-scalar' %}"></script>
+  <script>
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) window.location.reload()
+    })
+    Scalar.createApiReference('#reference', {
+      url: "{% url 'staff-openapi' %}",
+      persistAuth: false, telemetry: false, agent: { disabled: true }, showDeveloperTools: 'never',
+      hideClientButton: true, hideTestRequestButton: true, withDefaultFonts: false
+    })
+  </script>
+</body>
+</html>

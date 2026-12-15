@@ -58,6 +58,8 @@ from .monitoring import inspect_workers
 from .private import registration_rows, set_notifications
 from .providers.ticket_diagnostics import AWAITING_VERIFICATION, REVIEW_CITIES, review_key
 
+admin.site.index_template = "admin/core/index.html"
+
 
 class RelatedRecords:
     related_records = ()

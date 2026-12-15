@@ -6,6 +6,7 @@ import Synchronization
 
 /// Why the store refused something, with the message people see.
 enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
+    case signInRequired
     case invalidPlate
     /// Backend: "This license plate is already being tracked".
     case duplicatePlate
@@ -26,6 +27,7 @@ enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
 
     var message: String {
         switch self {
+        case .signInRequired: String(localized: "Sign in to CurbWatch to check tickets.")
         case .invalidPlate: PlateText.problem
         case .duplicatePlate: String(localized: "This license plate is already saved.")
         case .lookupRequired: String(localized: "Check this plate for tickets before saving it.")
@@ -43,7 +45,7 @@ enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
 enum RefreshOutcome: Equatable, Sendable {
     /// Saved: `new` tickets first seen now, `updated` existing ones whose fields changed.
     case checked(new: Int, updated: Int)
-    /// Not asked: its last successful check is under `minimumRefreshInterval` old.
+    /// The last attempt is under `minimumRefreshInterval` old.
     case skipped
     /// Nothing saved but `lastChecked` and `lastError` (this message).
     case failed(String)
@@ -180,7 +182,7 @@ private struct Lenient<Value: Decodable>: Decodable {
 @MainActor
 @Observable
 final class VehicleStore {
-    static let minimumRefreshInterval: TimeInterval = 60
+    static let minimumRefreshInterval: TimeInterval = 2 * 60
     static let automaticRefreshInterval: TimeInterval = 60 * 60
 
     /// In the order they were added.
@@ -218,7 +220,7 @@ final class VehicleStore {
     @ObservationIgnored private var issuedLookups: [String: PlateLookup] = [:]
 
     init(
-        portal: any TicketSearching = TicketPortal(),
+        portal: any TicketSearching = AccountTicketLookup(),
         notify: @escaping (TicketAlert, Vehicle) async throws -> Void = TicketAlert.post,
         now: @escaping () -> Date = { .now }
     ) {
@@ -344,6 +346,8 @@ final class VehicleStore {
     /// Searches a new plate before saving it. Nothing is saved. Throws `.invalidPlate`,
     /// `.duplicatePlate` (checked before any request), `.portal(…)` or CancellationError.
     func lookUp(plate raw: String) async throws -> PlateLookup {
+        guard portal.isAvailable else { throw VehicleStoreError.signInRequired }
+        let owner = AccountSession.shared.user?.id
         loadFixtureIfNeeded()
         guard let plate = PlateText.validated(raw) else { throw VehicleStoreError.invalidPlate }
         guard vehicle(withPlate: plate) == nil else { throw VehicleStoreError.duplicatePlate }
@@ -356,7 +360,8 @@ final class VehicleStore {
         }
         let portal = portal
         let work = enqueue { () async -> Result<[PortalTicket], any Error> in
-            guard !Task.isCancelled else { return .failure(CancellationError()) }
+            guard !Task.isCancelled, portal.isAvailable,
+                  owner == AccountSession.shared.user?.id else { return .failure(CancellationError()) }
             let result: Result<[PortalTicket], any Error>
             do {
                 result = .success(try await portal.lookUp(plate: plate))
@@ -372,6 +377,7 @@ final class VehicleStore {
             work.cancel()
         }
 
+        guard portal.isAvailable, owner == AccountSession.shared.user?.id else { throw VehicleStoreError.signInRequired }
         switch result {
         case .success(let tickets):
             try Task.checkCancellation()
@@ -395,6 +401,7 @@ final class VehicleStore {
     /// Check the local lookup before enrolling and again after any suspension.
     func validatedTickets(_ lookup: PlateLookup, confirmedNoTickets: Bool) throws(VehicleStoreError) -> [PortalTicket] {
         loadFixtureIfNeeded()
+        guard portal.isAvailable else { throw .signInRequired }
         guard vehicle(withPlate: lookup.plate) == nil else { throw .duplicatePlate }
         guard let issued = issuedLookups[lookup.plate], issued == lookup else { throw .lookupRequired }
         let time = now()
@@ -515,6 +522,15 @@ final class VehicleStore {
         guard ticketAlertsEnabled, !pendingAlerts.isEmpty, !deliveringAlerts else { return }
         deliveringAlerts = true
         defer { deliveringAlerts = false }
+        // Local refresh alerts honor the same per-registration choice as push delivery.
+        if accountBacked {
+            guard let monitors = try? await AccountSession.shared.monitoredVehicles() else { return }
+            let muted = monitors.filter { $0.notifications_enabled == false }
+            pendingAlerts.removeAll { alert in
+                guard let car = remote[alert.vehicleID] else { return true }
+                return muted.contains { $0.plate == car.plate && $0.state == car.state.code }
+            }
+        }
         while let alert = pendingAlerts.first, let vehicle = vehicle(alert.vehicleID) {
             do {
                 try await notify(alert, vehicle)
@@ -529,21 +545,33 @@ final class VehicleStore {
 
     // MARK: Checking
 
+    func nextCheck(for vehicle: Vehicle) -> Date? {
+        guard let last = vehicle.lastChecked ?? vehicle.lastSuccess else { return nil }
+        let time = now()
+        let deadline = last.addingTimeInterval(Self.minimumRefreshInterval)
+        return last <= time && time < deadline ? deadline : nil
+    }
+
+    var nextGarageCheck: Date? {
+        let deadlines = vehicles.compactMap { nextCheck(for: $0) }
+        return deadlines.count == vehicles.count ? deadlines.min() : nil
+    }
+
     /// Checks one vehicle (the port of the collector for one car). On success every ticket
     /// is merged, `lastChecked = lastSuccess = now`, `lastError = nil`; on failure only
     /// `lastChecked = now` and `lastError` change.
     @discardableResult
-    func refresh(_ id: Vehicle.ID, force: Bool = false) async -> RefreshOutcome {
+    func refresh(_ id: Vehicle.ID) async -> RefreshOutcome {
         loadFixtureIfNeeded()
         guard vehicle(id) != nil else { return .failed(VehicleStoreError.vehicleNotFound.message) }
-        return await run([id], force: force).outcomes[id] ?? .cancelled
+        return await run([id]).outcomes[id] ?? .cancelled
     }
 
     /// Checks every vehicle in saved order, in one run.
     @discardableResult
-    func refreshAll(force: Bool = false) async -> RefreshReport {
+    func refreshAll() async -> RefreshReport {
         loadFixtureIfNeeded()
-        return await run(vehicles.map(\.id), force: force)
+        return await run(vehicles.map(\.id))
     }
 
     /// The automatic check when Vehicles opens or the app comes back: only vehicles whose
@@ -562,7 +590,7 @@ final class VehicleStore {
             await deliverAlerts()
             return nil
         }
-        return await run(stale.map(\.id), force: false)
+        return await run(stale.map(\.id))
     }
 
     // MARK: Running checks
@@ -570,13 +598,8 @@ final class VehicleStore {
     /// A check asked for: queued, running, or answered. Callers who ask again join it.
     @MainActor
     private final class PendingCheck {
-        var force: Bool
         private var outcome: RefreshOutcome?
         private var waiters: [CheckedContinuation<RefreshOutcome, Never>] = []
-
-        init(force: Bool) {
-            self.force = force
-        }
 
         func finish(_ outcome: RefreshOutcome) {
             self.outcome = outcome
@@ -592,15 +615,14 @@ final class VehicleStore {
 
     /// Checks `ids` in order in one queued operation (one portal session), joining any that
     /// are already queued. Cancelling the caller stops the vehicles this run owns.
-    private func run(_ ids: [Vehicle.ID], force: Bool) async -> RefreshReport {
+    private func run(_ ids: [Vehicle.ID]) async -> RefreshReport {
         var waits: [(Vehicle.ID, PendingCheck)] = []
         var owned: [(Vehicle.ID, PendingCheck)] = []
         for id in ids where !waits.contains(where: { $0.0 == id }) {
             if let pending = pendingChecks[id] {
-                pending.force = pending.force || force
                 waits.append((id, pending))
             } else {
-                let pending = PendingCheck(force: force)
+                let pending = PendingCheck()
                 pendingChecks[id] = pending
                 checking.insert(id)
                 owned.append((id, pending))
@@ -614,7 +636,7 @@ final class VehicleStore {
             // through every vehicle's retries and timeouts.
             var siteDown: String?
             for (id, pending) in owned {
-                let result = await check(id, force: pending.force, siteDown: siteDown)
+                let result = await check(id, siteDown: siteDown)
                 usedPortal = usedPortal || result.asked
                 if siteDown == nil, let error = result.siteDown { siteDown = error }
                 await deliverAlerts()
@@ -646,12 +668,10 @@ final class VehicleStore {
     ///
     /// With `siteDown` (an earlier vehicle in the same run found the site unreachable) the
     /// portal isn't asked: a vehicle that would have been checked records that same failure.
-    private func check(_ id: Vehicle.ID, force: Bool, siteDown: String?) async -> (outcome: RefreshOutcome, asked: Bool, siteDown: String?) {
+    private func check(_ id: Vehicle.ID, siteDown: String?) async -> (outcome: RefreshOutcome, asked: Bool, siteDown: String?) {
         guard !Task.isCancelled, let vehicle = vehicle(id) else { return (.cancelled, false, nil) }
-        if !force, let last = vehicle.lastSuccess {
-            let age = now().timeIntervalSince(last)
-            if age >= 0, age < Self.minimumRefreshInterval { return (.skipped, false, nil) }
-        }
+        guard portal.isAvailable else { return (.cancelled, false, nil) }
+        if nextCheck(for: vehicle) != nil { return (.skipped, false, nil) }
         if let siteDown {
             return (recordFailure(siteDown, for: id), false, nil)
         }
@@ -688,6 +708,9 @@ final class VehicleStore {
                     return (outcome, true, nil)
                 } catch {
                     saveFailed = true
+                    if let index = vehicles.firstIndex(where: { $0.id == id }) {
+                        vehicles[index].lastChecked = now()
+                    }
                     return (.failed("Couldn’t save ticket changes. Check your connection and retry."), true, nil)
                 }
             }
@@ -747,6 +770,7 @@ final class VehicleStore {
     private func recordFailure(_ message: String, for id: Vehicle.ID) -> RefreshOutcome {
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return .cancelled }
         if var car = remote[id] {
+            vehicles[index].lastChecked = now()
             car.checked = Int(now().timeIntervalSince1970 * 1000)
             car.error = message
             edit(car)

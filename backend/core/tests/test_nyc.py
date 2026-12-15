@@ -259,10 +259,12 @@ class NYCTests(APITestCase):
         def release(rows):
             return Download(rows, nyc.StreetIndex([ROAD]), {"network": 1}, [(END, END)], END)
 
-        download.return_value = release([ISSUE])
+        download.return_value = release([(*ISSUE, "007012")])
         first = synchronize(nyc.CODE)
         self.assertEqual(first["history"]["retained"], 1)
         self.assertEqual(PublicViolation.objects.get().ticket_number, ISSUE[0])
+        self.assertEqual(PublicViolation.objects.get().officer_id, "007012")
+        self.assertNotIn(b"007012", bytes(City.objects.get().snapshot))
         self.assertEqual(synchronize(nyc.CODE), first)
         download.return_value = None
         self.assertEqual(synchronize(nyc.CODE), first)

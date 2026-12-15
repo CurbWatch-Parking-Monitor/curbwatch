@@ -210,6 +210,8 @@ class Ticket(models.Model):
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE)
     number = models.CharField(max_length=80)
+    badge_number = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    officer_id = models.CharField(max_length=64, null=True, blank=True, editable=False)
     details = models.JSONField()
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -242,6 +244,8 @@ class PublicViolation(models.Model):
 
     city = models.ForeignKey(City, on_delete=models.PROTECT)
     ticket_number = models.TextField()
+    badge_number = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    officer_id = models.CharField(max_length=64, null=True, blank=True, editable=False)
     issued_on = models.DateField(null=True)
     status = models.TextField(null=True)
     feature = models.JSONField()

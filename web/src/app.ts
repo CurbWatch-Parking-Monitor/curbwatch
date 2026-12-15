@@ -35,7 +35,7 @@ import {
   levels,
   locateTicket,
 } from "./risk.ts";
-import { Store, Stay, CityInfo, message, end, owed } from "./store";
+import { Store, Stay, CityInfo, message, end, owed, reminderTimes } from "./store";
 import { appRoute, Tab } from "./routes";
 
 type Size = "peek" | "summary" | "full";
@@ -297,19 +297,62 @@ export class App {
     this.minute = Math.floor(this.now / 60000);
     const s = this.stay;
     if (s && this.now >= end(s) + 24 * hr) void this.expire();
-    if (
-      s &&
-      this.store.profile.remind &&
-      (!this.store.profile.remote || !navigator.onLine)
-    ) {
-      for (const [t, m] of [
-        [(s.rise || 0) - 900000, "Ticket activity picks up in 15 minutes."],
-        [end(s) - 900000, "15 minutes left on " + s.street],
-        [end(s), "Time’s up on " + s.street],
-      ] as const)
-        if (t > this.previousTick && t <= this.now) this.store.notify(m);
+    if (s && this.store.profile.remind) {
+      const times = reminderTimes(s);
+      // A sleeping tab may resume after more than one reminder has passed.
+      const event = (["ended", "ending", "rise"] as const).find(
+        (key) => times[key] > this.previousTick && times[key] <= this.now,
+      );
+      if (event) this.remind(s, event);
     }
     this.previousTick = this.now;
+  }
+  private remind(s: Stay, event: keyof ReturnType<typeof reminderTimes>) {
+    const allowed = this.store.notificationPermission === "granted";
+    if (
+      allowed &&
+      this.store.profile.remote &&
+      this.store.supportsPush &&
+      navigator.onLine
+    )
+      return;
+    const body = {
+      rise: "Ticket activity usually picks up in 15 minutes.",
+      ending: "Your parking time ends in 15 minutes.",
+      ended: "Your parking time is up.",
+    }[event];
+    this.store.notify(
+      event === "rise"
+        ? body
+        : (event === "ending" ? "15 minutes left on " : "Time’s up on ") +
+            s.street,
+    );
+    // Keep the exact location off the lock screen.
+    if (allowed) void this.browserReminder(s, body, "parking-" + event);
+  }
+  private async browserReminder(stay: Stay, body: string, tag: string) {
+    const options = { body, tag, icon: "/icon-192.png", data: "parked" };
+    try {
+      const worker = await navigator.serviceWorker?.getRegistration();
+      if (
+        this.lifetime.signal.aborted ||
+        !this.store.profile.remind ||
+        this.stay?.id !== stay.id
+      )
+        return;
+      if (worker?.active && worker.showNotification) {
+        await worker.showNotification("CurbWatch", options);
+      } else {
+        const notification = new Notification("CurbWatch", options);
+        notification.onclick = () => {
+          notification.close();
+          window.focus();
+          if (!this.lifetime.signal.aborted) this.go("parked");
+        };
+      }
+    } catch {
+      // The in-app reminder still works if permission changes or the browser refuses delivery.
+    }
   }
   @HostListener("window:beforeinstallprompt", ["$event"]) offer(e: Event) {
     e.preventDefault();
@@ -808,6 +851,7 @@ export class App {
       }
     }
     p.remind = !p.remind;
+    if (p.remind) void this.store.requestNotifications();
     await this.store.saveProfile();
   }
   placeTicket(address: string) {

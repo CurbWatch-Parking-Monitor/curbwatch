@@ -1,4 +1,5 @@
 import { DatePipe } from "@angular/common";
+import { HttpErrorResponse } from "@angular/common/http";
 import {
   Component,
   inject,
@@ -11,9 +12,61 @@ import {
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Icon } from "./icons";
-import { Store, Car, Ticket, merge, owed, paid, message } from "./store";
+import { TicketStatus } from "./ticket-status";
+import {
+  Store,
+  Car,
+  Enrolled,
+  Ticket,
+  merge,
+  owed,
+  paid,
+  message,
+} from "./store";
 import { City, DC, NYC, SYR, money, locateTicket, hr } from "./risk.ts";
 import { normalizePlate } from "./candidates.js";
+
+const checkInterval = 120_000;
+
+function nextCheck(car: Car) {
+  return car.retryAt ?? car.checked + checkInterval;
+}
+
+@Component({
+  selector: "button[cwCheckNow]",
+  host: { "[disabled]": "busy || !!countdown" },
+  template: `{{
+    busy ? "Checking…" : countdown ? "Check again in " + countdown : "Check Now"
+  }}`,
+  changeDetection: ChangeDetectionStrategy.Default,
+})
+class CheckNow {
+  @Input({ required: true }) availableAt!: number;
+  @Input() busy = false;
+  countdown = "";
+  private timer?: number;
+
+  ngOnChanges() {
+    clearTimeout(this.timer);
+    if (!this.busy) this.tick();
+  }
+  ngOnDestroy() {
+    clearTimeout(this.timer);
+  }
+  private tick() {
+    const ms = this.availableAt - Date.now();
+    const seconds = Math.ceil(ms / 1000);
+    this.countdown =
+      seconds > 0
+        ? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
+        : "";
+    if (ms > 0)
+      this.timer = window.setTimeout(
+        () => this.tick(),
+        ms - (seconds - 1) * 1000,
+      );
+  }
+}
 
 export const licenseTypes =
   "PAS COM OMT OMS SRF APP MOT ORG IRP TRC LMB OMR CMB MED SPO PSD OML".split(
@@ -23,23 +76,87 @@ export const states =
   "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI".split(
     " ",
   );
-export const services = [
-  {
-    label: "DC DMV ticket lookup",
-    url: "https://prodpci.etimspayments.com/pbw/include/dc_parking/input.jsp?ticketType=P",
-  },
-  {
-    label: "DC ticket alerts",
-    url: "https://dmv.dc.gov/service/registration-ticket-alert-service-tas",
-  },
-  {
-    label: "NYC Finance ticket lookup",
-    url: "https://nycserv.nyc.gov/NYCServWeb/PVO_Search.jsp",
-  },
-];
+@Component({
+  selector: "cw-vehicle-notifications",
+  template: `
+    @if (vehicle; as v) {
+      <label class="row">
+        Monitoring notifications
+        <input
+          #toggle
+          type="checkbox"
+          role="switch"
+          [checked]="v.notifications_enabled"
+          [disabled]="saving"
+          (change)="save(v, toggle)"
+        />
+      </label>
+    }
+    @if (error) {
+      <p class="error" role="alert">{{ error }}</p>
+      @if (!vehicle) {
+        <button class="soft" (click)="load()">Retry</button>
+      }
+    }
+  `,
+  changeDetection: ChangeDetectionStrategy.Default,
+})
+export class VehicleNotifications {
+  @Input({ required: true }) registration!: Car | Enrolled;
+  vehicle?: Enrolled;
+  store = inject(Store);
+  saving = false;
+  error = "";
+
+  ngOnInit() {
+    void this.load();
+  }
+  async load() {
+    this.error = "";
+    const car = this.registration;
+    if ("city" in car) {
+      this.vehicle = car;
+      return;
+    }
+    try {
+      const state = car.state;
+      const vehicles = await this.store.pages<Enrolled>("vehicles/");
+      this.vehicle = vehicles.find(
+        (v) => v.plate === car.plate && v.state === state,
+      );
+    } catch {
+      this.error = "Couldn’t load monitoring notifications.";
+    }
+  }
+  async save(v: Enrolled, toggle: HTMLInputElement) {
+    this.saving = true;
+    this.error = "";
+    try {
+      const result = await this.store.private<
+        Pick<Enrolled, "notifications_enabled">
+      >("vehicles/" + v.id + "/", "PATCH", {
+        notifications_enabled: toggle.checked,
+      });
+      v.notifications_enabled = result.notifications_enabled;
+    } catch {
+      toggle.checked = v.notifications_enabled;
+      this.error = "Couldn’t save monitoring notifications. Try again.";
+    } finally {
+      this.saving = false;
+    }
+  }
+}
+
 @Component({
   selector: "cw-garage",
-  imports: [FormsModule, Icon, DatePipe],
+  imports: [
+    FormsModule,
+    Icon,
+    DatePipe,
+    VehicleNotifications,
+    TicketStatus,
+    CheckNow,
+  ],
   templateUrl: "./garage.html",
   changeDetection: ChangeDetectionStrategy.Default,
 })
@@ -58,7 +175,6 @@ export class Garage {
   types = licenseTypes;
   license = "PAS";
   pendingLookup?: { plate: string; tickets: Ticket[]; checked: number };
-  services = services;
   money = money;
   dc = DC;
   nyc = NYC;
@@ -66,10 +182,11 @@ export class Garage {
   plate = "";
   name = "";
   state = "NY";
-  confirmed = false;
+  notificationsEnabled = true;
   emptyPlate = "";
   checked = 0;
   current = "";
+  justEnrolled?: Enrolled;
   ticket?: Ticket;
   owed = owed;
   paid = paid;
@@ -90,6 +207,10 @@ export class Garage {
   }
   get tickets() {
     return this.store.cars.reduce((a, c) => a + c.tickets.length, 0);
+  }
+  nextCheck = nextCheck;
+  get nextGarageCheck() {
+    return Math.min(...this.store.cars.map(nextCheck));
   }
   get localGarage() {
     return this.city === SYR || this.local;
@@ -118,8 +239,9 @@ export class Garage {
     this.error = "";
     this.unfocus.emit();
   }
-  detail(c: Car) {
+  detail(c: Car, enrolled?: Enrolled) {
     this.page = "detail";
+    this.justEnrolled = enrolled;
     this.current = c.plate;
     this.name = c.name;
     this.state = c.state;
@@ -132,7 +254,7 @@ export class Garage {
     this.pendingLookup = undefined;
     this.plate = "";
     this.name = "";
-    this.confirmed = false;
+    this.notificationsEnabled = true;
     this.state = "NY";
     this.emptyPlate = "";
     this.error = "";
@@ -150,8 +272,9 @@ export class Garage {
   }
   async add() {
     const plate = normalizePlate(this.plate);
-    if (!/^[A-Z0-9]{1,10}$/.test(plate) || !this.confirmed || this.busy) {
-      this.error = "Confirm the plate before checking.";
+    if (this.busy || this.scanning) return;
+    if (!/^[A-Z0-9]{1,10}$/.test(plate)) {
+      this.error = "Enter a valid plate.";
       return;
     }
     if (this.store.cars.some((c) => c.plate === plate)) {
@@ -179,14 +302,13 @@ export class Garage {
       )
         return;
       if (owner !== this.store.user?.id) {
-        this.confirmed = false;
-        throw Error("Account changed. Confirm the plate again.");
+        throw Error("Account changed. Try again.");
       }
-      if (tickets !== cached?.tickets)
-        this.pendingLookup = { plate, tickets, checked: Date.now() };
+      const checked = tickets === cached?.tickets ? cached.checked : Date.now();
+      this.pendingLookup = { plate, tickets, checked };
       if (!verified && !tickets.length) {
         this.emptyPlate = plate;
-        this.checked = Date.now();
+        this.checked = checked;
         return;
       }
       const c = {
@@ -194,12 +316,12 @@ export class Garage {
         name: this.name.trim(),
         state,
         tickets: merge([], tickets),
-        checked: Date.now(),
-        success: Date.now(),
+        checked,
+        success: checked,
       };
-      await this.store.enroll({ ...c, license_type, added: Date.now() });
+      const enrolled = await this.store.enroll({ ...c, license_type, added: Date.now() }, false, this.notificationsEnabled);
       this.pendingLookup = undefined;
-      if (!this.destroyed && this.page === "add") this.detail(c);
+      if (!this.destroyed && this.page === "add") this.detail(c, enrolled);
     } catch (e) {
       this.error = message(e);
     } finally {
@@ -215,17 +337,25 @@ export class Garage {
         if (this.destroyed) break;
         if (auto && (!navigator.onLine || Date.now() - c.checked < hr))
           continue;
-        if (Date.now() - c.success < 60000) {
-          if (!auto) this.error = "Please wait a minute between checks.";
-          continue;
-        }
-        const next = { ...c, checked: Date.now(), error: "" };
+        if (Date.now() < nextCheck(c)) continue;
+        const next: Car = { ...c, checked: Date.now(), error: "" };
+        delete next.retryAt;
         try {
           next.tickets = merge(c.tickets, await this.lookup(c.plate));
           next.success = Date.now();
         } catch (e) {
-          next.error = message(e);
-          this.error = next.error;
+          // A second tab or device may already have checked this plate.
+          const retry =
+            e instanceof HttpErrorResponse && e.status === 429
+              ? Number(e.headers.get("Retry-After"))
+              : 0;
+          if (retry > 0 && Number.isFinite(retry)) {
+            next.retryAt = Date.now() + retry * 1000;
+            next.error = c.error;
+          } else {
+            next.error = message(e);
+            this.error = next.error;
+          }
         }
         await this.store.garage(c.plate, next, c);
       }
@@ -250,7 +380,10 @@ export class Garage {
         c.plate,
         remove
           ? undefined
-          : { ...c, name: this.name.trim(), state: this.state },
+          : {
+              ...c,
+              name: this.name.trim(),
+            },
         c,
       );
       this.home();
@@ -270,7 +403,7 @@ export class Garage {
   }
   selectPlate(text: string) {
     this.plate = text;
-    this.confirmed = false;
+    this.emptyPlate = "";
     this.stop();
   }
   async scan(file?: File) {

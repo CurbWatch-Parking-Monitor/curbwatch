@@ -152,7 +152,7 @@ struct AddVehiclePage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if accountSave {
-                Picker("NYC license type", selection: $draft.licenseType) {
+                Picker("License Type", selection: $draft.licenseType) {
                     ForEach(NYCTicketServices.types, id: \.self) { code in
                         Text(code == "PAS" ? "PAS · Passenger" : code == "COM" ? "COM · Commercial" : code).tag(code)
                     }
@@ -241,9 +241,9 @@ struct AddVehiclePage: View {
         VStack(alignment: .leading, spacing: 10) {
             if case .checked = draft.check {
                 if accountSave {
-                    Text("By saving, you confirm you’re authorized to monitor this plate. CurbWatch saves your registration and checks for tickets in Syracuse, Washington, DC and NYC where available. Stop checks in Settings → Ticket monitoring.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    TicketPushControls(showTest: false)
+                    Toggle("Monitoring notifications", isOn: $draft.notificationsEnabled)
+                        .disabled(draft.saving)
+                    if draft.notificationsEnabled { TicketPushControls(showTest: false) }
                     PrimaryButton(title: draft.saving ? "Saving…" : "Save and Monitor", symbol: "checkmark", action: save)
                         .disabled(!draft.canSave || draft.state == nil || AccountSession.shared.user == nil)
                     if AccountSession.shared.user == nil {

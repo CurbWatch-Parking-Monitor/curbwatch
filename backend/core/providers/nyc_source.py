@@ -1,4 +1,4 @@
-"""NYC Open Data reader and public map exports limited to placement and deduplication fields."""
+"""NYC Open Data reader for the municipal archive and public map exports."""
 
 import csv
 import gzip
@@ -37,7 +37,9 @@ FISCAL = {
 }
 FIRST_MONTH = date(min(FISCAL) - 1, 7, 1)
 ROAD_COLUMNS = "physicalid,boroughcode,b5sc,full_street_name,l_low_hn,l_high_hn,r_low_hn,r_high_hn,rw_type,status,the_geom"
-ISSUE_COLUMNS = "summons_number,issue_date,violation_code,violation_county,street_code1,street_code2,street_code3,street_name,house_number,violation_time"
+MAP_COLUMNS = "summons_number,issue_date,violation_code,violation_county,street_code1,street_code2,street_code3,street_name,house_number,violation_time"
+ISSUE_COLUMNS = MAP_COLUMNS + ",issuer_code"
+ISSUE_WIDTH = len(ISSUE_COLUMNS.split(","))
 
 
 def request(path, params=None):
@@ -115,7 +117,7 @@ def download(start, end, versions):
             if dataset != STREETS:
                 requests.append(
                     pool.submit(
-                        extract, dataset, ISSUE_COLUMNS, period(start, end), versions[dataset]
+                        extract, dataset, MAP_COLUMNS, period(start, end), versions[dataset]
                     )
                 )
         return [r.result() for r in requests]
@@ -269,9 +271,8 @@ def read_issues(dataset, version, start, end, counts):
     scope = f"issue_date < '{FIRST_MONTH}' OR issue_date IS NULL" if early else period(start, end)
     path = extract(dataset, ISSUE_COLUMNS, scope, version)
     observed = Counter()
-    width = len(ISSUE_COLUMNS.split(","))
     for row in verified_rows(path, sum(expected.values())):
-        if len(row) != width:
+        if len(row) != ISSUE_WIDTH:
             raise ValueError("Unexpected NYC issue columns")
         observed[row[1][:10]] += 1
         yield row

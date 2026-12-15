@@ -8,32 +8,37 @@ from datetime import timedelta
 from celery import shared_task
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from .archive import synchronize
 from .delivery import flush_deliveries, queue_event
 from .developer import checks as manual
 from .developer import hooks
+from .developer.models import RequestedCheck
 from .developer.queries import ticket_data
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
+from .plate_checks import PlateLookup, claim_due
 from .providers import CHECKERS, IMPORTERS, enabled_checkers, new_york_city, nyc_finance
+from .providers.issuers import officer_fields, ticket_details
 from .schedule import next_night, nightly_window
 
 log = logging.getLogger(__name__)
 
 
-def enqueue(queryset, queue):
+def enqueue_imports(queryset):
     # Claim at most a minute's work. Expired claims can safely be reissued.
     with transaction.atomic():
         targets = []
-        fields = ["pk", "timezone"] if queue == "imports" else ["pk"]
         for target in (
-            queryset.select_for_update(skip_locked=True).only(*fields).order_by("next_check")[:20]
+            queryset.select_for_update(skip_locked=True)
+            .only("pk", "timezone")
+            .order_by("next_check")[:20]
         ):
             now = timezone.now()
-            if queue == "imports" and not nightly_window(now, target.timezone):
+            if not nightly_window(now, target.timezone):
                 target.next_check = next_night(now, target.timezone)
                 target.lease = None
                 target.save(update_fields=["next_check", "lease"])
@@ -43,7 +48,7 @@ def enqueue(queryset, queue):
             target.next_check = timezone.now() + timedelta(minutes=35)
             target.save(update_fields=["next_check", "lease"])
     for target in targets:
-        refresh.apply_async(args=[queue, str(target.pk), str(target.lease)], queue=queue)
+        refresh.apply_async(args=["imports", str(target.pk), str(target.lease)], queue="imports")
     return len(targets)
 
 
@@ -56,23 +61,28 @@ def dispatch(self):
     manual.maintain(now)
     imports = checks = 0
     if settings.SYNC_PUBLIC:
-        imports = enqueue(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now), "imports")
+        imports = enqueue_imports(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now))
     if settings.ENABLE_CHECKS:
-        checks = enqueue(
+        claims = claim_due(
             Vehicle.objects.filter(
                 city_id__in=enabled_checkers(), next_check__lte=now, user__is_active=True
             ),
-            "checks",
+            now,
         )
+        for pk, lease in claims:
+            refresh.apply_async(args=["checks", str(pk), str(lease)], queue="checks")
+        checks = len(claims)
     self.outcome(State.SUCCESS, f"Queued {imports} imports and {checks} checks")
 
 
 def reconcile(vehicle, rows):
     result = {"new": 0, "changed": 0, "changes": [], "truncated": False}
-    for row in rows:
+    for source in rows:
+        row = ticket_details(source)
+        identifiers = officer_fields(source)
         number = row["ticket_number"]
         ticket, created = Ticket.objects.get_or_create(
-            vehicle=vehicle, number=number, defaults={"details": row}
+            vehicle=vehicle, number=number, defaults={"details": row, **identifiers}
         )
         status_changed = any(
             ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
@@ -82,8 +92,14 @@ def reconcile(vehicle, rows):
         if vehicle.city_id == new_york_city.CODE:
             status_changed |= ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
+            changed = {k: v for k, v in identifiers.items() if getattr(ticket, k) != v}
             if ticket.details == row:
+                # Metadata corrections alone must not create a ticket change or alert.
+                if changed:
+                    Ticket.objects.filter(pk=ticket.pk).update(**changed)
                 continue
+            for field, value in changed.items():
+                setattr(ticket, field, value)
             ticket.details = row
             ticket.save()
         result["new" if created else "changed"] += 1
@@ -110,112 +126,159 @@ def reconcile(vehicle, rows):
     return result
 
 
-@shared_task(base=MonitoredTask, bind=True)
-def refresh(self, queue, pk, claim):
-    self.outcome(State.SKIPPED, "Disabled, inactive or superseded")
-    importing = queue == "imports"
-    requested = queue == "developer"
-    if requested and not manual.begin(claim):
+def retry_later(task, query, target, exc):
+    delay = min(60, 2 ** min(6, target.failures + 1))
+    if query.update(
+        lease=None,
+        failures=target.failures + 1,
+        next_check=timezone.now() + timedelta(minutes=delay),
+    ):
+        task.outcome(State.RETRY, f"Retry in {delay} min", exc)
+    # Remote payloads may include identifiers. Log only the exception type.
+    log.error("Refresh failed (%s), retry in %d min", type(exc).__name__, delay)
+
+
+def refresh_import(task, pk, claim):
+    if not settings.SYNC_PUBLIC:
         return
-    model = City if importing else Vehicle
-    query = model.objects.filter(pk=pk, lease=claim)
-    if importing and not settings.SYNC_PUBLIC:
-        return
-    if not importing:
-        if not settings.ENABLE_CHECKS:
-            return
-        query = query.filter(user__is_active=True, city_id__in=enabled_checkers())
-    target = query.defer("snapshot").first() if importing else query.first()
+    query = City.objects.filter(pk=pk, lease=claim)
+    target = query.defer("snapshot").first()
     if not target:
         return
     try:
-        if importing:
-            now = timezone.now()
-            if not nightly_window(now, target.timezone):
-                self.outcome(State.SKIPPED, "Outside the nightly import window")
-                query.update(lease=None, next_check=next_night(now, target.timezone))
-                return
-            result = synchronize(pk, claim=claim)
-            if result is not None:
-                detail = "Saved archive batch for" if result.get("pending") else "Imported"
-                self.outcome(State.SUCCESS, f"{detail} {target.code}")
+        now = timezone.now()
+        if not nightly_window(now, target.timezone):
+            task.outcome(State.SKIPPED, "Outside the nightly import window")
+            query.update(lease=None, next_check=next_night(now, target.timezone))
             return
-        interval = timedelta(hours=1)
-        release = None
-        options = {"state": target.state}
-        if target.city_id == new_york_city.CODE:
-            interval = timedelta(hours=6)
-            release = nyc_finance.release_time()
-            now = timezone.now()
-            if target.source_updated_at and release < target.source_updated_at:
-                raise ValueError("Stale NYC release")
-            if (
-                target.source_updated_at == release
-                and target.last_success
-                and (requested or now - target.last_success < timedelta(days=7))
-            ):
-                with transaction.atomic():
-                    if (
-                        query.update(lease=None, next_check=now + interval, failures=0)
-                        and requested
-                    ):
-                        manual.finish(
-                            claim,
-                            "unchanged",
-                            {
-                                "last_success": target.last_success.isoformat(),
-                                "source_updated_at": release.isoformat(),
-                            },
-                        )
-                manual.observe(target.city_id, True)
-                self.outcome(State.SKIPPED, "NYC release unchanged")
-                return
-            options["license_type"] = target.license_type
-        time.sleep(1.1)
-        rows = CHECKERS[target.city_id](target.plate, **options)
-        with transaction.atomic():
-            current = query.select_for_update(of=("self",)).first()
-            if not current:
-                return
-            result = reconcile(current, rows)
-            now = timezone.now()
-            query.update(
-                lease=None,
-                last_success=now,
-                source_updated_at=release,
-                next_check=now + interval,
-                failures=0,
-            )
-            if requested:
-                from .developer.contracts import TicketInfo
-
-                result["changes"] = [
-                    TicketInfo(**ticket_data(t)).model_dump(mode="json") for t in result["changes"]
-                ]
-                result.update(
-                    last_success=now.isoformat(),
-                    source_updated_at=release.isoformat() if release else None,
-                )
-                manual.finish(claim, "succeeded", result)
-        manual.observe(target.city_id, True)
-        self.outcome(State.SUCCESS, f"Checked {len(rows)} tickets")
+        result = synchronize(pk, claim=claim)
+        if result is not None:
+            detail = "Saved archive batch for" if result.get("pending") else "Imported"
+            task.outcome(State.SUCCESS, f"{detail} {target.code}")
     except Exception as exc:
-        if not importing:
-            manual.observe(target.city_id, False)
+        retry_later(task, query, target, exc)
+
+
+def needs_lookup(vehicle, release, requested, now):
+    if release and vehicle.source_updated_at and release < vehicle.source_updated_at:
+        return False
+    if release is None or vehicle.source_updated_at != release or not vehicle.last_success:
+        return True
+    return not requested and now - vehicle.last_success >= timedelta(days=7)
+
+
+@transaction.atomic
+def save_check(query, rows, release, requested, now):
+    # Re-read under the original claim: removal, a replaced lease or a notification
+    # preference change while the provider was answering must take effect here.
+    current = query.select_for_update(of=("self",)).first()
+    if not current:
+        return
+    if release and current.source_updated_at and release < current.source_updated_at:
+        raise ValueError("Stale NYC release")
+    interval = timedelta(hours=6 if current.city_id == new_york_city.CODE else 1)
+    updates = dict(lease=None, next_check=now + interval, failures=0)
+    if not needs_lookup(current, release, requested, now):
+        query.update(**updates)
         if requested:
-            manual.finish(claim, "failed")
-            self.outcome(State.FAILED, "On-demand check failed", exc)
-            return
-        delay = min(60, 2 ** min(6, target.failures + 1))
-        updated = query.update(
-            lease=None,
-            failures=target.failures + 1,
-            next_check=timezone.now() + timedelta(minutes=delay),
+            manual.finish(
+                current.lease,
+                "unchanged",
+                dict(
+                    last_success=current.last_success.isoformat(),
+                    source_updated_at=release.isoformat(),
+                ),
+            )
+        return
+    if rows is None:
+        raise ValueError("Missing lookup result")
+    result = reconcile(current, rows)
+    query.update(**updates, last_success=now, source_updated_at=release)
+    if requested:
+        from .developer.contracts import TicketInfo
+
+        result["changes"] = [
+            TicketInfo(**ticket_data(t)).model_dump(mode="json") for t in result["changes"]
+        ]
+        result.update(
+            last_success=now.isoformat(),
+            source_updated_at=release.isoformat() if release else None,
         )
-        if updated:
-            self.outcome(State.RETRY, f"Retry in {delay} min", exc)
-        # Remote payloads may include identifiers. Log only the exception type.
-        log.error("%s job failed (%s), retry in %d min", queue, type(exc).__name__, delay)
+        manual.finish(current.lease, "succeeded", result)
+
+
+def refresh_group(task, lookup, matches, claim, requested):
+    # A separately queued on-demand check may already hold a different claim for
+    # this same provider request. Each such job still needs its own authorization.
+    jobs = RequestedCheck.objects.filter(pk=OuterRef("lease"), vehicle_id=OuterRef("pk"))
+    pending = matches.filter(lease__isnull=False).annotate(requested=Exists(jobs)).order_by("pk")
+    claimed = list(pending)
+    if not any(v.lease == claim and v.requested == requested for v in claimed):
+        return
+    targets = [v for v in claimed if not v.requested or manual.begin(v.lease)]
+    if not targets:
+        return
+
+    rows = release = failure = None
+    now = timezone.now()
+    try:
+        options = {"state": targets[0].state}
+        if lookup.city == new_york_city.CODE:
+            release = nyc_finance.release_time()
+            options["license_type"] = lookup.license_type
+        if any(needs_lookup(v, release, v.requested, now) for v in targets):
+            time.sleep(1.1)
+            rows = CHECKERS[lookup.city](lookup.plate, **options)
+            now = timezone.now()
+    except Exception as exc:
+        failure = exc
+
+    manual.observe(lookup.city, failure is None)
+    if rows is not None or failure is not None:
+        # The scheduler takes our advisory lock. An API job on a different
+        # subscription can still arrive during I/O. Never adopt a replacement lease.
+        arrivals = pending.filter(requested=True).exclude(pk__in=[v.pk for v in claimed])
+        targets.extend(v for v in arrivals if manual.begin(v.lease))
+    if rows is None:
+        task.outcome(State.SKIPPED, "NYC release unchanged")
+    else:
+        task.outcome(State.SUCCESS, f"Checked {len(rows)} tickets for {len(targets)} subscriptions")
+
+    for target in targets:
+        requested = target.requested
+        query = matches.filter(pk=target.pk, user_id=target.user_id, lease=target.lease)
+        error = failure
+        if error is None or not needs_lookup(target, release, requested, now):
+            try:
+                save_check(query, rows, release, requested, now)
+                continue
+            except Exception as exc:
+                error = exc
+        if requested:
+            manual.finish(target.lease, "failed")
+            task.outcome(State.FAILED, "On-demand check failed", error)
+        else:
+            retry_later(task, query, target, error)
+
+
+@shared_task(base=MonitoredTask, bind=True)
+def refresh(self, queue, pk, claim):
+    self.outcome(State.SKIPPED, "Disabled, inactive or superseded")
+    if queue == "imports":
+        return refresh_import(self, pk, claim)
+    if not settings.ENABLE_CHECKS:
+        return
+    active = Vehicle.objects.filter(user__is_active=True, city_id__in=enabled_checkers())
+    # A scheduled job survives deletion of its representative subscription.
+    candidates = active.filter(lease=claim)
+    if queue == "developer":
+        candidates = candidates.filter(pk=pk)
+    target = candidates.first()
+    if not target:
+        return
+    lookup = PlateLookup.for_vehicle(target)
+    with lookup.lock():
+        refresh_group(self, lookup, lookup.matching(active), target.lease, queue == "developer")
 
 
 @shared_task(base=MonitoredTask)

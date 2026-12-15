@@ -98,6 +98,9 @@ class BrowserTests(APITestCase):
             self.assertEqual(self.write("streets/nearby/").status_code, 401)
             self.assertEqual(self.write("streets/viewport/").status_code, 401)
             self.assertEqual(self.write("lookup/").status_code, 401)
+            self.assertEqual(self.write("vehicles/").status_code, 401)
+            self.assertEqual(self.write("vehicles/garage/").status_code, 401)
+            self.assertEqual(self.client.get(WEB + "tickets/").status_code, 401)
             self.assertEqual(self.write("reminders/", method="put").status_code, 401)
 
         locked()
@@ -111,6 +114,48 @@ class BrowserTests(APITestCase):
         Session.objects.update(expires_at=timezone.now())
         locked()
         self.assertEqual(self.client.get(API + "cities/").status_code, 200)
+
+    @override_settings(ENABLE_CHECKS=True)
+    @patch("core.private.syracuse_portal.check")
+    def test_native_lookup_requires_a_live_account_and_shares_browser_limits(self, check):
+        body = {"plate": "test01", "confirmed": True}
+        native = APIClient()
+
+        def locked():
+            for path in ("lookup/", "vehicles/", "vehicles/garage/"):
+                response = native.post(API + path, body, format="json")
+                self.assertEqual(response.status_code, 401, path)
+            self.assertEqual(native.get(API + "tickets/").status_code, 401)
+
+        locked()
+        self.write("auth/signup/", PROFILE)
+        # A web cookie alone cannot authenticate a native request.
+        native.cookies[WEB_COOKIE] = self.client.cookies[WEB_COOKIE].value
+        locked()
+        token = native.post(API + "auth/login/", PROFILE, format="json").json()["token"]
+        native.credentials(HTTP_AUTHORIZATION="Bearer " + token)
+        for invalid in (
+            ["plate"],
+            {"plate": "TEST01"},
+            dict(body, confirmed="true"),
+            dict(body, plate=123),
+            dict(body, plate="test01\n"),
+        ):
+            self.assertEqual(native.post(API + "lookup/", invalid, format="json").status_code, 400)
+        check.assert_not_called()
+        check.return_value = [dict(ticket_number="SYN1", officer_id="S123", badge_number="0042")]
+        result = native.post(API + "lookup/", body, format="json")
+        self.assertEqual(result.json(), {"tickets": [{"ticket_number": "SYN1"}]})
+        self.assertEqual(result["Cache-Control"], "private, no-store")
+        self.assertEqual(self.write("lookup/", body).status_code, 429)
+        self.assertFalse(Vehicle.objects.exists())
+        self.assertEqual(native.post(API + "auth/logout/").status_code, 204)
+        locked()
+        token = native.post(API + "auth/login/", PROFILE, format="json").json()["token"]
+        native.credentials(HTTP_AUTHORIZATION="Bearer " + token)
+        Session.objects.filter(browser=False).update(expires_at=timezone.now())
+        locked()
+        check.assert_called_once_with("TEST01")
 
     def test_viewport_includes_crossing_streets_beyond_the_nearby_limit(self):
         self.write("auth/signup/", PROFILE)
@@ -137,7 +182,7 @@ class BrowserTests(APITestCase):
             self.assertEqual(self.write("streets/viewport/", bounds | invalid).status_code, 400)
 
     @override_settings(ENABLE_CHECKS=True)
-    @patch("core.web.syracuse_portal.check", return_value=[])
+    @patch("core.private.syracuse_portal.check", return_value=[])
     def test_transient_lookup(self, check):
         self.write("auth/signup/", PROFILE)
         self.assertEqual(self.write("lookup/", ["plate"]).status_code, 400)
@@ -145,9 +190,39 @@ class BrowserTests(APITestCase):
         self.assertEqual(self.write("lookup/", {"plate": "DEMO123"}).status_code, 400)
         check.assert_not_called()
         body = {"plate": "DEMO123", "confirmed": True}
-        self.assertEqual(self.write("lookup/", body).json(), {"tickets": []})
-        self.assertEqual(self.write("lookup/", body).status_code, 429)
+        start = timezone.now().timestamp()
+        with patch("core.private.time.time", return_value=start) as clock:
+            self.assertEqual(self.write("lookup/", body).json(), {"tickets": []})
+            for elapsed in (0, 60, 119):
+                clock.return_value = start + elapsed
+                response = self.write("lookup/", body)
+                self.assertEqual(response.status_code, 429)
+                self.assertEqual(response["Retry-After"], str(120 - elapsed))
+            check.assert_called_once_with("DEMO123")
+            self.assertEqual(self.write("lookup/", dict(body, plate="OTHER")).status_code, 200)
+            clock.return_value = start + 120
+            self.assertEqual(self.write("lookup/", body).status_code, 200)
+            self.assertEqual(check.call_count, 3)
         self.assertFalse(Vehicle.objects.exists())
+
+    @override_settings(ENABLE_CHECKS=True)
+    @patch("core.private.syracuse_portal.check")
+    def test_transient_lookup_omits_issuer_identifiers(self, check):
+        self.write("auth/signup/", PROFILE)
+        check.return_value = [dict(ticket_number="SYN1", officer_id="S123", badge_number="0042")]
+        response = self.write("lookup/", {"plate": "DEMO123", "confirmed": True})
+        self.assertEqual(response.json(), {"tickets": [{"ticket_number": "SYN1"}]})
+
+    @override_settings(ENABLE_CHECKS=True)
+    @patch("core.private.syracuse_portal.check", side_effect=ValueError)
+    def test_failed_lookup_also_starts_the_cooldown(self, check):
+        self.write("auth/signup/", PROFILE)
+        body = {"plate": "TEST482", "confirmed": True}
+        self.assertEqual(self.write("lookup/", body).status_code, 503)
+        response = self.write("lookup/", dict(body, plate="test482"))
+        self.assertEqual(response.status_code, 429)
+        self.assertGreater(int(response["Retry-After"]), 118)
+        check.assert_called_once_with("TEST482")
 
     @override_settings(WEB_PUSH_PUBLIC_KEY="example", WEB_PUSH_PRIVATE_KEY="example")
     @patch("core.webpush.send", return_value=True)

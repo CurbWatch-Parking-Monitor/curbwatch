@@ -21,6 +21,7 @@ main {
   --raised: white;
   --glass: #ffffffed;
   --red: #bd2036;
+  --paid: #126838;
   --shadow: 0 5px 20px #1b203626, 0 1px 4px #20203017;
   --side: max(18px, env(safe-area-inset-left));
   --right: max(16px, env(safe-area-inset-right));
@@ -49,6 +50,7 @@ main.dark {
   --border: #43434a;
   --glass: #303034ed;
   --red: #ff7788;
+  --paid: #71df9a;
   --shadow: 0 5px 22px #0006, 0 0 0 1px #ffffff14;
 }
 button,
@@ -451,6 +453,9 @@ header button {
   min-height: 222px;
   margin-top: 9px;
 }
+.content.save-stay {
+  gap: 8px;
+}
 .compact .content {
   display: none;
 }
@@ -598,8 +603,7 @@ header button {
 }
 .more,
 .row,
-.pair,
-.agree {
+.pair {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -637,6 +641,12 @@ header button {
 .soft {
   padding: 8px 14px;
   background: var(--soft);
+}
+button[cwCheckNow]:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--wash);
+  font-variant-numeric: tabular-nums;
 }
 .bare {
   min-width: 34px;
@@ -788,6 +798,60 @@ header button {
   color: var(--link);
   width: 18px;
 }
+.ticket-row {
+  container-type: inline-size;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.ticket-row > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+.ticket-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 44%;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 15rem) {
+  .ticket-amount {
+    flex: 0 0 100%;
+    max-width: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+.ticket-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+cw-ticket-status {
+  padding: 3px 8px;
+  border-radius: 1rem;
+  background: var(--wash);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: center;
+}
+cw-ticket-status[data-standing="Owed"],
+cw-ticket-status[data-standing="Owed"] + strong {
+  color: var(--red);
+}
+cw-ticket-status[data-standing="Paid"] {
+  color: var(--paid);
+}
+cw-ticket-status:is([data-standing="Owed"], [data-standing="Paid"]) {
+  background: color-mix(in srgb, currentColor 13%, var(--sheet));
+}
 .pill {
   font-size: 0.82rem;
   padding: 5px 9px;
@@ -828,10 +892,33 @@ label {
   font-weight: 550;
   font-size: 0.9rem;
 }
-.agree {
-  align-items: flex-start;
-  font-weight: 450;
-  line-height: 1.45;
+input[type="checkbox"][role="switch"] {
+  appearance: none;
+  width: 44px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 13px;
+  background: #777980;
+  cursor: pointer;
+}
+input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0003;
+}
+input[type="checkbox"][role="switch"]:checked {
+  background: var(--blue);
+}
+input[role="switch"]:checked::before {
+  transform: translateX(18px);
+}
+input[role="switch"]:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 .cities {
   display: flex;

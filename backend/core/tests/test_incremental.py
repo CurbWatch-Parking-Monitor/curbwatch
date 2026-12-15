@@ -95,7 +95,7 @@ class Rollups(SimpleTestCase):
             patch.object(
                 nyc_source,
                 "verified_rows",
-                return_value=[("1", early, *ISSUE[2:]), ("2", "", *ISSUE[2:])],
+                return_value=[("1", early, *ISSUE[2:], "00127"), ("2", "", *ISSUE[2:], "00127")],
             ),
         ):
             inventory = nyc_source.inventory("a", nyc_source.FIRST_MONTH, END)
@@ -110,7 +110,7 @@ class Rollups(SimpleTestCase):
         path = Mock()
         with (
             patch.object(nyc_source, "extract", return_value=path),
-            patch.object(nyc_source, "verified_rows", return_value=[ISSUE]),
+            patch.object(nyc_source, "verified_rows", return_value=[(*ISSUE, "00127")]),
             self.assertRaisesRegex(ValueError, "daily inventory"),
         ):
             list(nyc_source.read_issues("a", 1, START, END, {str(END - DAY): 1}))

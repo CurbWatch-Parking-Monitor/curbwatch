@@ -595,6 +595,7 @@ class AdminWrites(TestCase):
         self.assertEqual((str(obj.issued_on), obj.status), ("2017-01-02", "Paid"))
         self.remove(obj)
         with connection.cursor() as cursor:
-            cursor.execute("SELECT count(*) FROM core_violationkey")
-            self.assertEqual(cursor.fetchone()[0], 0)
+            for name in ("core_violationkey", "core_ticket_daily", "core_ticket_totals"):
+                cursor.execute(f"SELECT count(*) FROM {name}")
+                self.assertEqual(cursor.fetchone()[0], 0)
         self.submit(add, data)

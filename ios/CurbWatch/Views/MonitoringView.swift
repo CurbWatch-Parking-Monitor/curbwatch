@@ -57,8 +57,17 @@ struct MonitoringView: View {
             }
             Section("Plates monitored by this account") {
                 if subscriptions.isEmpty { Text("No plates enrolled.") }
-                ForEach(subscriptions) { item in
-                    Button("Stop monitoring \(item.label)", role: .destructive) { stopping = item }
+                let groups = Dictionary(grouping: subscriptions, by: \.registration)
+                ForEach(groups.keys.sorted(), id: \.self) { registration in
+                    if let cities = groups[registration], let vehicle = cities.first {
+                        VStack(alignment: .leading) {
+                            Text(registration).font(.headline)
+                            MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $subscriptions)
+                        }
+                        ForEach(cities) { item in
+                            Button("Stop monitoring \(item.label)", role: .destructive) { stopping = item }
+                        }
+                    }
                 }
             }
             Section {
@@ -126,7 +135,7 @@ struct MonitoringView: View {
                         Text("\(state.name) (\(state.code))").tag(state)
                     }
                 }
-                Picker("License type", selection: $nyType) {
+                Picker("License Type", selection: $nyType) {
                     Text("Choose a code").tag("")
                     ForEach(NYCTicketServices.types, id: \.self) { type in
                         Text(type).tag(type)

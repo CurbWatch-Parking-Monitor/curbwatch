@@ -6,9 +6,12 @@ struct MonitoredVehicle: Decodable, Identifiable {
     let state: String
     let city: String
     let license_type: String?
+    var notifications_enabled: Bool?
     let source_updated_at: String?
     let last_success: String?
     let failures: Int?
+
+    var registration: String { "\(state) \(plate)" }
 
     var label: String {
         let place = switch city {
@@ -58,6 +61,7 @@ struct GarageRegistration: Encodable, Sendable {
     let plate: String
     let state: String
     let license_type: String
+    var notifications_enabled = true
     let confirmed = true
     var car: AccountCar?
 }
@@ -70,8 +74,18 @@ extension AccountSession {
         let saved = try JSONDecoder().decode([MonitoredVehicle].self, from: data)
         guard !saved.isEmpty, saved.allSatisfy({ vehicle in
             vehicle.plate == registration.plate && vehicle.state == registration.state &&
+                (vehicle.notifications_enabled ?? true) == registration.notifications_enabled &&
                 (vehicle.city != NYCTicketServices.code || vehicle.license_type == registration.license_type)
         }) else { throw URLError(.badServerResponse) }
+    }
+
+    func setMonitoringNotifications(_ enabled: Bool, for id: UUID) async throws {
+        let change = ["notifications_enabled": enabled]
+        let data = try await privateRequest("vehicles/\(id.uuidString.lowercased())/", method: "PATCH",
+                                            body: JSONEncoder().encode(change))
+        guard try JSONDecoder().decode([String: Bool].self, from: data) == change else {
+            throw URLError(.badServerResponse)
+        }
     }
 
     func monitoredVehicles() async throws -> [MonitoredVehicle] {

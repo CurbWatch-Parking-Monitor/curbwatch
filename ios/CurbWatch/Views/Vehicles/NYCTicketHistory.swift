@@ -35,6 +35,8 @@ private struct NYCSubscriptions: View {
                 } else {
                     Text(vehicle.label).font(.headline)
                 }
+                MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $vehicles)
+                    .id(vehicle.id)
                 if let published = vehicle.source_updated_at {
                     Text("NYC data updated \(NYCTicketServices.timestamp(published))")
                 }

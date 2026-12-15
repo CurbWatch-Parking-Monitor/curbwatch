@@ -10,11 +10,12 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.utils import timezone
 
-from .admin_forms import SOURCE_KEYS
+from . import leaderboards
 from .archive import history
 from .models import ActivitySlice, Block, City, PublicViolation
 from .partitions import PARENT, lock_partition_set
 from .providers import IMPORTERS, new_york_city, nyc_source
+from .providers.issuers import officer_fields, ticket_details
 from .public_imports import Download
 from .snapshots import block_key, encode_snapshot, prepare, publish, require
 
@@ -202,16 +203,16 @@ class ViolationForm(forms.ModelForm):
             if provider is new_york_city:
                 require(
                     isinstance(feature, list)
-                    and len(feature) == len(nyc_source.ISSUE_COLUMNS.split(","))
+                    and len(feature) == nyc_source.ISSUE_WIDTH - 1
                     and all(isinstance(v, str) for v in feature),
                     "Expected the ten NYC columns",
                 )
             else:
                 attributes = feature["attributes"]
                 require(isinstance(attributes, dict), "Expected source attributes")
-                feature["attributes"] = {
-                    k: v for k, v in attributes.items() if k not in SOURCE_KEYS
-                }
+                for name, value in officer_fields(attributes).items():
+                    setattr(self.instance, name, value)
+                feature["attributes"] = ticket_details(attributes)
             number, day, status = provider.identify(feature)
             require(
                 isinstance(number, str) and number.strip() and len(number) <= 255,
@@ -263,6 +264,7 @@ def save_violation(obj):
 
 
 def refresh_archive(city, days):
+    provider = IMPORTERS[city.pk]
     ranges = [(day, day) for day in days if day]
     batch = Download([], None, city.archive_state, ranges, undated=None in days)
     counts = history(city, batch, [])
@@ -271,3 +273,9 @@ def refresh_archive(city, days):
     city.save(update_fields=["summary", "archive_state"])
     for day, _ in ranges:
         ActivitySlice.objects.filter(city=city, start__lte=day, end__gte=day).delete()
+    if ranges:
+        leaderboards.refresh_days(
+            city.pk, provider, "saved.issued_on = ANY(%s)", [[d for d, _ in ranges]]
+        )
+        if not city.archive_state.get("pending"):
+            leaderboards.publish_leaderboards(city.pk, provider)

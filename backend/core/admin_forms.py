@@ -29,21 +29,7 @@ from .models import (
 )
 from .private import ParkingDisplay, Preferences, VehicleData
 from .providers import nyc_finance
-
-ALIASES = {
-    "badge_number": ("badge_number", "badge_no", "badge", "badgenumber", "badgeNumber"),
-    "officer_id": (
-        "officer_id",
-        "officerid",
-        "officerId",
-        "officer_identifier",
-        "officer_number",
-        "officer_no",
-    ),
-}
-SOURCE_KEYS = frozenset(
-    variant for aliases in ALIASES.values() for key in aliases for variant in (key, key.upper())
-)
+from .providers.issuers import SOURCE_KEYS
 
 
 class VehicleForm(forms.ModelForm):

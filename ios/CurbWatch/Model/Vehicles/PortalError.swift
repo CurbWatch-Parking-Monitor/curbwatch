@@ -43,7 +43,8 @@ enum PortalError: Error, Equatable, Sendable, LocalizedError {
     var message: String {
         switch self {
         case .noSessionToken: String(localized: "Syracuse's ticket site didn't start a session. Try again shortly.")
-        case .unavailable: String(localized: "Syracuse's ticket site isn't available right now. Try again shortly.")
+        case .unavailable(status: 429): String(localized: "Ticket checks are temporarily limited. Please try again later.")
+        case .unavailable: String(localized: "Ticket checks are unavailable right now. Try again shortly.")
         case .offline: String(localized: "You're offline. Connect to the internet to check tickets.")
         case .pageInsteadOfData: String(localized: "Syracuse's ticket site sent a page instead of ticket data. Try again later.")
         case .unexpectedResponse: String(localized: "Syracuse's ticket site sent an unexpected response. Try again later.")

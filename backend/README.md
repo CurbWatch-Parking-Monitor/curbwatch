@@ -12,7 +12,7 @@ curl -fsS http://127.0.0.1:8086/api/v1/cities/
 
 Bootstrap refuses to overwrite an existing .env. Protect this file and back it up separately. The PostgreSQL and RabbitMQ passwords initialize their volumes only once. Changing .env alone will not rotate an existing database or broker credential.
 
-The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
+The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Buffalo, Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
 
 The [public API and MCP guide](DEVELOPERS.md) covers web-only access management, the developer OpenAPI contract, plan limits, reverse proxy routes and webhooks.
 
@@ -119,14 +119,14 @@ Keep the same project name and volume. To restore a dump into a fresh test insta
 
 ## Scheduled jobs
 
-Nightly public imports and ticket monitoring for Syracuse, Washington, DC and New York City default to on. A signed-in garage save enrolls the vehicle across enabled cities. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Explicit settings in an existing `.env` take precedence. After changing them, run `docker compose up --build -d --wait`. Setting `SYNC_PUBLIC=false` pauses scheduled downloads while all three bundled maps remain available.
+Nightly public imports and ticket monitoring for Buffalo, Syracuse, Washington, DC and New York City default to on. A signed-in garage save enrolls the vehicle across enabled cities. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Explicit settings in an existing `.env` take precedence. After changing them, run `docker compose up --build -d --wait`. Setting `SYNC_PUBLIC=false` pauses scheduled downloads while all four bundled maps remain available.
 
 One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
 
 | Setting | Effect when true |
 | --- | --- |
 | SYNC_PUBLIC | The imports worker fetches public records at 03:00 in each registered city’s time zone. Retries can start until 06:00. A missed window waits for the next night. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
-| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. Syracuse and DC checks run about hourly. NYC uses publication updates. New and changed tickets produce private in-app notifications. |
+| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. Buffalo, Syracuse and DC checks run about hourly. NYC uses publication updates. New and changed tickets produce private in-app notifications. |
 | ENABLE_DC_CHECKS | Allow DC enrollment and recurring checks when ENABLE_CHECKS is true. The checks worker needs its provider credential. |
 | ENABLE_NYC_CHECKS | Allow NYC enrollment and recurring checks when ENABLE_CHECKS is true. |
 
@@ -137,6 +137,7 @@ New installations serve three bundled maps immediately. The first public sync po
 | City | First load | Later nightly checks |
 | --- | --- | --- |
 | Syracuse | Load [2007–2022](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2007_2022/FeatureServer/0) by year, then the [current feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) including undated tickets. | Check each layer's revision separately. A new modern release fetches the latest saved week, new dates, undated records and earlier months with changed counts. A replacement historical layer refreshes its affected years. |
+| Buffalo | Load [parking summonses](https://data.buffalony.gov/Transportation/Parking-Summonses/yvvn-sykd) from January 2007 through the last closed month. Each older year has a separate checkpoint. | Compare revisions and daily counts, including coordinate availability. Revisit changed historical years, the last closed month and any earlier changes in the recent window. |
 | Washington, DC | All published monthly tables from [January 2009](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2009/MapServer) through the latest complete month. | Check the latest 13 complete months and any gap since the last import. Download only missing months or those with changed counts or URLs. |
 | New York City | Every issuance file from [FY 2014](https://data.cityofnewyork.us/d/jt7v-77mi) onward. Include parking summonses dated through today, earlier postings and undated records. Exclude camera and other nonparking codes. | Check file revisions and compare daily counts. Reconcile changed dates across all overlapping files. |
 
@@ -144,11 +145,12 @@ Run these commands after migrations to start immediately, even with scheduled do
 
 ~~~sh
 docker compose exec imports python manage.py sync_city us-ny-syracuse
+docker compose exec imports python manage.py sync_city us-ny-buffalo
 docker compose exec imports python manage.py sync_city us-dc-washington
 docker compose exec imports python manage.py sync_city us-ny-new-york-city
 ~~~
 
-The normal command or first scheduled sync backfills missing history automatically, including upgrades from a shorter archive. No start date is required. The 52-week activity map stays live during the backfill. The archive retains tickets as they age out of the map. Size storage for the entire collection, indexes, staging and database logs before enabling downloads.
+The normal command or first scheduled sync backfills missing history automatically, including upgrades from a shorter archive. No start date is required. The current activity map stays live during the backfill. The archive retains tickets as they age out of the map. Size storage for the entire collection, indexes, staging and database logs before enabling downloads.
 
 Each batch saves verified tickets and its checkpoint in one transaction. The command continues until completion. A scheduled task saves one batch and becomes due again during the nightly window. Large backfills can span multiple nights. After an interruption, repeat the normal command or allow the next scheduled pass to resume. Check **Celery runs**, **Cities** and the published `summary.history` for progress. Only the final validated batch records a successful sync. A bundled map carries no ticket checkpoint.
 
@@ -278,6 +280,21 @@ Signup, login, password reset and successful password change generate email when
 4. Use the updated TestFlight app on a physical iPhone. Sign in, turn on **Push alerts for monitored vehicles** in Settings, allow notifications and tap **Send test push**. Look for **CurbWatch test alert** on that phone. In Django admin, a `push_test` delivery marked `sent` means APNs accepted the request. Confirm actual receipt separately. A pending delivery with zero attempts suggests the scheduler or delivery worker needs attention.
 5. Enroll an authorized vehicle and verify its first successful check. Existing tickets form the baseline. Verify a later new ticket or status change reaches the phone and opens Vehicles. For a repeatable check without live plate data, run the delivery tests against the isolated test database.
 
+## Buffalo
+
+Compose installs the [public map](seeds/buffalo.json.gz) without network access and preserves newer data on upgrade. Try Nearby streets at 42.890, −78.874. Each map uses the most recent consecutive weeks with usable coordinates, up to 52, through a closed month in Eastern time. The city does not publish plates, balances or dispositions in this feed.
+
+~~~sh
+docker compose exec imports python manage.py audit_buffalo
+docker compose exec imports python manage.py sync_city us-ny-buffalo
+~~~
+
+The audit reads the latest 52 weeks of municipal data without database writes. The full sync needs storage for over three million records and their indexes. It reports daily, weekly and district counts as pairs of rows and placements. To regenerate the seed in a development environment, run the audit with the option **--write-seed seeds/buffalo.json.gz** from the backend directory. A failed download, missing day or failed placement check leaves the previous map live. See the [Buffalo integration notes](../docs/buffalo-plan.md) for coverage limits and validation.
+
+**Buffalo plate checks run by default** with the existing global monitoring setting. A new confirmed garage save enrolls Buffalo. Previously saved vehicles keep their current subscriptions. The worker opens a fresh [PayIt guest session](https://buffalo-ny-payments.mobilgov.com/form/parking) over HTTPS, then submits the plate and state to the saved GraphQL query. It needs no browser, stored credentials or session refresh job.
+
+A live sign-in and plate query returned a verified empty result. Citation fields still need a real positive example. An unfamiliar matching positive triggers `BUFFALO_TICKET_PARSE_FAILED` with counts, preserves the last successful check and is eligible for the [staff review filter](#ticket-parser-verification) when backend Sentry reporting is configured. The [integration notes](../docs/buffalo-plan.md#plate-lookup-and-automatic-ticket-alerts) describe the provider access request and testing limits.
+
 ## Washington, DC
 
 The backend includes DC by default. For an existing installation, the usual `docker compose up --build -d --wait` adds the map automatically. The seed contains only block aggregates and street geometry. The iPhone uses it through Nearby Streets.
@@ -342,11 +359,12 @@ Sentry Crons requires whole minutes. Set up uptime checks separately after deplo
 
 The [ticket diagnostics helper](core/providers/ticket_diagnostics.py) observes existing checks.
 It never starts a lookup. Filter **curbwatch-backend** by environment and the `signal` tag.
-The active parsers use `DC` and `NYC`. The helper also supports `BUFFALO` for a separate pilot.
+The active parsers use `BUFFALO`, `DC` and `NYC`.
 Only production events are candidates for live verification.
 
 | Example signal | Meaning and response |
 | --- | --- |
+| `BUFFALO_TICKET_PARSE_SUCCESS` | The first complete Buffalo result with tickets produces an error-level event for manual review. Check `BUFFALO_TICKET_PARSE_FAILED` for unrecognized citation fields. |
 | `DC_TICKET_PARSE_SUCCESS` | The parser accepted a complete result with parking tickets. Compare the fields with an authorized sample. This info event does not verify delivery to a phone or mailbox. |
 | `NYC_TICKET_PARSE_FAILED` | The source reported rows and validation failed. Check the `stage` tag for the failed step. Even when all rows decoded, the totals or release may have changed. |
 | `DC_UNEXPECTED_RESPONSE` | The response established neither a valid ticket count nor a verified empty result. Inspect the provider format with a controlled example. |

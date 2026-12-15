@@ -25,7 +25,7 @@ import {
   paid,
   message,
 } from "./store";
-import { City, DC, NYC, SYR, money, locateTicket, hr } from "./risk.ts";
+import { BUFFALO, City, DC, NYC, SYR, places, money, locateTicket, hr } from "./risk.ts";
 import { normalizePlate } from "./candidates.js";
 
 const checkInterval = 120_000;
@@ -178,6 +178,8 @@ export class Garage {
   license = "PAS";
   pendingLookup?: { plate: string; tickets: Ticket[]; checked: number };
   money = money;
+  names = places;
+  buffalo = BUFFALO;
   dc = DC;
   nyc = NYC;
   syr = SYR;

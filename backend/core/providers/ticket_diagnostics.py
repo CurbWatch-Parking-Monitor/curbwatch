@@ -104,6 +104,9 @@ def _report(city: str, signal: str, counts: ParseCounts):
         client = sentry_sdk.get_client()
         version = PARSER_VERSION[city]
         level, explanation = SIGNALS[signal]
+        if city == "BUFFALO" and signal == "TICKET_PARSE_SUCCESS":
+            # Flag the first live sample for review while Buffalo's fields are provisional.
+            level = "error"
         code = f"{city}_{signal}"
         stage = counts.stage.value
         key = f"ticket-parser:{client.options['environment']}:{code}:v{version}:{counts.stage.name}"

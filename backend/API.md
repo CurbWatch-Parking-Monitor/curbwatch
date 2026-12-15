@@ -102,7 +102,7 @@ The default `us-dc-washington` map uses `America/New_York`. Keep the quadrant in
 
 The city summary's tickets count covers mapped tickets in the activity window. When a full archive sync has completed, summary.history also reports retained records, currently published records, first_issued and last_issued dates, window_total before matching locations, window_unmapped and outcomes. With outcomes set to "all", a later dismissal, appeal or void leaves the original issuance in activity counts. The offline seed alone does not include archive metadata.
 
-Use the city code returned by Nearby. The default cities are `us-ny-syracuse`, `us-dc-washington` and `us-ny-new-york-city`. Use the API's key for a block. The bundled Swift array index changes between versions. Refresh city data when the revision changes.
+Use the city code returned by Nearby. The default cities are `us-ny-buffalo`, `us-ny-syracuse`, `us-dc-washington` and `us-ny-new-york-city`. Use the API's key for a block. The bundled Swift array index changes between versions. Refresh city data when the revision changes.
 
 Timestamps need a UTC offset or Z. The city clock determines the weekday and hours. A planned stay of 1–24 hours includes each wall-clock hour with at least 15 minutes of overlap. The response includes weekday (Monday = 0), start_hour, hour_count, comparable_days, ticketed_days, chance, level and revision.
 
@@ -135,9 +135,11 @@ For both garage and single-city enrollment, HTTP 409 with `code=plate_capacity` 
 
 One-off checks of unmonitored plates contribute to account abuse counters for 24 hours, separately from the two-minute duplicate request cooldown. Counters contain account-specific keyed digests and no ticket data.
 
-**POST vehicles/garage/** and **POST web/vehicles/garage/** handle signed-in garage saves. Submit `{"plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` after the driver confirms the combined save and recurring checks. The server enrolls the plate in every enabled, installed city among Syracuse, Washington, DC and NYC. Only NYC uses the license type. Responses contain a list of the resulting subscriptions. The request is atomic and repeatable. It preserves existing ticket history and check times. Validation failures create no subscriptions. Adding a vehicle and checking tickets both require a CurbWatch account. Existing local entries are never uploaded automatically.
+**POST vehicles/garage/** and **POST web/vehicles/garage/** handle signed-in garage saves. Submit `{"plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` after the driver confirms the combined save and recurring checks. The server enrolls the plate in every enabled, installed city among Buffalo, Syracuse, Washington, DC and NYC. Only NYC uses the license type. Responses contain a list of the resulting subscriptions. The request is atomic and repeatable. It preserves existing ticket history and check times. Validation failures create no subscriptions. Adding a vehicle and checking tickets both require a CurbWatch account. Existing local entries are never uploaded automatically.
 
-All three bundled cities default to `ticket_checks=true`. Only offer monitoring when the city's ticket_checks is true. A user must authorize recurring lookups. Syracuse sends the plate alone to the municipal portal. State is a local label. Review the portal's results for plate collisions before relying on them.
+All four bundled cities default to `ticket_checks=true`. Only offer monitoring when the city's ticket_checks is true. A user must authorize recurring lookups. Syracuse sends the plate alone to the municipal portal. State is a local label. Review the portal's results for plate collisions before relying on them.
+
+Buffalo (`us-ny-buffalo`) checks the plate and state against PayIt. Only a complete response with a matching registration and an explicit empty citations array confirms zero tickets. Positive fields are provisional. Failed checks preserve prior results.
 
 For NYC, send `{"city":"us-ny-new-york-city","plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` to **POST vehicles/**. Supply the registration type explicitly. Supported codes are PAS, COM, OMT, OMS, SRF, APP, MOT, ORG, IRP, TRC, LMB, OMR, CMB, MED, SPO, PSD and OML. Omit this field for other cities. The same plate and state can be enrolled under different NYC registration types. The global and NYC switches both default to enabled.
 

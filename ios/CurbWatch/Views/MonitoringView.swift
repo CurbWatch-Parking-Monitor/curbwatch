@@ -19,6 +19,8 @@ struct MonitoringView: View {
     @State private var error: String?
     @State private var adding: Enrollment?
     @State private var stopping: MonitoredVehicle?
+    @State private var buffaloPlate = ""
+    @State private var buffaloState = PlateState.newYork
     @State private var dcPlate = ""
     @State private var dcState = PlateState(code: "DC")!
     @State private var nyPlate = ""
@@ -29,6 +31,9 @@ struct MonitoringView: View {
         Form {
             AccountPushSettings()
             nycEnrollment
+            if available.contains(BuffaloTicketServices.code) {
+                buffaloEnrollment
+            }
             Section {
                 if available.contains(DCTicketServices.code) {
                     TextField("Plate number", text: $dcPlate)
@@ -112,6 +117,8 @@ struct MonitoringView: View {
         } message: { enrollment in
             if enrollment.city == NYCTicketServices.code {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate, state and license type to NYC Open Data and saves matching parking tickets to your account. New tickets are published weekly. Alerts can arrive after the ticket date.")
+            } else if enrollment.city == BuffaloTicketServices.code {
+                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and registration state to BuffaloNYBillPay and saves matching tickets to your account.")
             } else if enrollment.city == DCTicketServices.code {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch stores its plate, state and ticket details for alerts. DC DMV receives the plate and state; CapSolver receives only the CAPTCHA image.")
             } else {
@@ -122,6 +129,36 @@ struct MonitoringView: View {
             get: { stopping != nil }, set: { if !$0 { stopping = nil } }
         ), titleVisibility: .visible, presenting: stopping) { item in
             Button("Stop monitoring", role: .destructive) { Task { await refresh(remove: item.id) } }
+        }
+    }
+
+    private var buffaloEnrollment: some View {
+        let plate = PlateText.validated(buffaloPlate)
+        return Section {
+            TextField("Buffalo plate number", text: $buffaloPlate)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Picker("Registration state", selection: $buffaloState) {
+                ForEach(PlateState.byName) { item in
+                    Text("\(item.name) (\(item.code))").tag(item)
+                }
+            }
+            Button("Monitor Buffalo tickets") {
+                guard let plate else { return }
+                adding = Enrollment(plate: plate, state: buffaloState.code, city: BuffaloTicketServices.code)
+            }
+            .disabled(plate == nil || subscriptions.contains {
+                $0.city == BuffaloTicketServices.code && $0.plate == plate && $0.state == buffaloState.code
+            })
+            NavigationLink("Buffalo ticket history") {
+                ScrollView { CitySubscriptions(code: BuffaloTicketServices.code, name: "Buffalo").padding() }
+                    .navigationTitle("Buffalo parking tickets")
+                    .sentryReplayMask()
+            }
+        } header: {
+            Text("Buffalo")
+        } footer: {
+            Text("BuffaloNYBillPay receives your plate and state. A missing ticket does not confirm payment.")
         }
     }
 

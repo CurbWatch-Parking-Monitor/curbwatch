@@ -35,10 +35,10 @@
 <div class="content list">
   @if (page === "list") {
     @if (!localGarage) {
-      <h2>{{ city === dc ? "Washington, DC" : "New York City" }}</h2>
-      @if (city === nyc) {
+      <h2>{{ names[city]?.name }}</h2>
+      @if (city === nyc || city === buffalo) {
         <button class="soft" (click)="configure.emit('monitor')">
-          NYC ticket history
+          {{ city === nyc ? "NYC" : "Buffalo" }} ticket history
         </button>
       }
       <p>Add a vehicle to start automatic ticket monitoring.</p>
@@ -48,7 +48,7 @@
     } @else {
       @if (city !== syr) {
         <button class="bare" (click)="local = false">
-          Back to {{ city === dc ? "DC" : "NYC" }} tickets
+          Back to {{ city === dc ? "DC" : city === nyc ? "NYC" : names[city]?.name }} tickets
         </button>
       }
       @for (c of store.cars; track c.plate) {
@@ -202,7 +202,7 @@
         />
       </label>
       <p class="fine">
-        Only check vehicles you own or have permission to manage. You can save
+        Only check vehicles you own or have permission to manage. Saving starts checks in enabled cities, including Buffalo, where PayIt receives your plate and state. You can save
         five vehicles and monitor five plates. Add up to three per hour and
         five in 24 hours. Re-adding a plate after stopping all checks counts again.
       </p>

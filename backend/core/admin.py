@@ -1,13 +1,39 @@
+import json
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import admin
-from django.contrib.auth.admin import UserAdmin
-from django.core.exceptions import PermissionDenied
+from django.contrib.auth.admin import GroupAdmin, UserAdmin
+from django.contrib.auth.models import Group
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import connection
+from django.http import Http404, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.debug import sensitive_post_parameters
 
+from .admin_forms import (
+    DeliveryForm,
+    DeviceForm,
+    DriverSettingsForm,
+    GarageCarForm,
+    NotificationForm,
+    StayForm,
+    TaskRunForm,
+    TicketForm,
+    VehicleForm,
+)
+from .admin_maps import (
+    BlockForm,
+    CityForm,
+    ViolationForm,
+    change_map,
+    refresh_archive,
+    save_violation,
+)
+from .developer.models import clear_vehicle_results
 from .models import (
     Block,
     City,
@@ -24,6 +50,7 @@ from .models import (
     Vehicle,
 )
 from .monitoring import inspect_workers
+from .private import registration_rows, set_notifications
 
 
 class RelatedRecords:
@@ -32,26 +59,85 @@ class RelatedRecords:
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         records = []
+        additions = []
         for model, lookup in self.related_records:
             view = self.admin_site.get_model_admin(model)
             if view.has_view_permission(request):
                 url = reverse(f"admin:core_{model._meta.model_name}_changelist")
                 query = urlencode({lookup: object_id})
                 records.append((model._meta.verbose_name_plural, f"{url}?{query}"))
-        context = {**(extra_context or {}), "related_records": records}
+            if model is not Vehicle and "__" not in lookup and view.has_add_permission(request):
+                url = reverse(f"admin:core_{model._meta.model_name}_add")
+                query = urlencode({lookup.removesuffix("_id"): object_id})
+                additions.append((model._meta.verbose_name, f"{url}?{query}"))
+        context = {**(extra_context or {}), "related_records": records, "additions": additions}
         return super().change_view(request, object_id, form_url, context)
+
+
+admin.site.unregister(Group)
+
+
+@admin.register(Group)
+class StaffGroupAdmin(GroupAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        # Group editors must not be able to grant themselves permissions indirectly.
+        return () if request.user.is_superuser else ("permissions",)
 
 
 @admin.register(User)
 class AccountAdmin(RelatedRecords, UserAdmin):
     related_records = (
         (Vehicle, "user_id"),
+        (GarageCar, "user_id"),
+        (DriverSettings, "user_id"),
         (Ticket, "vehicle__user_id"),
         (Stay, "user_id"),
         (Notification, "ticket__vehicle__user_id"),
         (PushDevice, "session__user_id"),
         (Delivery, "user_id"),
     )
+
+    # Staff can support ordinary accounts without granting themselves privileges.
+    def get_fieldsets(self, request, obj=None):
+        if obj and not self.has_change_permission(request, obj):
+            return (
+                (None, {"fields": ("email", "first_name", "last_name", "is_active", "is_staff")}),
+            )
+        return super().get_fieldsets(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and not request.user.is_superuser:
+            return ("is_staff", "is_superuser", "groups", "user_permissions")
+        return ()
+
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and (
+            not obj or request.user.is_superuser or not (obj.is_staff or obj.is_superuser)
+        )
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj) and (
+            not obj or request.user.is_superuser or not (obj.is_staff or obj.is_superuser)
+        )
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        if obj and change:
+            vehicles = self.admin_site.get_model_admin(Vehicle)
+            context.update(
+                can_add_vehicle=vehicles.has_add_permission(request),
+                can_add_device=self.admin_site.get_model_admin(PushDevice).has_add_permission(
+                    request
+                ),
+            )
+            if vehicles.has_view_permission(request):
+                context.update(
+                    monitors=obj.vehicle_set.select_related("city").defer("city__snapshot"),
+                    can_view_vehicle=True,
+                    can_edit_vehicle=vehicles.has_change_permission(request),
+                    can_delete_vehicle=vehicles.has_delete_permission(request),
+                )
+        return super().render_change_form(request, context, add, change, form_url, obj)
+
     ordering = ("email",)
     list_display = ("email", "first_name", "last_name", "is_staff", "is_active")
     search_fields = ("email", "first_name", "last_name")
@@ -60,16 +146,41 @@ class AccountAdmin(RelatedRecords, UserAdmin):
         *UserAdmin.fieldsets[2:],
     )
     add_fieldsets = (
-        (None, {"fields": ("email", "first_name", "last_name", "password1", "password2")}),
+        (
+            None,
+            {
+                "fields": (
+                    "email",
+                    "first_name",
+                    "last_name",
+                    "usable_password",
+                    "password1",
+                    "password2",
+                )
+            },
+        ),
     )
 
 
-class ReadOnlyAdmin(admin.ModelAdmin):
+class RecordAdmin(admin.ModelAdmin):
+    """Use Django's per-model grants, retaining the existing filter allowlist."""
+
+    fixed_on_change = ()
+    view_fields = ()
     actions = None
     show_full_result_count = False
     show_facets = admin.ShowFacets.NEVER
     list_per_page = 50
     related_lookups = ()
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        if (
+            self.list_select_related
+            and getattr(request.resolver_match, "url_name", None) == "autocomplete"
+        ):
+            return queryset.select_related(*self.list_select_related)
+        return queryset
 
     def lookup_allowed(self, lookup, value, request=None):
         # Limit direct URL filters too, including on excluded secrets like device tokens.
@@ -79,36 +190,143 @@ class ReadOnlyAdmin(admin.ModelAdmin):
             lookup == key or lookup.startswith(f"{key}__") for key in self.list_filter
         ) and super().lookup_allowed(lookup, value, request)
 
-    def has_add_permission(self, request):
-        return False
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.related_model is City:
+            kwargs["queryset"] = City.objects.only("code", "name").order_by("name")
+        field = super().formfield_for_foreignkey(db_field, request, **kwargs)
+        if db_field.related_model is City:
+            field.label_from_instance = lambda city: city.name
+        return field
 
-    def has_delete_permission(self, request, obj=None):
-        return False
+    def get_fields(self, request, obj=None):
+        if obj and self.view_fields and not self.has_change_permission(request, obj):
+            return self.view_fields
+        return super().get_fields(request, obj)
 
-    def has_change_permission(self, request, obj=None):
-        return False
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        for name in self.fixed_on_change:
+            if name in form.base_fields:
+                field = form.base_fields[name]
+                if obj:
+                    field.disabled = True
+                elif name in self.autocomplete_fields and request.GET.get(name):
+                    parent = self.admin_site.get_model_admin(field.queryset.model)
+                    if not parent.has_view_permission(request):
+                        raise PermissionDenied
+                    try:
+                        field.initial = field.clean(request.GET[name]).pk
+                    except (ValidationError, OverflowError) as exc:
+                        raise Http404 from exc
+                    field.disabled = True
+                if field.disabled and name in self.autocomplete_fields:
+                    field.widget.can_add_related = field.widget.can_change_related = False
+        return form
+
+    def get_changeform_initial_data(self, request):
+        # Only prefill related records. Never accept consent or a delivery state from a link.
+        return {
+            key: request.GET[key]
+            for key in self.fixed_on_change
+            if key in self.autocomplete_fields and key in request.GET
+        }
+
+    def get_object(self, request, object_id, from_field=None):
+        # Serialize form submissions with background checks and outbox workers.
+        obj = super().get_object(request, object_id, from_field)
+        if obj and request.method == "POST":
+            if self.model is Vehicle:
+                User.objects.select_for_update().only("pk").get(pk=obj.user_id)
+            if self.model in (Block, PublicViolation):
+                # Imports always lock the city before touching individual rows.
+                City.objects.select_for_update().only("code").get(pk=obj.city_id)
+            return (
+                self.get_queryset(request).select_for_update(of=("self",)).filter(pk=obj.pk).first()
+            )
+        return obj
 
 
 @admin.register(City)
-class CityAdmin(RelatedRecords, ReadOnlyAdmin):
+class CityAdmin(RelatedRecords, RecordAdmin):
     related_records = ((Block, "city__code__exact"), (PublicViolation, "city__code__exact"))
     list_display = ("code", "coverage_end", "last_success", "next_check", "failures")
-    exclude = ("snapshot", "lease", "archive_state")
+    form = CityForm
+    fixed_on_change = ("code",)
+    readonly_fields = (
+        "state",
+        "coverage_start",
+        "coverage_end",
+        "weeks",
+        "generated_at",
+        "revision",
+        "summary",
+        "last_success",
+        "failures",
+    )
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and request.user.has_perm("core.add_block")
+
+    def can_replace(self, request):
+        return request.user.has_perms(("core.add_block", "core.change_block", "core.delete_block"))
+
+    def get_fields(self, request, obj=None):
+        if not obj:
+            return ("code", "map_file", "next_check")
+        fields = ("code", "name", "timezone", "next_check")
+        if self.can_replace(request) and self.has_change_permission(request, obj):
+            fields += ("map_file",)
+        return (*fields, *self.readonly_fields)
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        form.can_replace = self.can_replace(request)
+        return form
+
+    def save_model(self, request, obj, form, change):
+        form.save_city(obj)
+
+    def get_deleted_objects(self, objs, request):
+        # Avoid materializing millions of protected municipal tickets for the preview.
+        if PublicViolation.objects.filter(city__in=objs).exists():
+            return [], {}, set(), ["This city has public violations in the archive."]
+        return super().get_deleted_objects(objs, request)
 
     def get_queryset(self, request):
         return super().get_queryset(request).defer("snapshot")
 
 
 @admin.register(Block)
-class BlockAdmin(ReadOnlyAdmin):
+class BlockAdmin(RecordAdmin):
+    form = BlockForm
+    fixed_on_change = ("city",)
+    fields = ("city", "street", "block_data")
+    view_fields = ("city", "street", "number", "key", "tickets", "geometry", "slots", "map_details")
     list_display = ("street", "number", "city_id", "tickets", "key")
     list_filter = ("city",)
     search_fields = ("street", "key", "number__exact")
     ordering = ("city_id", "street", "number")
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        change_map(obj.city, form.snapshot, form.old, obj, form.cleaned_data["block_data"])
+
+    def get_deleted_objects(self, objs, request):
+        if not Block.objects.filter(city_id=objs[0].city_id).exclude(pk=objs[0].pk).exists():
+            return [], {}, set(), ["A published city needs at least one street block."]
+        return super().get_deleted_objects(objs, request)
+
+    def delete_model(self, request, obj):
+        change_map(obj.city, json.loads(bytes(obj.city.snapshot)), old=obj)
+        super().delete_model(request, obj)
+
 
 @admin.register(PublicViolation)
-class PublicViolationAdmin(ReadOnlyAdmin):
+class PublicViolationAdmin(RecordAdmin):
+    form = ViolationForm
+    fixed_on_change = ("city",)
+    readonly_fields = ("ticket_number", "issued_on", "status", "first_seen", "updated_at")
+    fields = ("city", "feature", "in_feed", *readonly_fields)
     list_display = ("ticket_number", "city_id", "issued_on", "status", "in_feed", "updated_at")
     list_filter = ("city", "in_feed", "issued_on", "status")
     search_fields = ("ticket_number",)
@@ -117,24 +335,52 @@ class PublicViolationAdmin(ReadOnlyAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).defer("feature")
 
+    def save_model(self, request, obj, form, change):
+        save_violation(obj)
+        days = {obj.issued_on}
+        if change:
+            days.add(form.previous_day)
+        refresh_archive(obj.city, days)
+
+    def delete_model(self, request, obj):
+        pk = obj.pk
+        super().delete_model(request, obj)
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM core_violationkey WHERE id=%s", [pk])
+        refresh_archive(obj.city, {obj.issued_on})
+
 
 @admin.register(DriverSettings)
-class DriverSettingsAdmin(ReadOnlyAdmin):
+class DriverSettingsAdmin(RecordAdmin):
+    form = DriverSettingsForm
     list_display = ("user", "updated_at")
+    list_select_related = ("user",)
     search_fields = ("user__email",)
-    exclude = ("preferences",)
+    related_lookups = ("user_id",)
+    fixed_on_change = autocomplete_fields = ("user",)
+    readonly_fields = ("updated_at",)
+    view_fields = ("user", "updated_at")
+    fields = ("user", "profile", "updated_at")
 
 
 @admin.register(GarageCar)
-class GarageCarAdmin(ReadOnlyAdmin):
+class GarageCarAdmin(RecordAdmin):
+    form = GarageCarForm
     list_display = ("plate", "state", "license_type", "name", "user", "updated_at")
     list_select_related = ("user",)
     search_fields = ("plate", "user__email", "name")
-    exclude = ("snapshot",)
+    related_lookups = ("user_id",)
+    fixed_on_change = autocomplete_fields = ("user",)
+    readonly_fields = ("updated_at", "revision")
+    view_fields = ("user", "name", "plate", "state", "license_type", *readonly_fields)
+    fields = (*view_fields, "reset_history")
 
 
 @admin.register(Stay)
-class StayAdmin(ReadOnlyAdmin):
+class StayAdmin(RecordAdmin):
+    form = StayForm
+    autocomplete_fields = ("user",)
+    fixed_on_change = ("user",)
     related_lookups = ("user_id",)
     readonly_fields = ("saved_at",)
     list_display = (
@@ -143,9 +389,9 @@ class StayAdmin(ReadOnlyAdmin):
         "city_id",
         "block_key",
         "hours",
+        "current",
         "left_at",
         "location_source",
-        "current",
     )
     list_select_related = ("user",)
     list_filter = ("city", "location_source", "start")
@@ -153,40 +399,132 @@ class StayAdmin(ReadOnlyAdmin):
 
 
 @admin.register(Vehicle)
-class VehicleAdmin(RelatedRecords, ReadOnlyAdmin):
+class VehicleAdmin(RelatedRecords, RecordAdmin):
+    form = VehicleForm
+    fixed_on_change = ("user",)
+    autocomplete_fields = ("user",)
+    registration_fields = (
+        "user",
+        "city",
+        "plate",
+        "state",
+        "license_type",
+        "notifications_enabled",
+    )
+    readonly_fields = (
+        "id",
+        "confirmed_at",
+        "last_success",
+        "source_updated_at",
+        "next_check",
+        "failures",
+    )
+    view_fields = (*registration_fields, *readonly_fields)
     related_records = ((Ticket, "vehicle_id"),)
     related_lookups = ("user_id",)
-    readonly_fields = ("id", "confirmed_at")
-    list_display = ("plate", "state", "user", "city_id", "last_success", "next_check", "failures")
+    list_display = (
+        "plate",
+        "state",
+        "user",
+        "city_id",
+        "license_type",
+        "notifications_enabled",
+        "last_success",
+        "next_check",
+        "failures",
+    )
     list_select_related = ("user",)
     list_filter = ("city", "state", "confirmed_at")
     search_fields = ("plate", "user__email", "id")
-    exclude = ("lease",)
+
+    def get_fieldsets(self, request, obj=None):
+        if obj and not self.has_change_permission(request, obj):
+            return super().get_fieldsets(request, obj)
+        sections = [(None, {"fields": (*self.registration_fields, "confirmed")})]
+        if obj:
+            sections.append(
+                ("Check history", {"fields": self.readonly_fields, "classes": ("collapse",)})
+            )
+        return sections
+
+    def save_model(self, request, obj, form, change):
+        if form.reset_monitor:
+            # Never attach a previous registration's history or API grants to a new plate.
+            tickets = obj.ticket_set.all()
+            if self.get_deleted_objects(tickets, request)[2]:
+                raise PermissionDenied
+            tickets.delete()
+            clear_vehicle_results(obj)
+            obj.requestedcheck_set.update(vehicle=None)
+            obj.developerkey_set.clear()
+            obj.agentgrant_set.clear()
+            obj.webhook_set.clear()
+            obj.hookdelivery_set.all().delete()
+            obj.lease = obj.last_success = obj.source_updated_at = None
+            obj.next_check = obj.confirmed_at = timezone.now()
+            obj.failures = 0
+        rows = registration_rows(obj.user, obj.plate, obj.state)
+        if not change or form.reset_monitor:
+            existing = (
+                rows.exclude(pk=obj.pk).values_list("notifications_enabled", flat=True).first()
+            )
+            if existing is not None:
+                obj.notifications_enabled = existing
+        super().save_model(request, obj, form, change)
+        if change and not form.reset_monitor and "notifications_enabled" in form.changed_data:
+            set_notifications(rows, obj.notifications_enabled)
+
+    def _response_post_save(self, request, obj):
+        if request.GET.get("user") == str(obj.user_id) and request.user.has_perm("core.view_user"):
+            return HttpResponseRedirect(reverse("admin:core_user_change", args=[obj.user_id]))
+        return super()._response_post_save(request, obj)
+
+    def response_delete(self, request, obj_display, obj_id):
+        response = super().response_delete(request, obj_display, obj_id)
+        user = request.GET.get("user", "")
+        if user.isdecimal() and request.user.has_perm("core.view_user"):
+            return HttpResponseRedirect(reverse("admin:core_user_change", args=[user]))
+        return response
 
 
 @admin.register(Ticket)
-class TicketAdmin(RelatedRecords, ReadOnlyAdmin):
+class TicketAdmin(RelatedRecords, RecordAdmin):
+    form = TicketForm
+    fixed_on_change = ("vehicle",)
+    autocomplete_fields = ("vehicle",)
     related_records = ((Notification, "ticket_id"),)
     related_lookups = ("vehicle__user_id", "vehicle_id")
     list_display = ("number", "vehicle", "vehicle__user", "status", "balance", "updated_at")
     list_select_related = ("vehicle__user",)
     list_filter = ("vehicle__city", "updated_at")
     search_fields = ("number", "vehicle__plate", "vehicle__user__email")
-    fields = ("number", "vehicle", "status", "balance", "updated_at", "details")
+    fields = (
+        "vehicle",
+        "number",
+        "ticket_status",
+        "balance_cents",
+        "description",
+        "details",
+        "updated_at",
+    )
+    view_fields = ("number", "vehicle", "status", "balance", "updated_at", "details")
     readonly_fields = ("status", "balance", "updated_at")
 
     @admin.display
     def status(self, obj):
-        return obj.details.get("status")
+        return obj.details.get("status") if obj.pk else None
 
     @admin.display
     def balance(self, obj):
-        cents = obj.details.get("balance_cents")
+        cents = obj.details.get("balance_cents") if obj.pk else None
         return f"${cents / 100:,.2f}" if cents is not None else None
 
 
 @admin.register(Notification)
-class NotificationAdmin(ReadOnlyAdmin):
+class NotificationAdmin(RecordAdmin):
+    form = NotificationForm
+    fixed_on_change = ("ticket",)
+    autocomplete_fields = ("ticket",)
     related_lookups = ("ticket__vehicle__user_id", "ticket_id")
     readonly_fields = ("created_at",)
     list_display = (
@@ -203,12 +541,42 @@ class NotificationAdmin(ReadOnlyAdmin):
 
 
 @admin.register(PushDevice)
-class PushDeviceAdmin(ReadOnlyAdmin):
+@method_decorator(sensitive_post_parameters("registration"), name="changeform_view")
+class PushDeviceAdmin(RecordAdmin):
     related_lookups = ("session__user_id",)
     list_display = ("id", "owner", "platform", "updated_at", "expires")
     list_filter = ("platform", "updated_at")
     search_fields = ("session__user__email",)
-    fields = readonly_fields = ("id", "owner", "platform", "updated_at", "expires")
+    form = DeviceForm
+    view_fields = ("id", "owner", "platform", "updated_at", "expires")
+    fields = (*view_fields, "registration")
+    readonly_fields = ("id", "owner", "updated_at", "expires")
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and self.admin_site.get_model_admin(
+            User
+        ).has_view_permission(request)
+
+    def add_view(self, request, form_url="", extra_context=None):
+        if (
+            request.method == "GET"
+            and self.has_add_permission(request)
+            and not request.GET.get("user")
+        ):
+            self.message_user(request, "Choose an account, then select Add push device.")
+            return HttpResponseRedirect(reverse("admin:core_user_changelist"))
+        return super().add_view(request, form_url, extra_context)
+
+    def get_fields(self, request, obj=None):
+        if not obj:
+            return ("active_session", "platform", "registration")
+        return super().get_fields(request, obj)
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        form.owner_id = request.GET.get("user", "")
+        return form
+
     ordering = ("-updated_at",)
 
     def get_queryset(self, request):
@@ -229,13 +597,28 @@ class PushDeviceAdmin(ReadOnlyAdmin):
 
 
 @admin.register(Delivery)
-class DeliveryAdmin(ReadOnlyAdmin):
+class DeliveryAdmin(RecordAdmin):
     related_lookups = ("user_id",)
     list_display = ("created_at", "user", "event", "channel", "state", "attempts", "due")
     list_select_related = ("user", "device")
     list_filter = ("state", "event", "created_at")
     search_fields = ("id", "user__email", "notification__ticket__number")
-    fields = readonly_fields = (
+    form = DeliveryForm
+    autocomplete_fields = ("user", "notification", "device")
+    fixed_on_change = ("user",)
+    readonly_fields = ("id", "created_at", "channel")
+    fields = (
+        "user",
+        "event",
+        "notification",
+        "device",
+        "state",
+        "due",
+        "attempts",
+        "id",
+        "created_at",
+    )
+    view_fields = (
         "id",
         "user",
         "event",
@@ -249,13 +632,17 @@ class DeliveryAdmin(ReadOnlyAdmin):
     )
     ordering = ("-created_at",)
 
+    def has_change_permission(self, request, obj=None):
+        # A password reset can only be issued through the recovery flow.
+        return super().has_change_permission(request, obj) and not (obj and obj.challenge_id)
+
     @admin.display
     def channel(self, obj):
         return obj.device.get_platform_display() if obj.device_id else "Email"
 
 
 @admin.register(TaskRun)
-class TaskRunAdmin(ReadOnlyAdmin):
+class TaskRunAdmin(RecordAdmin):
     list_display = (
         "started",
         "task",
@@ -268,7 +655,21 @@ class TaskRunAdmin(ReadOnlyAdmin):
     )
     list_filter = ("state", "task", "queue", "started_at", "worker")
     search_fields = ("task_id", "task", "worker", "error_type", "summary")
-    fields = readonly_fields = (
+    form = TaskRunForm
+    readonly_fields = ("duration",)
+    fields = (
+        "task_id",
+        "task",
+        "state",
+        "queue",
+        "worker",
+        "started_at",
+        "finished_at",
+        "duration",
+        "summary",
+        "error_type",
+    )
+    view_fields = (
         "task_id",
         "task",
         "state",
@@ -292,7 +693,7 @@ class TaskRunAdmin(ReadOnlyAdmin):
     @admin.display(description="Duration")
     def duration(self, obj):
         end = timezone.now() if obj.state == TaskRun.State.RUNNING else obj.finished_at
-        if end:
+        if end and obj.started_at:
             return f"{(end - obj.started_at).total_seconds():.3f} s"
         return None
 

@@ -1,14 +1,88 @@
 {% extends "admin/change_form.html" %}
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    #vehicle_form .field-confirmed label { width: auto; }
+    #monitored-vehicles table { width: 100%; }
+    #monitored-vehicles .actions, #monitored-vehicles a, .record-links a { white-space: nowrap; }
+    #monitored-vehicles .mobile-label { display: none; }
+    @media (max-width: 900px) {
+      #monitored-vehicles table, #monitored-vehicles tbody { display: block; }
+      #monitored-vehicles thead { display: none; }
+      #monitored-vehicles tr {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--hairline-color);
+      }
+      #monitored-vehicles td, #monitored-vehicles th { border: 0; padding: 3px 0; }
+      #monitored-vehicles .checked, #monitored-vehicles .actions { grid-column: 1 / -1; }
+      #monitored-vehicles .city { grid-column: 1; grid-row: 2; }
+      #monitored-vehicles .alerts { grid-column: 2; grid-row: 1; }
+      #monitored-vehicles .license { grid-column: 2; grid-row: 2; }
+      #monitored-vehicles .checked { font-size: 12px; color: var(--body-quiet-color); }
+      #monitored-vehicles .mobile-label { display: inline; }
+      #monitored-vehicles a { display: inline-block; padding-block: 8px; margin-right: 14px; background-position: left center; }
+    }
+  </style>
+{% endblock %}
 {% block form_top %}
   {{ block.super }}
-  {% if related_records %}
-    <div class="module">
+  {% if can_view_vehicle or can_add_vehicle %}
+    <div class="module" id="monitored-vehicles">
+      <h2>Monitored vehicles</h2>
+      <table>
+        {% if can_view_vehicle %}
+          <thead><tr>
+            <th>Plate</th><th>City</th><th>License type</th><th>Alerts</th>
+            <th>Last successful check (UTC)</th><th>Actions</th>
+          </tr></thead>
+        {% endif %}
+        <tbody>
+          {% if can_view_vehicle %}
+            {% for monitor in monitors %}
+              <tr>
+                <th scope="row">{{ monitor.state }} {{ monitor.plate }}</th>
+                <td class="city">{{ monitor.city.name }}</td>
+                <td class="license">{{ monitor.license_type|default:"—" }}</td>
+                <td class="alerts"><span class="mobile-label">Alerts </span>{{ monitor.notifications_enabled|yesno:"On,Muted" }}</td>
+                <td class="checked">{% if monitor.last_success %}<span class="mobile-label">Checked </span>{{ monitor.last_success|date:"M j, Y H:i" }}<span class="mobile-label"> UTC</span>{% else %}Not yet checked{% endif %}</td>
+                <td class="actions">
+                  <a href="{% url 'admin:core_vehicle_change' monitor.pk %}?user={{ original.pk }}" class="{% if can_edit_vehicle %}changelink{% else %}viewlink{% endif %}">{% if can_edit_vehicle %}Edit{% else %}View{% endif %}</a>
+                  {% if can_delete_vehicle %}
+                    &nbsp; <a href="{% url 'admin:core_vehicle_delete' monitor.pk %}?user={{ original.pk }}" class="deletelink">Delete</a>
+                  {% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6">No monitored vehicles for this account.</td></tr>
+            {% endfor %}
+          {% endif %}
+          {% if can_add_vehicle %}
+            <tr><td colspan="6"><a class="addlink" href="{% url 'admin:core_vehicle_add' %}?user={{ original.pk }}">Add monitored vehicle</a></td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+  {% if related_records or additions or can_add_device %}
+    <div class="module record-links">
       <h2>Related records</h2>
       <p>
         {% for label, url in related_records %}
           <a href="{{ url }}">{{ label|capfirst }}</a>{% if not forloop.last %} · {% endif %}
         {% endfor %}
       </p>
+      {% if additions or can_add_device %}
+        <p>
+          {% for label, url in additions %}
+            <a class="addlink" href="{{ url }}">Add {{ label }}</a> &nbsp;
+          {% endfor %}
+          {% if can_add_device %}
+            <a class="addlink" href="{% url 'admin:core_pushdevice_add' %}?user={{ original.pk }}">Add push device</a>
+          {% endif %}
+        </p>
+      {% endif %}
     </div>
   {% endif %}
 {% endblock %}

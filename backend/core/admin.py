@@ -93,7 +93,7 @@ class ReadOnlyAdmin(admin.ModelAdmin):
 class CityAdmin(RelatedRecords, ReadOnlyAdmin):
     related_records = ((Block, "city__code__exact"), (PublicViolation, "city__code__exact"))
     list_display = ("code", "coverage_end", "last_success", "next_check", "failures")
-    exclude = ("snapshot", "lease")
+    exclude = ("snapshot", "lease", "archive_state")
 
     def get_queryset(self, request):
         return super().get_queryset(request).defer("snapshot")

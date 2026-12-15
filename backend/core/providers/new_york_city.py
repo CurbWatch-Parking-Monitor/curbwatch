@@ -1,13 +1,14 @@
 """52 complete weeks of NYC parking activity. No vehicle identifiers in the map."""
 
 import re
-from collections import Counter, defaultdict
-from datetime import UTC, datetime, timedelta
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from itertools import product
 from zoneinfo import ZoneInfo
 
 from . import nyc_source as source
+from .rollups import Activity
 
 CODE = "us-ny-new-york-city"
 ZONE = ZoneInfo("America/New_York")
@@ -240,82 +241,80 @@ class StreetIndex:
         return key, method
 
 
-def build(streets, features, start, end, review=None):
-    if (end - start).days != 363:
-        raise ValueError("Expected 52 complete weeks")
-    masks = defaultdict(dict)
-    categories = defaultdict(Counter)
-    methods = Counter()
-    totals = Counter()
-    mapped = Counter()
+def identify(record):
+    ticket, issued, *_ = record
+    if not ticket.isdigit() or int(ticket) == 0:
+        raise ValueError("Missing NYC summons")
+    return ticket, date.fromisoformat(issued[:10]) if issued else None, None
+
+
+def summarize(streets, features, start, end, review=None, *, check_duplicates=False):
+    # During archive imports the staging primary key already checks uniqueness.
     seen = set()
-    days = Counter()
-    calendar = {
-        (start + timedelta(days=i)).isoformat(): (
-            (start + timedelta(days=i)).weekday() * 24,
-            1 << ((363 - i) // 7),
-        )
-        for i in range(364)
-    }
+    result = Activity(end)
     for record in features:
         ticket, issued, violation, county, street, ca, cb, label, house, clock = record
         category = BY_CODE.get(violation)
         if category is None:
-            methods["excluded_code"] += 1
+            result.methods["excluded_code"] += 1
             continue
-        if not ticket.isdigit() or int(ticket) == 0:
-            raise ValueError("Missing NYC summons")
-        number = int(ticket)
-        if number in seen:
-            raise ValueError("Duplicate NYC parking summons in release")
-        seen.add(number)
-        day = issued[:10]
-        if day not in calendar:
+        if check_duplicates:
+            number = int(identify(record)[0])
+            if number in seen:
+                raise ValueError("Duplicate NYC parking summons in release")
+            seen.add(number)
+        day = date.fromisoformat(issued[:10])
+        if not start <= day <= end:
             raise ValueError("NYC issue outside requested window")
+        result.rows += 1
         boro = COUNTY.get(county.upper())
         if not boro:
-            methods["unknown_county"] += 1
+            result.methods["unknown_county"] += 1
             continue
-        days[boro, day] += 1
-        totals[boro] += 1
+        result.days[boro + issued[:10]] += 1
+        result.total[boro] += 1
         hour = local_hour(clock)
         if hour is None:
-            methods["bad_time"] += 1
+            result.methods["bad_time"] += 1
             continue
         key, method = streets.resolve(boro, street, ca, cb, label, house)
-        methods[method] += 1
+        result.methods[method] += 1
         if key is None:
             continue
         if review:
             review(boro, key, method, record)
-        mapped[boro] += 1
-        base, bit = calendar[day]
-        slot = base + hour
-        slots = masks[key]
-        slots[slot] = slots.get(slot, 0) | bit
-        categories[key][category] += 1
+        result.mapped[boro] += 1
+        result.add(key, day, hour, category)
+    return result
+
+
+def build(streets, features, start, end, review=None):
+    if (end - start).days != 363:
+        raise ValueError("Expected 52 complete weeks")
+    totals = (
+        features
+        if isinstance(features, Activity)
+        else summarize(streets, features, start, end, review, check_duplicates=True)
+    )
+    calendar = [(start + timedelta(days=i)).isoformat() for i in range(364)]
     report = dict(
-        eligible=len(seen),
-        mapped=mapped.total(),
-        methods=dict(methods),
+        eligible=totals.rows,
+        mapped=totals.mapped.total(),
+        methods=dict(totals.methods),
         boroughs={
             name: dict(
-                total=totals[b],
-                placed=mapped[b],
-                days=sum(days[b, d] > 0 for d in calendar),
-                min_daily=min(days[b, d] for d in calendar),
+                total=totals.total[b],
+                placed=totals.mapped[b],
+                days=sum(totals.days[b + d] > 0 for d in calendar),
+                min_daily=min(totals.days[b + d] for d in calendar),
             )
             for b, name in BOROUGHS.items()
         },
     )
-    seen.clear()
     result = defaultdict(list)
-    for key, (boro, name, block) in sorted(streets.blocks.items()):
-        if key in masks:
-            counts = categories[key]
-            block.update(
-                tickets=counts.total(), cats=counts.most_common(), slots=sorted(masks[key].items())
-            )
+    for key, (boro, name, details) in sorted(streets.blocks.items()):
+        block = details.copy()
+        totals.apply(key, block, fines=False)
         result[f"{name} · {BOROUGHS[boro]}"].append(block)
     snapshot = dict(
         version=1,

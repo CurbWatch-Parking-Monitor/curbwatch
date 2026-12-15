@@ -9,10 +9,11 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from core.archive import synchronize
-from core.models import City, Notification, Ticket, User, Vehicle
+from core.models import City, Notification, PublicViolation, Ticket, User, Vehicle
 from core.providers import new_york_city as nyc
 from core.providers import nyc_finance as finance
 from core.providers import nyc_source as source
+from core.public_imports import Download
 from core.snapshots import prepare, publish
 from core.tasks import refresh
 
@@ -252,16 +253,24 @@ class NYCTests(APITestCase):
         self.assertEqual(self.client.delete(self.url + str(vehicle.id) + "/").status_code, 204)
         self.assertFalse(Ticket.objects.exists())
 
-    @patch.object(nyc, "stage")
-    def test_atomic_sync(self, stage):
-        data = dict(self.data, generatedAt="2026-03-01T00:00:00Z")
-        stage.return_value = (data, {"mapped": 6})
+    @patch.object(nyc, "validate_release")
+    @patch("core.archive.nyc_download")
+    def test_atomic_sync(self, download, validate):
+        def release(rows):
+            return Download(rows, nyc.StreetIndex([ROAD]), {"network": 1}, [(END, END)], END)
+
+        download.return_value = release([ISSUE])
         first = synchronize(nyc.CODE)
+        self.assertEqual(first["history"]["retained"], 1)
+        self.assertEqual(PublicViolation.objects.get().ticket_number, ISSUE[0])
         self.assertEqual(synchronize(nyc.CODE), first)
-        stage.return_value = None
+        download.return_value = None
         self.assertEqual(synchronize(nyc.CODE), first)
         revision = City.objects.get().revision
-        stage.return_value = (dict(data, streets=[]), {})
+        validate.side_effect = ValueError("Insufficient NYC parking coverage")
+        download.return_value = release([("999", *ISSUE[1:])])
         with self.assertRaises(ValueError):
             synchronize(nyc.CODE)
         self.assertEqual(City.objects.get().revision, revision)
+        self.assertEqual(PublicViolation.objects.get().ticket_number, ISSUE[0])
+        self.assertTrue(PublicViolation.objects.get().in_feed)

@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
 from django.db import IntegrityError, connection
@@ -48,7 +48,7 @@ def records():
 
 
 @contextmanager
-def mock_feed(rows=None):
+def mock_feed(rows=None, version=1):
     streets = [
         {
             "properties": {"STREET_NAM": "Example St", "BLOCK": 100},
@@ -56,6 +56,11 @@ def mock_feed(rows=None):
         }
     ]
     with (
+        patch.object(syracuse, "HISTORICAL_YEARS", ()),
+        patch.object(syracuse, "revision", return_value=version),
+        patch.object(
+            syracuse, "older_counts", return_value={date(2023, 1, 1): 1, date(2026, 1, 1): 6}
+        ),
         patch.object(syracuse, "fetch_streets", return_value=streets),
         patch.object(syracuse, "fetch_tickets", return_value=records() if rows is None else rows),
     ):
@@ -86,7 +91,7 @@ class FullHistory(TestCase):
         rows[1]["attributes"].update(ObjectId=77, status="Void Approved")
         del rows[2]
         with mock_feed(rows):
-            synchronize(CODE)
+            synchronize(CODE, full=True)
             summary = synchronize(CODE)
         original.refresh_from_db()
         self.assertEqual(original.status, "Void Approved")
@@ -101,9 +106,9 @@ class FullHistory(TestCase):
             synchronize(CODE)
         version = City.objects.get().revision
         with mock_feed(records()[:1]), self.assertRaises(ValueError):
-            synchronize(CODE)
+            synchronize(CODE, full=True)
         with mock_feed(records() + [records()[0]]), self.assertRaises(IntegrityError):
-            synchronize(CODE)
+            synchronize(CODE, full=True)
         with mock_feed([]):
             self.assertIsNone(synchronize(CODE, claim="expired"))
         self.assertEqual(PublicViolation.objects.filter(in_feed=True).count(), 9)
@@ -141,7 +146,7 @@ class FullHistory(TestCase):
         rows[1] = feature(2, "2025-12-31", "Void Approved")
         rows[8] = feature(9, "2018-03-10", "Issued")
         with mock_feed(rows):
-            synchronize(CODE)
+            synchronize(CODE, full=True)
         original.refresh_from_db()
         unknown.refresh_from_db()
         self.assertEqual(str(original.issued_on), "2025-12-31")
@@ -152,7 +157,7 @@ class FullHistory(TestCase):
             self.assertEqual(cursor.fetchone()[0], 0)
         rows[1] = feature(2, None, "Void Approved")
         with mock_feed(rows):
-            synchronize(CODE)
+            synchronize(CODE, full=True)
         original.refresh_from_db()
         self.assertIsNone(original.issued_on)
         with connection.cursor() as cursor:
@@ -196,7 +201,7 @@ class FullHistory(TestCase):
                 synchronize(other)
             synchronize(CODE)
         with mock_feed([row for row in records() if row["attributes"]["ObjectId"] != 2]):
-            synchronize(CODE)
+            synchronize(CODE, full=True)
         self.assertEqual(PublicViolation.objects.filter(ticket_number="TEST-2").count(), 2)
         self.assertTrue(PublicViolation.objects.get(city_id=other, ticket_number="TEST-2").in_feed)
         self.assertFalse(PublicViolation.objects.get(city_id=CODE, ticket_number="TEST-2").in_feed)

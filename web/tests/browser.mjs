@@ -70,6 +70,7 @@ const registration = {
 };
 let rejectChange = false;
 let lookupFailure;
+let enrollmentFailure;
 const subscriptions = [];
 
 // Requests from a service-worker-controlled WebKit page can bypass page.route.
@@ -111,6 +112,11 @@ function garageResponse(path, method, data) {
         confirmed: true,
       });
       assert.equal(car.tickets[0].ticket_number, "0001");
+      if (enrollmentFailure) {
+        const response = enrollmentFailure;
+        enrollmentFailure = undefined;
+        return response;
+      }
     } else {
       assert.deepEqual(fields, {
         plate: "NEW731",
@@ -901,11 +907,7 @@ try {
     [409, "garage_capacity", "Remove a car from your garage."],
     [409, "plate_capacity", "Stop monitoring one plate in every city."],
   ]) {
-    await page.route(
-      "**/api/v1/web/vehicles/garage/",
-      (route) => route.fulfill({ status, json: { code, detail } }),
-      { times: 1 },
-    );
+    enrollmentFailure = { status, json: { code, detail } };
     await click("Check, save and monitor");
     await page.getByText(detail, { exact: true }).waitFor();
     assert.equal(await alerts.isChecked(), false);

@@ -389,7 +389,7 @@ private struct HomePage: View {
             Message("This is quickest outdoors with a clear view of the sky.")
         case .outside:
             VStack(alignment: .leading, spacing: 18) {
-                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a street in Bethesda, Syracuse, New York City or Washington, DC to view ticket history.")
+                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a street in Bethesda, Syracuse, New York City or Washington, DC to view ticket history. Use Nearby streets in Buffalo.")
                 VStack(spacing: 10) {
                     if !model.online { PrimaryButton(title: "Explore Syracuse", symbol: "sparkle.magnifyingglass") { model.exploreBusiestBlock() } }
                     if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
@@ -436,6 +436,8 @@ private struct ResultHeader: View {
             here ? "New York City · You're on" : "New York City · Checking"
         } else if model.displayedCityCode == MontgomeryTicketServices.code {
             here ? "Bethesda, MD · You're on" : "Bethesda, MD · Checking"
+        } else if model.displayedCityCode == BuffaloTicketServices.code {
+            here ? "Buffalo · You're on" : "Buffalo · Checking"
         } else if model.displayedCityCode == DCTicketServices.code {
             here ? "Washington, DC · You're on" : "Washington, DC · Checking"
         } else {

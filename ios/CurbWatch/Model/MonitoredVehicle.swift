@@ -16,6 +16,7 @@ struct MonitoredVehicle: Decodable, Identifiable {
     var label: String {
         let place = switch city {
         case NYCTicketServices.code: "NYC"
+        case BuffaloTicketServices.code: "Buffalo"
         case DCTicketServices.code: "DC"
         case MontgomeryTicketServices.code: "Montgomery County, MD"
         case "us-ny-syracuse": "Syracuse"
@@ -28,6 +29,10 @@ struct MonitoredVehicle: Decodable, Identifiable {
 enum MontgomeryTicketServices {
     static let code = "us-md-montgomery-county"
     static let lookup = URL(string: "https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp")!
+}
+
+enum BuffaloTicketServices {
+    static let code = "us-ny-buffalo"
 }
 
 enum NYCTicketServices {

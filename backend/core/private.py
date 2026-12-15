@@ -25,6 +25,7 @@ from .models import (
     Vehicle,
 )
 from .providers import (
+    buffalo,
     enabled_checkers,
     montgomery,
     montgomery_portal,
@@ -231,6 +232,10 @@ class VehicleData(serializers.ModelSerializer):
             or not montgomery_portal.valid_plate(data["plate"])
         ):
             raise serializers.ValidationError({"plate": "Check the registration state and plate."})
+        elif data["city"].pk == buffalo.CODE and (
+            data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(data["plate"])
+        ):
+            raise serializers.ValidationError({"plate": "Check the registration state and plate."})
         elif kind:
             raise serializers.ValidationError(
                 {"license_type": "This city doesn’t use a license type."}
@@ -430,7 +435,7 @@ class GarageMonitoring(APIView):
         snapshot = fields.pop("car", None)
         importing = fields.pop("importing")
         # Do not silently enroll drivers in future cities outside the save disclosure.
-        supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE}
+        supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE, buffalo.CODE}
         if fields["state"] in montgomery_portal.STATES:
             supported.add(montgomery.CODE)
         enabled = supported.intersection(enabled_checkers()) if settings.ENABLE_CHECKS else set()

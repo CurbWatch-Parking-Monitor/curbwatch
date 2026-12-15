@@ -8,7 +8,7 @@ from django.db import connection
 from django.db.models import Sum
 
 from .models import Block, City
-from .providers import dc_source, montgomery, new_york_city, syracuse, washington_dc
+from .providers import buffalo, dc_source, montgomery, new_york_city, syracuse, washington_dc
 
 
 @lru_cache(maxsize=65536)
@@ -18,6 +18,8 @@ def street_key(provider, location, county=None):
         return None
     if provider is montgomery:
         return location.upper()
+    if provider is buffalo:
+        return buffalo.street_key(location)
     if provider is new_york_city:
         borough = new_york_city.COUNTY.get((county or "").upper())
         if borough:
@@ -42,6 +44,8 @@ def street_catalog(code, provider):
             key = f"{new_york_city.street_name(name)} · {borough}"
         elif provider is montgomery:
             key = label.upper()
+        elif provider is buffalo:
+            key = buffalo.street_key(label)
         elif provider is washington_dc:
             key = washington_dc.street_name(label)
         else:
@@ -59,6 +63,8 @@ def daily_counts(code, provider, scope, args):
         # Only resolved street addresses carry a street key. Never count a
         # garage or lot against its street address.
         location = "feature->>'street', NULL"
+    elif provider is buffalo:
+        location = "feature #>> '{attributes,violation_street}', NULL"
     elif provider is washington_dc:
         location = "feature #>> '{attributes,LOCATION}', NULL"
     else:

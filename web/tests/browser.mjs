@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
-import { DC, MONTGOMERY, NYC, places, SYR } from "../src/risk.ts";
+import { BUFFALO, DC, MONTGOMERY, NYC, places, SYR } from "../src/risk.ts";
 let historyReads = 0;
 let testingCounty = false;
 let repeatPage = true;
@@ -243,12 +243,12 @@ const server = createServer(async (req, res) => {
       const request = JSON.parse(body);
       const code = viewport
         ? request.code
-        : [DC, MONTGOMERY, NYC].find(
+        : [DC, MONTGOMERY, NYC, BUFFALO].find(
             (id) =>
               places[id].point[0] === request.longitude &&
               places[id].point[1] === request.latitude,
           );
-      assert.ok([DC, MONTGOMERY, NYC].includes(code));
+      assert.ok([DC, MONTGOMERY, NYC, BUFFALO].includes(code));
       const [x, y] = places[code].point;
       if (!viewport) areaRequests.push([x, y]);
       if (code === MONTGOMERY) {
@@ -300,7 +300,10 @@ const server = createServer(async (req, res) => {
             coverageEnd: "2026-12-09",
             attribution: "Test data",
             categories: [],
-            streets: [{ name: code === DC ? "10th St NW" : "W 40 St", blocks }],
+            streets: [{
+              name: code === DC ? "10th St NW" : code === BUFFALO ? "Main St" : "W 40 St",
+              blocks,
+            }],
           },
         }),
       );
@@ -793,7 +796,7 @@ try {
   await button("Change").waitFor();
   await page.waitForURL("**/#risk");
   // The initial search above covers a Syracuse-only server. Now offer both remote maps.
-  cityCodes = [SYR, DC, MONTGOMERY, NYC];
+  cityCodes = [SYR, DC, MONTGOMERY, NYC, BUFFALO];
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
@@ -839,6 +842,7 @@ try {
       [1280, 800, DC, "10th St NW"],
       [375, 812, MONTGOMERY, "Fairmont Ave"],
       [320, 568, NYC, "W 40 St"],
+      [390, 844, BUFFALO, "Main St"],
     ]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction(
@@ -851,6 +855,7 @@ try {
         await page.evaluate(() => new Promise(requestAnimationFrame));
       }
       await click("Show all");
+      await button("Explore Buffalo").waitFor();
       await button("Explore Washington, DC").waitFor();
       await button("Explore New York City").waitFor();
       assert.equal(await page.locator(".blade").count(), 0);
@@ -929,7 +934,17 @@ try {
         await shot("dc-zoom-out");
       }
     }
-    assert.deepEqual(areaRequests, [places[DC].point, places[MONTGOMERY].point, places[NYC].point]);
+    assert.deepEqual(areaRequests, [places[DC].point, places[MONTGOMERY].point, places[NYC].point, places[BUFFALO].point]);
+    await shot("buffalo");
+    await click("Vehicles");
+    await button("Buffalo ticket history").waitFor();
+    await button("Add").waitFor();
+    await shot("buffalo-vehicles");
+    await click("Buffalo ticket history");
+    await page.getByRole("combobox", { name: "City", exact: true }).selectOption(BUFFALO);
+    await page.getByText(/BuffaloNYBillPay receives/).waitFor();
+    await click("Close settings");
+    await click("Ticket risk");
     await page.setViewportSize({ width: 390, height: 844 });
     await click("Change");
     await click("Syracuse");

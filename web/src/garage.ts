@@ -25,16 +25,7 @@ import {
   paid,
   message,
 } from "./store";
-import {
-  MONTGOMERY,
-  City,
-  NYC,
-  SYR,
-  places,
-  money,
-  locateTicket,
-  hr,
-} from "./risk.ts";
+import { BUFFALO, City, DC, MONTGOMERY, NYC, SYR, places, money, locateTicket, hr } from "./risk.ts";
 import { normalizePlate } from "./candidates.js";
 
 export const licenseTypes =
@@ -144,8 +135,10 @@ export class Garage {
   license = "PAS";
   money = money;
   montgomery = MONTGOMERY;
-  places = places;
   cityChecks = false;
+  names = places;
+  buffalo = BUFFALO;
+  dc = DC;
   nyc = NYC;
   syr = SYR;
   plate = "";

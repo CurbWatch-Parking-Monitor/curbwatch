@@ -61,6 +61,10 @@ After sign-in, the app opens the map as soon as the account loads. Earlier devic
 
 Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Turning Nearby off returns GPS matching and search to the bundled Syracuse data. The map can still display all four covered areas. Panning and zooming never send viewport coordinates to CurbWatch. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
+### Buffalo
+
+Use Nearby streets in Buffalo for municipal street activity. When monitoring is available, a garage save enrolls the plate and state with BuffaloNYBillPay. Use Ticket monitoring to review enrollments and reported balances. The first successful check establishes a baseline. A missing ticket does not establish payment.
+
 ### New York City
 
 With Nearby streets on, simulate Manhattan (40.754, -73.986), Brooklyn (40.687, -73.978), the Bronx (40.861, -73.891), Queens (40.749, -73.883) and Staten Island (40.641, -74.077). Check street labels, Queens address ranges, reporting dates, planned activity and saved spots. Switch to DC and back to offline Syracuse and verify that the correct Vehicles page opens.

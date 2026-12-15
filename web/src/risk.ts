@@ -37,11 +37,13 @@ export interface Block extends RawBlock {
 }
 export const SYR = "us-ny-syracuse",
   MONTGOMERY = "us-md-montgomery-county",
+  BUFFALO = "us-ny-buffalo",
   DC = "us-dc-washington",
   NYC = "us-ny-new-york-city";
 export const places: Record<string, { name: string; point: Point }> = {
   [SYR]: { name: "Syracuse", point: [-76.13555, 43.0416] },
   [MONTGOMERY]: { name: "Bethesda, MD", point: [-77.097, 38.988] },
+  [BUFFALO]: { name: "Buffalo", point: [-78.874, 42.89] },
   [DC]: { name: "Washington, DC", point: [-77.026, 38.898] },
   [NYC]: { name: "New York City", point: [-73.986, 40.754] },
 };

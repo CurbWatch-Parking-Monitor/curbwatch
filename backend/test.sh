@@ -30,6 +30,7 @@ points = {"us-ny-syracuse": (43.042, -76.136), "us-dc-washington": (38.898, -77.
 nyc = "us-ny-new-york-city"
 points[nyc] = (40.754, -73.986)
 points["us-md-montgomery-county"] = (38.988, -77.097)
+points["us-ny-buffalo"] = (42.890, -78.874)
 assert set(City.objects.values_list("code", flat=True)) == set(points)
 assert not PublicViolation.objects.exists()
 client = Client(HTTP_HOST="127.0.0.1")

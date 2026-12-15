@@ -14,7 +14,7 @@ import {
   viewBounds,
 } from "../src/region.ts";
 
-test("zooming all the way out fits the three city buttons above the picker", () => {
+test("zooming all the way out fits all city buttons above the picker", () => {
   for (const [width, height] of [
     [320, 568],
     [390, 844],

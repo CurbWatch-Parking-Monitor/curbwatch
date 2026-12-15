@@ -25,7 +25,7 @@ import { Developer } from "./developer";
 import { BugReport } from "./bug-report";
 import { settingsPages } from "./routes";
 import { states, licenseTypes, VehicleNotifications } from "./garage";
-import { City, SYR, DC, MONTGOMERY, NYC, places, money } from "./risk.ts";
+import { City, SYR, BUFFALO, DC, MONTGOMERY, NYC, places, money } from "./risk.ts";
 @Component({
   selector: "cw-settings",
   imports: [
@@ -65,6 +65,7 @@ export class Settings {
   countyStates = states.filter((s) => !["AS", "GU", "MP", "PR", "VI"].includes(s));
   states = states;
   nyc = NYC;
+  buffalo = BUFFALO;
   dc = DC;
   montgomery = MONTGOMERY;
   syr = SYR;
@@ -237,7 +238,7 @@ export class Settings {
   importData() {
     if (
       confirm(
-        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in Syracuse, DC and NYC.",
+        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in Buffalo, Montgomery County, Syracuse, DC and NYC.",
       )
     )
       void this.run(() => this.store.importLegacy());

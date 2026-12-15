@@ -2,6 +2,36 @@ import Foundation
 import Testing
 @testable import CurbWatch
 
+@Suite struct BuffaloTests {
+    @Test func nearbyUsesSevenWeeksAndStableSegmentKey() throws {
+        let body = """
+        {"code":"us-ny-buffalo","truncated":false,"snapshot":{
+          "version":1,"city":"Buffalo, NY","timeZone":"America/New_York","weeks":7,
+          "coverageStart":"2026-10-13","coverageEnd":"2026-11-30","attribution":"Synthetic",
+          "categories":["Alternate parking"],"streets":[
+            {"name":"Example St","blocks":[{"key":"buf1","block":101,"from":"","to":"",
+            "lines":[[-78.875,42.89,-78.873,42.89]],"tickets":2,"slots":[[60,65]]}]}]}}
+        """
+        let area = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(body.utf8))
+        let map = try #require(try area.map())
+        #expect(area.code == BuffaloTicketServices.code)
+        #expect(map.blocks.first?.key == "buf1")
+        #expect(map.blocks[0].masks[60].nonzeroBitCount == 2)
+        #expect(map.blocks[0].typicalFine == nil)
+    }
+
+    @Test func lastReportedBalanceIsSeparateFromFine() throws {
+        let body = """
+        {"id":7,"vehicle":"00000000-0000-0000-0000-000000000001","number":"00123",
+        "details":{"description":"Alternate parking","issued_on":"2026-11-01","balance_cents":1200,"status":"Open"}}
+        """
+        let ticket = try JSONDecoder().decode(MonitoredTicket.self, from: Data(body.utf8))
+        #expect(ticket.details.issued_on == "2026-11-01")
+        #expect(ticket.details.balance_cents == 1200)
+        #expect(ticket.details.fine_cents == nil)
+    }
+}
+
 @Suite struct NewYorkCityTests {
     @Test func nearbyRetainsQueensAddressesAndBoroughNames() throws {
         let body = """

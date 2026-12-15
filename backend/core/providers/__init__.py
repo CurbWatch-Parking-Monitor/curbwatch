@@ -3,6 +3,8 @@
 from django.conf import settings
 
 from . import (
+    buffalo,
+    buffalo_portal,
     dc_portal,
     montgomery,
     montgomery_portal,
@@ -15,12 +17,14 @@ from . import (
 
 IMPORTERS = {
     montgomery.CODE: montgomery,
+    buffalo.CODE: buffalo,
     "us-ny-syracuse": syracuse,
     washington_dc.CODE: washington_dc,
     new_york_city.CODE: new_york_city,
 }
 CHECKERS = {
     montgomery.CODE: montgomery_portal.check,
+    buffalo.CODE: buffalo_portal.check,
     "us-ny-syracuse": syracuse_portal.check,
     washington_dc.CODE: dc_portal.check,
     new_york_city.CODE: nyc_finance.check,

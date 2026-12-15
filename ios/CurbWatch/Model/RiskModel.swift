@@ -187,6 +187,7 @@ final class RiskModel {
     private var noCoverage = false
     private var cityCode: String?
     var isMontgomery: Bool { cityCode == MontgomeryTicketServices.code }
+    var isBuffalo: Bool { cityCode == BuffaloTicketServices.code }
     var isWashingtonDC: Bool { cityCode == DCTicketServices.code }
     var isNewYorkCity: Bool { cityCode == NYCTicketServices.code }
     var ticketCity: String? { cityCode }

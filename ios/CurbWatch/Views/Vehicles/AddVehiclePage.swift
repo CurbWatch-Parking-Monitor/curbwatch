@@ -41,7 +41,7 @@ struct AddVehiclePage: View {
                     if model.garage.vehicles.count >= VehicleStore.garageLimit {
                         VehicleFootnote(Text(verbatim: VehicleStoreError.garageFull.message))
                     } else {
-                        VehicleFootnote("Only monitor vehicles you own or have permission to manage. You can monitor five plates. Add up to three per hour and five in 24 hours. Re-adding a plate after stopping all checks counts again.")
+                        VehicleFootnote("Only monitor vehicles you own or have permission to manage. When enabled, Montgomery County and BuffaloNYBillPay receive your plate and state. You can monitor five plates. Add up to three per hour and five in 24 hours. Re-adding a plate after stopping all checks counts again.")
                     }
                 } else {
                     VehicleFootnote("Demo vehicles are temporary.")

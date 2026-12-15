@@ -61,7 +61,7 @@ struct CitySubscriptions: View {
                     if code == MontgomeryTicketServices.code {
                         Text("No \(name) plates enrolled. Open Ticket monitoring in Settings to add one.")
                     } else {
-                        Text("No NYC plates enrolled. Add a vehicle to start monitoring.")
+                        Text("No \(name) plates enrolled. Add a vehicle to start monitoring.")
                     }
                 }
             }

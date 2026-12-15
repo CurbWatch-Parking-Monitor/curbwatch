@@ -22,7 +22,15 @@ from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehi
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
 from .plate_checks import PlateLookup, claim_due
-from .providers import CHECKERS, IMPORTERS, enabled_checkers, montgomery, new_york_city, nyc_finance
+from .providers import (
+    CHECKERS,
+    IMPORTERS,
+    buffalo,
+    enabled_checkers,
+    montgomery,
+    new_york_city,
+    nyc_finance,
+)
 from .providers.issuers import officer_fields, ticket_details
 from .providers.ticket_diagnostics import review_registration
 from .schedule import next_night, nightly_window
@@ -122,7 +130,7 @@ def reconcile(vehicle, rows):
         )
         status_event = status_changed
         balance_event = ticket.details.get("balance_cents") != row.get("balance_cents")
-        if vehicle.city_id in (new_york_city.CODE, montgomery.CODE):
+        if vehicle.city_id in (new_york_city.CODE, montgomery.CODE, buffalo.CODE):
             status_changed |= ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
             changed = {k: v for k, v in identifiers.items() if getattr(ticket, k) != v}

@@ -12,6 +12,7 @@ import {
 import type { Map as MapGL } from "maplibre-gl";
 import {
   Block,
+  BUFFALO,
   City,
   DC,
   Point,
@@ -49,6 +50,8 @@ type Shape = [string, number[], string];
           <button
             class="city-pin"
             [class.dc]="p.code === dc"
+            [class.buffalo]="p.code === buffalo"
+            [class.syracuse]="p.code === syracuse"
             [class.current]="city.code === p.code"
             [attr.aria-label]="'Explore ' + p.name"
             [style.left.px]="p.x"
@@ -90,7 +93,7 @@ type Shape = [string, number[], string];
     }
     <small class="credits">
       @if (wide) {
-        Natural Earth · Syracuse, DC, Montgomery County &amp; NYC Open Data
+        Natural Earth · Buffalo, Syracuse, DC, Montgomery County &amp; NYC Open Data
       } @else {
         {{ city.data.attribution }}
         @if (city.code === syr) {
@@ -143,6 +146,8 @@ export class StreetMap {
   shapes: Shape[] = [];
   region?: Region;
   cityPins: { code: string; name: string; x: number; y: number }[] = [];
+  readonly buffalo = BUFFALO;
+  readonly syracuse = SYR;
   wide = false;
   fit = overview(innerWidth, innerHeight);
   center: Point = places[SYR].point;

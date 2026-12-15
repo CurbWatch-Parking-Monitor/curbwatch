@@ -55,7 +55,7 @@ See [TestFlight setup and release steps](TESTFLIGHT.md).
 
 The signed-in app loads vehicles, tickets, settings, profile and current parking from the database. The Keychain holds the session credential, expiry and account ID. Sign-out clears in-memory account data.
 
-Every parking change goes to the account automatically. The iPhone keeps a protected copy under Application Support, separate for each account and excluded from backup. If a connection drops, pending changes retry in order on return to the app or account reload. Each stay keeps its original identifier across retries. Confirmed account deletion removes that account’s parking copy on the current iPhone.
+Parking changes require database confirmation. A failed request can retry with the original stay ID on account reload or foregrounding the app. Pending changes stay in memory for that sign-in and clear on app termination or sign-out. The app shows only the confirmed pin. Check the account after any interrupted save.
 
 To move older data, update in place, sign in on the original phone, review the plates and select **Import and monitor**. Review the state and NYC license type for each plate. The profile, preferences and parking history are optional because old versions could share one phone across accounts. Skipped or unconfirmed records remain available under **Settings → Review data from earlier versions**.
 
@@ -146,7 +146,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   minutes before your stay ends. The default is 15 minutes. Changes apply to the current
   stay and future stays. When enabled, you also get alerts before ticket activity picks up
   and when time runs out.
-- The server and this iPhone keep each manually saved stay. Extending
+- The server keeps each manually saved stay. Extending
   updates the planned duration. Restarting creates a new stay. Only **I've Left** records a
   reported departure. An old pin is dismissed on launch or return a day after the timer ends.
   Locations distinguish GPS fixes from block midpoints. Existing timers migrate from

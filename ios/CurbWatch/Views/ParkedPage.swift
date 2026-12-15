@@ -122,7 +122,7 @@ private struct ReadyHeader: View {
         let isCollapsed = panel.size == .peek
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                PanelCaption(text: "Ready to park", symbol: "car.fill")
+                PanelCaption(text: "Ready to park", symbol: "parkingsign.square.fill")
                 Text(block.streetName)
                     .font(.title2.weight(.bold))
                     .lineLimit(1)
@@ -135,7 +135,7 @@ private struct ReadyHeader: View {
                 }
             }
             Spacer(minLength: 8)
-            // Collapsed, the panel is just this header: parking stays one tap away.
+            // PanelPage owns the resize animation. Only transition the button here.
             if isCollapsed {
                 Button("Park") { model.parkHere() }
                     .font(.subheadline.weight(.semibold))
@@ -145,7 +145,6 @@ private struct ReadyHeader: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(.spring(duration: 0.4, bounce: 0.25), value: isCollapsed)
     }
 }
 

@@ -1,12 +1,6 @@
 import SentrySwift
 import SwiftUI
 
-/// The sheet frame and bottom inset can change independently during a resize.
-private struct SheetRest: Equatable {
-    var frame: CGRect
-    var bottomInset: CGFloat
-}
-
 /// The panel's content: the Risk section (the risk page, street search and one street's
 /// blocks) and the Parked section. It lives in a system sheet, so it floats at the
 /// bottom of a narrow screen and along the leading side of a wide one. On a narrow
@@ -58,6 +52,8 @@ struct RiskPanel: View {
             // A page picked some other way mid-swipe (the rail, say) shows as it is.
             .onChange(of: panel.page) { resetBackSwipe() }
             .onChange(of: panel.vehiclePage) { resetBackSwipe() }
+            .onChange(of: panel.rankedStreet?.street) { resetBackSwipe() }
+            .onChange(of: panel.showsLeaderboard) { resetBackSwipe() }
             .onChange(of: panel.section) { resetBackSwipe() }
             // Clip the sides, for the sliding pages, and the rail's column below the
             // header, so a page sliding in or out never passes under the rail. The sheet
@@ -71,14 +67,13 @@ struct RiskPanel: View {
                 .frame(height: proxy.size.height + proxy.safeAreaInsets.bottom + 200)
             }
             .environment(\.panelRailWidth, panel.hasRail ? PanelRail.width : 0)
+            .environment(\.bottomTabInset, panel.bottomTabInset)
             .environment(\.isPanelCollapsed, isCollapsed)
             .environment(\.collapsedHeaderHeight, isCollapsed && !usesStreetHeader ? panel.peekHeight : nil)
             .environment(\.isPanelFull, panel.size == .full)
             .environment(\.collapsedLift, isCollapsed ? panel.peekTuck / 2 : 0)
-            .onGeometryChange(for: SheetRest.self) {
-                SheetRest(frame: $0.frame(in: .global), bottomInset: $0.safeAreaInsets.bottom)
-            } action: { rest in
-                panel.track(rest.frame, bottomMargin: rest.bottomInset)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+                panel.liveTop = $0
             }
             .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in
                 panel.noteBottomInset(inset, atHeight: proxy.size.height)
@@ -101,6 +96,17 @@ struct RiskPanel: View {
         // Every page is its own case, so each one slides in and out on its own.
         ZStack(alignment: .top) {
             switch panel.section {
+            case .discover:
+                if let preview = panel.rankedStreet {
+                    StreetBlocksPage(model: model, panel: panel, street: preview.street, obstruction: obstruction)
+                        .transition(pageTransition)
+                } else if panel.showsLeaderboard {
+                    StreetLeaderboardPage(panel: panel, obstruction: obstruction)
+                        .transition(pageTransition)
+                } else {
+                    DiscoverPage(panel: panel, obstruction: obstruction)
+                        .transition(pageTransition)
+                }
             case .parked:
                 ParkedPage(model: model, panel: panel, obstruction: obstruction, onShowCar: onShowCar)
                     .transition(pageTransition)
@@ -156,6 +162,12 @@ struct RiskPanel: View {
             if let parent = panel.parentPage { riskPage(parent, obstruction: obstruction) }
         case .vehicles:
             if let parent = panel.vehiclePage.parent { vehiclesPage(parent, obstruction: obstruction) }
+        case .discover:
+            if panel.rankedStreet != nil {
+                StreetLeaderboardPage(panel: panel, obstruction: obstruction)
+            } else {
+                DiscoverPage(panel: panel, obstruction: obstruction)
+            }
         case .parked:
             EmptyView()
         }
@@ -307,9 +319,9 @@ private struct HomePage: View {
             header
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                // At least as tall as the rail, so the summary's last row meets the rail's
-                // foot; every other page lays its summary out to this height.
-                FillHeight(minHeight: panel.hasRail ? PanelRail.height : 0) { summary }
+                // The tabs also sit beside the header. Only fill the remaining
+                // column, otherwise adding a tab pushes the map off the screen.
+                FillHeight(minHeight: panel.minimumBodyHeight) { summary }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         panel.summaryContentHeight = height
                     }
@@ -346,6 +358,8 @@ private struct HomePage: View {
             PanelTitle(symbol: "location.slash.fill", title: "Location is off") { searchButton }
         case .locating:
             PanelTitle(symbol: "location.magnifyingglass", title: "Finding your block", pulses: true) { ProgressView() }
+        case .address(let place):
+            PanelTitle(symbol: "mappin.circle.fill", caption: "Selected address", title: "\(place.title)") { searchButton }
         case .outside:
             PanelTitle(symbol: "map", title: "No matching block") { searchButton }
         case .choosing:
@@ -387,6 +401,12 @@ private struct HomePage: View {
             }
         case .locating:
             Message("This is quickest outdoors with a clear view of the sky.")
+        case .address(let place):
+            VStack(alignment: .leading, spacing: 14) {
+                Text(verbatim: place.detail).font(.subheadline)
+                Message("There’s no matching parking data for this address.")
+                SecondaryButton(title: "Search Again") { panel.openSearch() }
+            }
         case .outside:
             VStack(alignment: .leading, spacing: 18) {
                 Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a street in Syracuse, New York City or Washington, DC to check its activity.")

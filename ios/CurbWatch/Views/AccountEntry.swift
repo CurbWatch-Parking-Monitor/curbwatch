@@ -18,7 +18,7 @@ struct AccountRoot: View {
                 VStack(spacing: 16) {
                     if let message = account.message {
                         Text(message)
-                        Button("Try again") { Task { await account.resume() } }
+                        Button("Try again") { Task { await resumeAccount() } }
                     } else {
                         ProgressView("Opening CurbWatch")
                     }
@@ -56,13 +56,7 @@ struct AccountRoot: View {
             transaction.disablesAnimations = true
         }
         .task(id: phase) {
-            if phase == .active {
-                await account.resume()
-                if model.readyOwner != nil { await model.reloadAccount() }
-            }
-        }
-        .task(id: account.user?.id) {
-            if account.user != nil { await model.reloadAccount() }
+            if phase == .active { await resumeAccount() }
         }
         .task(id: account.expiresAt) {
             guard let expiry = account.expiresAt else { return }
@@ -74,6 +68,14 @@ struct AccountRoot: View {
         .onChange(of: account.user?.id) { _, id in
             if id == nil { model.clearAccount() }
         }
+    }
+
+    // Reading the Keychain makes user.id observable before /me has finished.
+    // Keep validation and the initial snapshot on one foreground path.
+    private func resumeAccount() async {
+        await account.resume()
+        guard !Task.isCancelled, account.user != nil, !signingIn else { return }
+        await model.reloadAccount()
     }
 
     private func signIn(_ form: AccountForm) async {
@@ -90,6 +92,7 @@ struct AccountRoot: View {
         reveal.transition(to: .home, blur: !reduceMotion && !reduceTransparency) {
             signingIn = false
         }
+        await model.reloadAccount()
     }
 
     private func signOut() {
@@ -611,13 +614,14 @@ struct AccountBackdrop: View {
 }
 
 struct AccountSettingsSection: View {
+    let model: RiskModel
     let onSignOut: () -> Void
     @Environment(AccountSession.self) private var account
     @State private var confirming = false
 
     var body: some View {
         if let user = account.user {
-            Section("Account") {
+            Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(user.firstName) \(user.lastName)").font(.headline)
                     Text(verbatim: user.email).font(.subheadline).foregroundStyle(.secondary)
@@ -625,6 +629,13 @@ struct AccountSettingsSection: View {
                 if let message = account.message {
                     Text(verbatim: message).foregroundStyle(.red)
                 }
+                Button {
+                    Task { await model.reloadAccount() }
+                } label: {
+                    Label("Reload account", systemImage: "arrow.clockwise")
+                }
+                .disabled(model.loadingAccount)
+                if let error = model.accountError { Text(error).foregroundStyle(.red) }
                 Button("Sign out", role: .destructive) { confirming = true }
                     .disabled(account.busy)
                     .confirmationDialog("Sign out of CurbWatch?", isPresented: $confirming, titleVisibility: .visible) {
@@ -640,6 +651,10 @@ struct AccountSettingsSection: View {
                 }
                 .disabled(account.busy)
                 .accessibilityIdentifier("account.delete.open")
+            } header: {
+                Text("Account")
+            } footer: {
+                Text("Your vehicles, profile, settings and parking history are saved to your account. Saving requires a connection.")
             }
         }
     }

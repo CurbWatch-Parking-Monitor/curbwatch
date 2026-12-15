@@ -19,56 +19,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                #if CW_SUBSCRIPTION_PREVIEW
-                Section {
-                    NavigationLink {
-                        SubscriptionPlans(preferred: Binding(get: { preferred }, set: { model.changePlan($0) }))
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("CurbWatch", systemImage: "parkingsign.square.fill")
-                                .font(.subheadline.bold())
-                                .padding(.bottom, 16)
-                            Text("Subscription plans")
-                                .font(.title2.bold())
-                            if let preferred {
-                                Text("\(preferred.title) selected · Preview")
-                            } else {
-                                Text("Preview three plans")
-                            }
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.2), radius: 2)
-                        .padding(.vertical, 14)
-                    }
-                    .listRowBackground(ParkingPassArt(plan: preferred ?? .plus, banner: true))
-                    .environment(\.colorScheme, .dark)
-                }
-                #endif
-
-                Section {
-                    if AccountSession.shared.signedIn {
-                        NavigationLink {
-                            MonitoringView(vehicles: model.garage.vehicles)
-                        } label: {
-                            Label("Ticket monitoring", systemImage: "car")
-                        }
-                        Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
-                    }
-                } footer: {
-                    Text("Browse Syracuse, New York City and Washington, DC on the map. Nearby streets sends your approximate location to CurbWatch to refresh blocks within 1 km. Panning the map doesn’t send coordinates to CurbWatch.")
-                }
-                AccountPushSettings()
-
-                if AccountSession.shared.user != nil {
-                    Section {
-                        Button("Reload account") { Task { await model.reloadAccount() } }
-                        if let error = model.accountError { Text(error).foregroundStyle(.red) }
-                    } footer: {
-                        Text("Your account stores your vehicles, profile, settings and parking history. Saving requires a connection.")
-                    }
-                }
-
                 Section {
                     NavigationLink {
                         ProfileEditor(store: profile)
@@ -105,6 +55,33 @@ struct SettingsView: View {
                     }
                 }
 
+                #if CW_SUBSCRIPTION_PREVIEW
+                Section {
+                    NavigationLink {
+                        SubscriptionPlans(preferred: Binding(get: { preferred }, set: { model.changePlan($0) }))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("CurbWatch", systemImage: "parkingsign.square.fill")
+                                .font(.subheadline.bold())
+                                .padding(.bottom, 16)
+                            Text("Subscription plans")
+                                .font(.title2.bold())
+                            if let preferred {
+                                Text("\(preferred.title) selected · Preview")
+                            } else {
+                                Text("Preview three plans")
+                            }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.2), radius: 2)
+                        .padding(.vertical, 14)
+                    }
+                    .listRowBackground(ParkingPassArt(plan: preferred ?? .plus, banner: true))
+                    .environment(\.colorScheme, .dark)
+                }
+                #endif
+
                 Section {
                     Picker(selection: $appearance) {
                         Text("CurbWatch").tag(MapAppearance.curbWatch)
@@ -112,13 +89,19 @@ struct SettingsView: View {
                     } label: {
                         Label("Map style", systemImage: "map.fill")
                     }
+                    if AccountSession.shared.signedIn {
+                        Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
+                    }
                 } header: {
                     Text("Map")
+                } footer: {
+                    Text("Nearby streets uses your approximate location to refresh blocks within 1 km. The map can download street data for the area in view.")
                 }
 
-                NotificationSettingsSection(model: model)
+                AccountSettingsSection(model: model, onSignOut: onSignOut)
 
-                AccountSettingsSection(onSignOut: onSignOut)
+                NotificationSettingsSection(model: model)
+                AccountPushSettings(vehicles: AccountSession.shared.signedIn ? model.garage.vehicles : nil)
 
                 Section {
                     NavigationLink {
@@ -135,6 +118,8 @@ struct SettingsView: View {
                             Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
                         }
                     }
+                } header: {
+                    Text("Privacy & permissions")
                 } footer: {
                     if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                         Text("CurbWatch \(version)")
@@ -296,7 +281,7 @@ private struct DataDetails: View {
                 Text("CurbWatch uses past parking tickets to estimate risk. Check posted signs for current restrictions.")
             }
             Section("Location") {
-                Text("Nearby mode sends rounded coordinates to CurbWatch. Offline mode finds your block on this phone. You can also tap a street to explore it.")
+                Text("Nearby mode sends rounded coordinates to CurbWatch. Street names and Syracuse streets are included on this phone. Other cities may download and cache public street data by area. These requests reveal the area viewed without sending exact coordinates. Address searches send your query and a nearby region, when available, to Apple Maps.")
             }
             Section("Account") {
                 Text("CurbWatch uses your name and email for your account. Your account stores your editable profile, parking timer and saved vehicles.")

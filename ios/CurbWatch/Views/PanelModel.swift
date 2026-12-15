@@ -14,7 +14,7 @@ final class PanelModel {
     enum Size { case peek, summary, full }
 
     /// The panel's top-level pages, switched from the rail, in the rail's order.
-    enum Section: Int, Hashable { case risk, parked, vehicles }
+    enum Section: Int, Hashable { case risk, parked, vehicles, discover }
 
     /// How the last change moved: deeper or back within a section, or down or up
     /// the rail between sections. Pages animate in from that direction.
@@ -37,19 +37,39 @@ final class PanelModel {
     var size: Size = .summary
     private(set) var section: Section = .risk
     /// The page within the risk section.
-    private(set) var page: Page = .home
+    private(set) var page: Page = .home {
+        didSet {
+            if case .street = page { return }
+            riskPreview = nil
+        }
+    }
     /// The page within the vehicles section, kept while another section shows.
     private(set) var vehiclePage: VehiclePage = .list
     private(set) var move: Move = .forward
+    private(set) var showsLeaderboard = false
+    let discovery = StreetLeaderboard()
+    var showsAllTickets = false
     var query = ""
+    private var riskPreview: StreetPreview?
+    private(set) var rankedStreet: StreetPreview?
+    var streetPreview: StreetPreview? { section == .discover ? rankedStreet : riskPreview }
     /// The hour picked in search's week grid; nil follows the clock. Kept while a
     /// street opened from search shows, cleared with the query.
     var insightSlot: Int?
     /// Remember where browsing started while a street is open and on Back.
     private(set) var showsCityFirst = false
-    /// True when the rail sits on the panel, in its bottom-trailing corner (a narrow
-    /// screen); on a wide one it floats on the map instead.
-    var hasRail = true { didSet { syncDetentHeights() } }
+    // Sheet placement and device type are independent. Rotating a regular
+    // iPhone can move the panel to the side without rotating its tabs.
+    var isBottomPanel = true { didSet { syncDetentHeights() } }
+    var verticalTabs = false { didSet { syncDetentHeights() } }
+    var hasRail: Bool { isBottomPanel && verticalTabs }
+    var hasBottomTabs: Bool { isBottomPanel && !verticalTabs }
+
+    /// Space above the bottom safe area needed to keep content clear of the bar.
+    var bottomTabInset: CGFloat {
+        guard hasBottomTabs else { return 0 }
+        return max(0, PanelRail.bottomHeight + PanelRail.bottomGap + PanelMetrics.cornerInset - bottomInset)
+    }
 
     /// Measured on the risk page: its header alone is the peek height, and the
     /// header plus its summary is the summary height.
@@ -75,27 +95,29 @@ final class PanelModel {
     /// Only the app's root view can see the Duo's camera and status column.
     var mapButtons = MapButtonFrames()
     /// The panel's top edge in window coordinates, live while it's dragged. Only the
-    /// rail reads it, to fade as the panel's header closes in.
-    private(set) var liveTop: CGFloat = 0
-    /// The panel's bottom and trailing edges in window coordinates, at rest at the
-    /// middle height. The rail sits in that corner and stays there at every height.
-    private(set) var restingBottom: CGFloat = 0
-    private(set) var trailingEdge: CGFloat = 0
+    /// overlay reads it to position the bar and hide covered map controls.
+    var liveTop: CGFloat = 0
 
     /// Bumped whenever the measured heights change; see `PanelDetents`.
     private(set) var detentGeneration = 0
 
     var peekHeight: CGFloat { min(max(headerHeight - peekTuck, 64), 160).rounded() }
 
-    /// With the rail in the panel, the summary's last row lines up with the rail's
-    /// foot, which sits in the panel's bottom-trailing corner; there must be room
-    /// for the whole rail below the header.
+    var minimumBodyHeight: CGFloat {
+        guard hasRail else { return 0 }
+        return max(0, PanelMetrics.cornerInset + PanelRail.height - headerHeight - PanelMetrics.contentTop)
+    }
+
+    /// The summary's last row lines up with the rail's foot. The header reserves
+    /// the same trailing column as the body, so a longer rail can extend beside
+    /// the header without taking any more of the map away.
     var summaryHeight: CGFloat {
         let corner = PanelMetrics.cornerInset - bottomInset
-        let wanted = headerHeight + PanelMetrics.contentTop + summaryContentHeight + (hasRail ? corner : 12)
+        let footer = hasBottomTabs ? bottomTabInset : (hasRail ? corner : 12)
+        let wanted = headerHeight + PanelMetrics.contentTop + summaryContentHeight + footer
         var floor = peekHeight + 120
         if hasRail {
-            floor = max(floor, headerHeight + PanelMetrics.contentTop + PanelRail.height + corner)
+            floor = max(floor, PanelMetrics.cornerInset + PanelRail.height + corner)
         }
         return min(max(wanted.rounded(), floor), max(maxSummaryHeight.rounded(), floor))
     }
@@ -135,11 +157,13 @@ final class PanelModel {
         insetCheck?.cancel()
         // The home-indicator margin is already present above medium. Learn it
         // before the first downward drag so medium doesn't move after landing.
-        if hasRail, size == .full, height > summaryHeight, bottomInset == 0, inset > 0 {
+        if isBottomPanel, size == .full, height > summaryHeight, bottomInset == 0, inset > 0 {
             bottomInset = inset
             return
         }
-        guard size == .summary, abs(height - summaryHeight) < 1, inset != bottomInset else { return }
+        // Fractional safe-area changes during a slow drag must not rebuild
+        // the detents (or the sheet chrome) for a sub-point difference.
+        guard size == .summary, abs(height - summaryHeight) < 1, abs(inset - bottomInset) >= 1 else { return }
         insetCheck = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self, size == .summary else { return }
@@ -160,18 +184,6 @@ final class PanelModel {
         }
     }
 
-    /// Records where the panel is, from its frame in window coordinates and the sheet's
-    /// margin below its content.
-    func track(_ frame: CGRect, bottomMargin: CGFloat) {
-        if liveTop != frame.minY { liveTop = frame.minY }
-        // Only at rest at the middle height: the sheet is exactly the summary's height.
-        guard size == .summary, abs(frame.height - summaryHeight) < 1 else { return }
-        let bottom = (frame.maxY + bottomMargin).rounded()
-        if restingBottom != bottom { restingBottom = bottom }
-        let trailing = frame.maxX.rounded()
-        if trailingEdge != trailing { trailingEdge = trailing }
-    }
-
     // MARK: - Navigation
     //
     // Moving between pages never changes the panel's height: it stays where you left
@@ -179,13 +191,17 @@ final class PanelModel {
 
     /// Search results reference block indices in a particular nearby snapshot.
     func resetMapSelection() {
+        // Independent search results remain valid across a Nearby refresh.
+        guard riskPreview == nil else { return }
         if case .street = page { page = .home }
+        if page == .search { return }
         query = ""
         insightSlot = nil
         showsCityFirst = false
     }
 
     func resetVehicleSelection() {
+        showsAllTickets = false
         vehiclePage = .list
     }
 
@@ -201,6 +217,7 @@ final class PanelModel {
 
     /// The street whose blocks the panel is showing, if any.
     var openStreet: StreetEntry? {
+        if section == .discover { return rankedStreet?.street }
         guard section == .risk, case .street(let street) = page else { return nil }
         return street
     }
@@ -220,6 +237,7 @@ final class PanelModel {
             switch next {
             case .risk: returnHome()
             case .vehicles: showVehicles(.list)
+            case .discover: showLeaderboard(false)
             case .parked: break
             }
             return
@@ -228,12 +246,32 @@ final class PanelModel {
         section = next
     }
 
-    func open(_ street: StreetEntry) {
+    func showLeaderboard(_ show: Bool) {
+        guard section == .discover, showsLeaderboard != show else { return }
+        move = show ? .forward : .back
+        withAnimation(.smooth(duration: 0.32)) {
+            showsLeaderboard = show
+            if !show { rankedStreet = nil }
+        }
+    }
+
+    func showRankedStreet(_ preview: StreetPreview) {
+        guard section == .discover, showsLeaderboard else { return }
+        move = .forward
+        if isBottomPanel { size = .summary }
+        withAnimation(.smooth(duration: 0.32)) { rankedStreet = preview }
+    }
+
+    func open(_ street: StreetEntry, preview: StreetPreview? = nil) {
+        riskPreview = preview
         show(.street(street))
     }
 
     func goBack() {
-        if case .street = page { show(.search) } else { returnHome() }
+        if section == .discover {
+            move = .back
+            withAnimation(.smooth(duration: 0.32)) { completeBack() }
+        } else if case .street = page { show(.search) } else { returnHome() }
     }
 
     /// Whether Back and the back swipe have a page to go back to in this section.
@@ -241,6 +279,7 @@ final class PanelModel {
         switch section {
         case .risk: parentPage != nil
         case .vehicles: vehiclePage.parent != nil
+        case .discover: showsLeaderboard
         case .parked: false
         }
     }
@@ -268,6 +307,9 @@ final class PanelModel {
             guard let parent = vehiclePage.parent else { return }
             move = .back
             vehiclePage = parent
+        case .discover:
+            move = .back
+            if rankedStreet != nil { rankedStreet = nil } else { showsLeaderboard = false }
         case .parked:
             break
         }
@@ -276,6 +318,7 @@ final class PanelModel {
     /// Back to the risk page, e.g. after picking a block or closing search.
     func returnHome() {
         guard page != .home || section != .risk else { return }
+        rankedStreet = nil
         query = ""
         insightSlot = nil
         show(.home)

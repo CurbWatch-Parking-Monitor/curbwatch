@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The Add Vehicle form: a plate typed or scanned
 /// (checked as you type and drawn as you type it), an optional name, the plate's state (New
@@ -137,20 +138,9 @@ struct AddVehiclePage: View {
                     .background(VehicleStyle.field, in: .rect(cornerRadius: 14))
             }
             VStack(alignment: .leading, spacing: 6) {
-                // The chosen state on one line beside the label, or under it when a long name
-                // or a large text size doesn't leave room.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) {
-                        FieldLabel("Plate state")
-                        Spacer(minLength: 8)
-                        statePicker
-                            .fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        FieldLabel("Plate state")
-                        statePicker
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                registrationRow("Plate state", selection: draft.state?.code ?? "",
+                                options: accountSave ? RegistrationMenu.states : RegistrationMenu.optionalStates) {
+                    draft.state = PlateState(code: $0)
                 }
                 Text("Syracuse searches by plate number only.")
                     .font(.footnote)
@@ -158,11 +148,9 @@ struct AddVehiclePage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if accountSave {
-                Picker("License Type", selection: $draft.licenseType) {
-                    ForEach(NYCTicketServices.types, id: \.self) { code in
-                        Text(code == "PAS" ? "PAS · Passenger" : code == "COM" ? "COM · Commercial" : code).tag(code)
-                    }
-                }.pickerStyle(.menu)
+                registrationRow("License type", selection: draft.licenseType, options: RegistrationMenu.licenses) {
+                    draft.licenseType = $0
+                }
                 Text("Use the license type on your registration.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -171,18 +159,17 @@ struct AddVehiclePage: View {
         .background(Color.panelCard, in: .rect(cornerRadius: 22))
     }
 
-    /// "Not set" and the 56 states, as "New York (NY)".
-    private var statePicker: some View {
-        Picker("Plate state", selection: $draft.state) {
-            if !accountSave {
-                Text("Not set").tag(PlateState?.none)
-            }
-            ForEach(PlateState.byName) { state in
-                Text(verbatim: "\(state.name) (\(state.code))").tag(Optional(state))
-            }
+    private func registrationRow(_ title: LocalizedStringResource, selection: String,
+                                 options: [RegistrationMenu.Option], choose: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            RegistrationMenu(label: String(localized: title), selection: selection, options: options, choose: choose)
+                .frame(minHeight: 44)
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
     }
 
     /// The plate rule's message once something invalid is typed, a reminder after a scan, or
@@ -436,5 +423,72 @@ private struct ResultCard<Content: View>: View {
         .padding(14)
         .background(Color.panelCard, in: .rect(cornerRadius: 20))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Keep the attached system menu alive across unrelated SwiftUI updates.
+/// Replacing a presented menu would scroll it back to its checked action.
+struct RegistrationMenu: UIViewRepresentable {
+    struct Option: Equatable {
+        let code: String
+        let title: String
+    }
+
+    static let states = PlateState.byName.map { Option(code: $0.code, title: "\($0.name) (\($0.code))") }
+    static let optionalStates = [Option(code: "", title: String(localized: "Not set"))] + states
+    static let licenses = NYCTicketServices.types.map {
+        Option(code: $0, title: $0 == "PAS" ? "PAS · Passenger" : $0 == "COM" ? "COM · Commercial" : $0)
+    }
+
+    let label: String
+    let selection: String
+    let options: [Option]
+    let choose: (String) -> Void
+
+    @MainActor final class Coordinator {
+        var selection: String?
+        var options: [Option] = []
+        var choose: ((String) -> Void)?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(configuration: .glass())
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.isEnabled = context.environment.isEnabled
+        button.accessibilityLabel = label
+        configure(button, coordinator: context.coordinator)
+    }
+
+    func configure(_ button: UIButton, coordinator: Coordinator) {
+        coordinator.choose = choose
+        guard coordinator.selection != selection || coordinator.options != options else { return }
+        coordinator.selection = selection
+        coordinator.options = options
+        let title = options.first { $0.code == selection }?.title ?? selection
+        var style = UIButton.Configuration.glass()
+        style.title = title
+        style.titleLineBreakMode = .byTruncatingTail
+        style.image = UIImage(systemName: "chevron.up.chevron.down")
+        style.preferredSymbolConfigurationForImage = .init(textStyle: .caption1)
+        style.imagePlacement = .trailing
+        style.imagePadding = 6
+        style.buttonSize = .small
+        style.cornerStyle = .capsule
+        button.configuration = style
+        button.accessibilityValue = title
+        button.menu = UIMenu(options: .singleSelection, children: options.map { option in
+            UIAction(title: option.title, state: selection == option.code ? .on : .off) { [weak coordinator] _ in
+                coordinator?.choose?(option.code)
+            }
+        })
     }
 }

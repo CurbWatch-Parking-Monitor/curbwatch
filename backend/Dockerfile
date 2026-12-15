@@ -8,10 +8,12 @@ ADD --checksum=sha256:89780de007c6cc852d912f8a00be62e6084d8e88a11272b10b2c1020e9
 RUN mkdir -p core/static/scalar && tar xzf /tmp/scalar.tgz -C core/static/scalar --strip-components=3 package/dist/browser/standalone.js && \
     tar xOf /tmp/scalar.tgz package/LICENSE > core/static/scalar/LICENSE.txt && rm /tmp/scalar.tgz
 COPY backend/ .
+COPY ios/Tools/build_street_index.py Tools/build_street_index.py
 COPY landing/ /landing/
 COPY ios/CurbWatch/Resources/syracuse-risk.json seeds/syracuse.json
 RUN SECRET_KEY=build-only DB_PASSWORD=unused BROKER_PASSWORD=unused python manage.py collectstatic --noinput
 RUN groupadd -g 10001 curbwatch && useradd -u 10001 -g curbwatch -m -s /usr/sbin/nologin curbwatch
+RUN mkdir -p /landing/maps/v1 && chown 10001:10001 /landing/maps/v1
 ENV HOME=/home/curbwatch
 USER 10001:10001
 CMD ["gunicorn", "config.wsgi", "-b", "0.0.0.0:8000", "--workers", "2", "--threads", "3"]

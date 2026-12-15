@@ -1,0 +1,122 @@
+[
+  {
+    "code": "us-ny-new-york-city",
+    "name": "New York City, NY",
+    "starts_on": "2026-09-24",
+    "ends_on": "2026-09-30",
+    "most": [
+      {
+        "street": "BROADWAY · Manhattan",
+        "tickets": 2053,
+        "tied_streets": 1
+      },
+      {
+        "street": "3 AVE · Manhattan",
+        "tickets": 1964,
+        "tied_streets": 1
+      },
+      {
+        "street": "MADISON AVE · Manhattan",
+        "tickets": 1380,
+        "tied_streets": 1
+      }
+    ],
+    "fewest": [
+      {
+        "street": "1 AVE LOOP · Manhattan",
+        "tickets": 0,
+        "tied_streets": 3103
+      },
+      {
+        "street": "1 CT · Brooklyn",
+        "tickets": 0,
+        "tied_streets": 3103
+      },
+      {
+        "street": "1 ST · Staten Island",
+        "tickets": 0,
+        "tied_streets": 3103
+      }
+    ]
+  },
+  {
+    "code": "us-ny-syracuse",
+    "name": "Syracuse, NY",
+    "starts_on": "2026-12-03",
+    "ends_on": "2026-12-09",
+    "most": [
+      {
+        "street": "Walnut Pl",
+        "tickets": 150,
+        "tied_streets": 1
+      },
+      {
+        "street": "Walnut Ave",
+        "tickets": 90,
+        "tied_streets": 1
+      },
+      {
+        "street": "Comstock Ave",
+        "tickets": 61,
+        "tied_streets": 1
+      }
+    ],
+    "fewest": [
+      {
+        "street": "Aberdeen Terr",
+        "tickets": 0,
+        "tied_streets": 491
+      },
+      {
+        "street": "Academy Place",
+        "tickets": 0,
+        "tied_streets": 491
+      },
+      {
+        "street": "Alanson Rd",
+        "tickets": 0,
+        "tied_streets": 491
+      }
+    ]
+  },
+  {
+    "code": "us-dc-washington",
+    "name": "Washington, DC",
+    "starts_on": "2026-10-25",
+    "ends_on": "2026-10-31",
+    "most": [
+      {
+        "street": "F ST NW",
+        "tickets": 512,
+        "tied_streets": 1
+      },
+      {
+        "street": "MAINE AVE SW",
+        "tickets": 335,
+        "tied_streets": 1
+      },
+      {
+        "street": "K ST NW",
+        "tickets": 316,
+        "tied_streets": 1
+      }
+    ],
+    "fewest": [
+      {
+        "street": "10TH ST SW",
+        "tickets": 0,
+        "tied_streets": 580
+      },
+      {
+        "street": "11TH PL SE",
+        "tickets": 0,
+        "tied_streets": 580
+      },
+      {
+        "street": "12TH PL NE",
+        "tickets": 0,
+        "tied_streets": 580
+      }
+    ]
+  }
+]

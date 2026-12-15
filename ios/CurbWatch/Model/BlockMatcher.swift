@@ -52,3 +52,37 @@ extension CityRiskMap {
         return hypot(x + along * dx, y + along * dy)
     }
 }
+
+
+/// A session-only GPS decision. Block offsets change when Nearby refreshes,
+/// so rematch by the stable key (or by street and number for the legacy snapshot).
+struct BlockMemory {
+    let block: StreetBlock
+    let confirmed: Bool
+    private var distantFix: Date?
+
+    init(_ block: StreetBlock, confirmed: Bool) {
+        self.block = block
+        self.confirmed = confirmed
+    }
+
+    func match(in map: CityRiskMap) -> StreetBlock? {
+        map.blocks.first {
+            if let key = block.key { return $0.key == key }
+            return $0.streetName == block.streetName && $0.number == block.number && $0.key == nil
+        }
+    }
+
+    /// Distance is measured from the road, not from a single position on it.
+    /// Two good readings prevent a single GPS jump from prompting another choice.
+    mutating func hasLeft(distance: Double, accuracy: Double, at time: Date) -> Bool {
+        guard (0...50).contains(accuracy) else { return false }
+        guard distance > (confirmed ? 125 : 55) + accuracy else {
+            distantFix = nil
+            return false
+        }
+        if let distantFix { return time.timeIntervalSince(distantFix) >= 2 }
+        distantFix = time
+        return false
+    }
+}

@@ -85,6 +85,8 @@ The default `us-ny-new-york-city` map uses Eastern time and includes the borough
 
 The default `us-dc-washington` map uses `America/New_York`. Keep the quadrant in street names and use the supplied block key. DC blocks can start between hundreds or span multiple hundreds. Use the actual coverage dates for the reporting period. DC has `ticket_checks=true` only when both `ENABLE_CHECKS` and `ENABLE_DC_CHECKS` are enabled; the checks worker also needs `CAPSOLVER_API_KEY`.
 
+**GET streets/leaderboards/** returns a public array of cities. Each has `code`, `name`, inclusive local dates `starts_on` and `ends_on`, and lists `most` and `fewest` for the latest seven complete days in that city. Each list contains up to three entries ordered by weekly ticket count, with ties ordered by street name. Each entry has `street`, `tickets` and `tied_streets`. The tie count includes the entry itself and any streets beyond the three shown. Use the street name with the city code when opening the map. A city awaiting publication has null dates and empty lists. Responses can be cached for five minutes.
+
 **POST streets/nearby/** is the normal map request. Send rounded coordinates and an optional radius in meters (100–2000, default 1000). This does not save a stay. The response includes code, revision, truncated and snapshot. A null snapshot means no coverage here. A populated snapshot has the v1 map fields needed by iOS and a stable key on each block. It includes up to the nearest 250 matching blocks from the nearest city. A truncated result is a subset. Never reuse array positions across responses.
 
 ~~~json

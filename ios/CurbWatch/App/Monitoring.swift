@@ -106,7 +106,7 @@ enum Monitoring {
         switch url?.pathComponents.dropFirst(3).first {
         case "auth": "Account"
         case "devices": "Push registration"
-        case "streets": "Nearby streets"
+        case "streets": url?.lastPathComponent == "leaderboards" ? "Street rankings" : "Nearby streets"
         case "parking": "Parking"
         case "vehicles": "Vehicles"
         case "tickets": "Tickets"

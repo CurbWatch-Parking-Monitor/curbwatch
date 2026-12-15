@@ -28,6 +28,18 @@ import Testing
         return try store.add(lookup, kind: .car, nickname: nickname, state: state, confirmedNoTickets: tickets.isEmpty)
     }
 
+    @Test func garageHistoryIncludesOlderTicketsAcrossVehicles() async throws {
+        let store = makeStore()
+        let now = Date.now
+        try await addCar(store, tickets: (1...7).map {
+            Support.ticket("A\($0)", issuedAt: now.addingTimeInterval(-Double($0)))
+        })
+        clock.advance(120)
+        try await addCar(store, plate: "TEST456", tickets: [Support.ticket("B1", issuedAt: now)])
+        let tickets = VehicleTicket.recent(in: store)
+        #expect(tickets.map(\.ticket.id) == ["B1", "A1", "A2", "A3", "A4", "A5", "A6", "A7"])
+    }
+
     // MARK: Persistence
 
     @Test func roundTripsThroughTheFile() async throws {

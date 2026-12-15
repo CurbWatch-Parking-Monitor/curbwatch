@@ -27,6 +27,7 @@ api = [
     path("devices/current/", devices.Device.as_view()),
     path("devices/current/test/", devices.TestPush.as_view()),
     path("streets/nearby/", nearby.Nearby.as_view()),
+    path("streets/leaderboards/", public.WeeklyStreets.as_view()),
     path("auth/signup/", accounts.Signup.as_view()),
     path("auth/login/", accounts.Login.as_view()),
     path("auth/delete-account/", accounts.DeleteAccount.as_view()),

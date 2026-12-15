@@ -2,15 +2,10 @@ import MapKit
 import SentrySwift
 import SwiftUI
 
-/// The main screen: a full-screen map with the panel over it.
-///
-/// The panel is a system sheet that never goes away. On a narrow screen (iPhone,
-/// folded iPhone Duo) it floats at the bottom with the rail (Risk, Parked, locate,
-/// search) on its bottom-trailing corner, hidden while the panel is collapsed so the
-/// map is clear. On a wide one (unfolded iPhone Duo) it floats along the leading edge
-/// and the rail floats in the map's bottom-trailing corner. The rail has a layer of
-/// its own above the sheet, so it never moves while the panel does. Drag the panel down to see more of
-/// the map, up for every detail, exactly like Apple Maps. Folding keeps all state.
+/// A full-screen map with a persistent sheet and five native tabs.
+/// Standard iPhones keep the tabs along the bottom. On a Duo the tabs
+/// stay vertical on the right, even as the sheet moves to the leading
+/// edge when unfolded. Collapsing a bottom sheet clears the map.
 struct RiskHomeView: View {
     let model: RiskModel
     let reveal: AccountReveal
@@ -20,6 +15,7 @@ struct RiskHomeView: View {
     @State private var keepFullScrollBehavior = false
     @State private var cameraRequest = RiskMapView.CameraRequest(position: .region(.syracuse))
     @State private var browsing = false
+    @State private var mapUnavailable = false
     private var camera: MapCameraPosition {
         get { cameraRequest.position }
         nonmutating set { cameraRequest = .init(position: newValue) }
@@ -32,7 +28,6 @@ struct RiskHomeView: View {
     @State private var streetFocus: StreetFocus?
     @State private var railOverlay = RailOverlay()
     @State private var showsSettings = false
-    @State private var showingBugReport = false
     @State private var settingsVisible = false
     private var profile: ProfileStore { model.profile }
     @Environment(\.scenePhase) private var scenePhase
@@ -46,8 +41,10 @@ struct RiskHomeView: View {
                 RiskMapView(
                     model: model, camera: cameraRequest, insets: insets,
                     appearance: mapAppearance,
-                    street: panel.openStreet, ticket: openTicketPlace,
+                    keepSelectionVisible: panel.section == .risk && panel.page == .home,
+                    street: panel.openStreet, preview: panel.openStreet == nil ? nil : panel.streetPreview, ticket: openTicketPlace,
                     car: model.parking.session?.coordinate, onCarTap: { panel.showSection(.parked) },
+                    onMapUnavailable: { mapUnavailable = $0 },
                     onCameraChange: {
                         liveCamera.camera = $0
                         if !cameraReady { cameraReady = true }
@@ -76,6 +73,18 @@ struct RiskHomeView: View {
                     transaction.disablesAnimations = true
                 }
             }
+            .overlay(alignment: .top) {
+                if mapUnavailable {
+                    Text("Some streets unavailable. Pan to retry.")
+                        .font(.caption.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .padding(10)
+                        .glassEffect(in: .capsule)
+                        .padding(.horizontal, 92)
+                        .padding(.top, screen.safe.top + 8)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 ZStack {
                     if let risk = collapsedRisk {
@@ -98,21 +107,24 @@ struct RiskHomeView: View {
             // Lay out in window coordinates: the map runs edge to edge, and the
             // buttons are placed against the real screen corners.
             .ignoresSafeArea()
-            .onChange(of: screen.mapButtons, initial: true) { _, buttons in
+            .onChange(of: screen.mapButtons(inPanel: isPanelAtBottom(on: screen), vertical: panel.verticalTabs), initial: true) { _, buttons in
                 panel.mapButtons = buttons
+            }
+            .onChange(of: screen.column != .zero, initial: true) { _, hasColumn in
+                if hasColumn { panel.verticalTabs = true }
             }
             .onChange(of: summaryLimit(on: screen), initial: true) { _, limit in
                 panel.maxSummaryHeight = limit
             }
             .onChange(of: isPanelAtBottom(on: screen), initial: true) { _, atBottom in
                 panel.peekTuck = atBottom ? Self.bottomPanelTuck : 0
-                panel.hasRail = atBottom
+                panel.isBottomPanel = atBottom
             }
             // A narrow screen has no map beside the list, so opening a street shows it
             // on the map above the panel (the panel keeps its height).
             .onChange(of: panel.openStreet) { _, street in
-                if let street, isPanelAtBottom(on: screen) {
-                    show(street)
+                if let street, isPanelAtBottom(on: screen) || panel.streetPreview != nil {
+                    show(street, source: panel.streetPreview?.map)
                 } else if street == nil, isMapAway, panel.openTicket == nil {
                     recenter()
                 }
@@ -120,19 +132,15 @@ struct RiskHomeView: View {
         }
         // The keyboard belongs to the panel; the map must not move for it.
         .ignoresSafeArea(.keyboard)
+        .modifier(HingeDetection(panel: panel))
         // The rail gets a layer of its own above the panel's sheet.
         .background {
             WindowReader(onDetach: railOverlay.detach) { window in
                 railOverlay.attach(to: window, content: RailLayer(
                     model: model, panel: panel, overlay: railOverlay, profile: profile,
-                    settingsVisible: $settingsVisible, onLocate: locate, onReport: {
-                        guard !showsSettings, !showingBugReport else { return }
-                        cancelStreetFocus()
-                        railOverlay.setCovered(true)
-                        showingBugReport = true
-                    }
+                    settingsVisible: $settingsVisible, onLocate: locate
                 ) {
-                    guard !showsSettings, !showingBugReport else { return }
+                    guard !showsSettings else { return }
                     cancelStreetFocus()
                     railOverlay.setCovered(true)
                     setSettingsPresented(true)
@@ -158,14 +166,9 @@ struct RiskHomeView: View {
                 }
                 .interactiveDismissDisabled()
                 .modifier(LeadingPanelPlacement())
-                .onChange(of: cameraReady && panel.restingBottom > 0 && panel.trailingEdge > 0
+                .onChange(of: cameraReady && panel.placement.width > 0
                           && model.phase != .loading && model.phase != .locating, initial: true) { _, ready in
                     if ready { reveal.ready(.home) }
-                }
-                .sheet(isPresented: $showingBugReport, onDismiss: {
-                    railOverlay.setCovered(false)
-                }) {
-                    BugReportView()
                 }
                 .fullScreenCover(isPresented: $showsSettings, onDismiss: {
                     settingsVisible = false
@@ -226,9 +229,15 @@ struct RiskHomeView: View {
         .onChange(of: model.ticketCity) {
             if model.isWashingtonDC || model.isNewYorkCity { panel.resetVehicleSelection() }
         }
-        .onChange(of: model.focusedBlock?.id, initial: true) { old, id in
-            if old == id && (id == nil || !reveal.enteringHome) { return }
-            if browsing && model.isFollowingLocation { return }
+        .onChange(of: model.searchedAddress) { _, place in
+            guard place != nil else { return }
+            cancelStreetFocus()
+            recenter()
+        }
+        .onChange(of: model.focusedBlock, initial: true) { old, block in
+            let id = block?.id
+            if old == block && (id == nil || !reveal.enteringHome) { return }
+            if browsing && model.isFollowingLocation && panel.page == .home { return }
             // A direct map tap updates the panel and highlight immediately.
             if let streetFocus, streetFocus.blockID == id { return }
             streetFocus = nil
@@ -291,10 +300,10 @@ struct RiskHomeView: View {
                     panel.showSection(.parked)
                 }
                 .padding(.top, narrow && collapsedRisk != nil ? 84 : 0)
-                .padding(.top, narrow ? max(screen.safe.top, 12) + 6 : screen.mapButtons.profile.minY)
+                .padding(.top, narrow ? max(screen.safe.top, 12) + 6 : screen.mapButtons(inPanel: narrow, vertical: panel.verticalTabs).profile.minY)
                 .padding(.leading, max(screen.safe.leading, mapInsets(on: screen).leading) + 16)
                 .padding(.trailing, narrow ? max(screen.safe.trailing, screen.column.width) + 16
-                                           : screen.window.width - screen.mapButtons.profile.minX + 10)
+                                           : screen.window.width - screen.mapButtons(inPanel: narrow, vertical: panel.verticalTabs).profile.minX + 10)
                 .transition(.blurReplace.combined(with: .scale(0.85, anchor: .topLeading)))
             }
         }
@@ -309,6 +318,7 @@ struct RiskHomeView: View {
         case .risk: panel.page == .home
         case .parked: true
         case .vehicles: panel.vehiclePage == .list
+        case .discover: !panel.showsLeaderboard
         }
     }
 
@@ -476,7 +486,7 @@ struct RiskHomeView: View {
 
     private func recenter() {
         isMapAway = false
-        guard let target = model.focusedBlock?.center ?? model.location.location?.coordinate else { return }
+        guard let target = model.searchedAddress?.coordinate ?? model.focusedBlock?.center ?? model.location.location?.coordinate else { return }
         withAnimation(reveal.enteringHome ? nil : .smooth(duration: 1.1)) {
             camera = .camera(MapCamera(centerCoordinate: target, distance: 1100, heading: 0, pitch: 35))
         }
@@ -557,16 +567,33 @@ struct ScreenLayout {
         column == .zero ? safe.trailing + 16 : max(12, (column.width - PanelRail.width) / 2)
     }
 
-    var mapButtons: MapButtonFrames {
+    func mapButtons(inPanel: Bool, vertical: Bool) -> MapButtonFrames {
         // Match the Duo's 48-point navigation controls below its status column.
         let diameter: CGFloat = column == .zero ? 44 : 48
         let trailing = column == .zero ? railTrailing + (PanelRail.width - diameter) / 2 : 24
         let top = column == .zero ? safe.top + 16 : column.height
         let profile = CGRect(x: window.width - trailing - diameter, y: top, width: diameter, height: diameter)
-        return MapButtonFrames(profile: profile, railTop: window.height - railBottom - PanelRail.height)
+        let rail = RailLayer.railFrame(window: window, inPanel: inPanel, vertical: vertical, trailing: railTrailing, bottom: railBottom)
+        return MapButtonFrames(profile: profile, railTop: vertical ? rail.minY : .infinity)
     }
 
     var railBottom: CGFloat { max(safe.bottom, 12) + 8 }
+}
+
+/// Hinge availability persists through changes between the two displays.
+/// Listen only until the first hinge is reported, ignoring angle changes.
+private struct HingeDetection: ViewModifier {
+    let panel: PanelModel
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.onHingeChange(isEnabled: !panel.verticalTabs) { _, context in
+                if context.hinge != nil { panel.verticalTabs = true }
+            }
+        } else {
+            content
+        }
+    }
 }
 
 /// On a wide screen, float the panel along the leading edge at a comfortable

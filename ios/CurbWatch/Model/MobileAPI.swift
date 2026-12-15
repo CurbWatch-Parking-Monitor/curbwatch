@@ -65,6 +65,16 @@ struct MobileAPI: Sendable {
         return data
     }
 
+    /// Public, immutable map data. No credentials or GPS coordinates.
+    func mapTile(_ digest: String) async throws -> Data {
+        let url = URL(string: "/maps/v1/\(digest).cwmap", relativeTo: Self.base)!.absoluteURL
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 9 * 1024 * 1024 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
     struct Radius: Encodable {
         let latitude: Double
         let longitude: Double

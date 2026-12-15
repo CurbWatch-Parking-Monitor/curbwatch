@@ -206,3 +206,38 @@ def publish_leaderboards(code, provider):
             {"city": code, "end": end},
         )
         cursor.execute("DROP TABLE ranking_streets")
+
+
+def weekly_streets():
+    """One consistent read of the published boards, including cities awaiting data."""
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            WITH ranked AS (
+                SELECT city_id, starts_on, ends_on, label, tickets,
+                       count(*) OVER (PARTITION BY city_id, tickets) AS ties,
+                       row_number() OVER (PARTITION BY city_id ORDER BY most_rank, label) AS high,
+                       row_number() OVER (PARTITION BY city_id ORDER BY fewest_rank, label) AS low
+                FROM core_ticket_leaderboard
+                WHERE board='streets' AND period='week' AND kind='street'
+            )
+            SELECT c.code, c.name, r.starts_on, r.ends_on, r.label, r.tickets, r.ties, r.high, r.low
+            FROM core_city c
+            LEFT JOIN ranked r ON r.city_id=c.code AND (r.high <= 3 OR r.low <= 3)
+            ORDER BY c.name, c.code, r.high
+        """)
+        cities = {}
+        for code, name, start, end, street, count, ties, high, low in cursor:
+            if code not in cities:
+                cities[code] = dict(
+                    code=code, name=name, starts_on=start, ends_on=end, most=[], fewest=[]
+                )
+            if street is None:
+                continue
+            entry = dict(street=street, tickets=count, tied_streets=ties)
+            if high <= 3:
+                cities[code]["most"].append(entry)
+            if low <= 3:
+                cities[code]["fewest"].append((low, entry))
+    for city in cities.values():
+        city["fewest"] = [entry for _, entry in sorted(city["fewest"])]
+    return list(cities.values())

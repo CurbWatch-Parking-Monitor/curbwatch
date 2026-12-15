@@ -24,3 +24,4 @@ landing/**
 !landing/fonts/Inter.txt
 !ios/CurbWatch/Resources/syracuse-risk.json
 !backend/core/templates/**/*.html
+!ios/Tools/build_street_index.py

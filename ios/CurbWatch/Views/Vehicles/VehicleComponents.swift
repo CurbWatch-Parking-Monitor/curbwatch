@@ -372,6 +372,12 @@ struct VehicleTicket: Identifiable {
     let vehicle: Vehicle
     let ticket: SavedTicket
     var id: TicketRef { TicketRef(vehicleID: vehicle.id, number: ticket.id) }
+
+    @MainActor static func recent(in garage: VehicleStore) -> [VehicleTicket] {
+        garage.vehicles.flatMap { vehicle in
+            garage.tickets(for: vehicle.id).map { VehicleTicket(vehicle: vehicle, ticket: $0) }
+        }.sorted { SavedTicket.listOrder($0.ticket, $1.ticket) }
+    }
 }
 
 /// Where a ticket stands, for its dot and chip.

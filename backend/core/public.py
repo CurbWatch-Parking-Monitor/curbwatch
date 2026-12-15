@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .activity import activity
+from .leaderboards import weekly_streets
 from .models import Block, City
 from .providers import enabled_checkers
 
@@ -50,6 +51,29 @@ class Public:
 class Cities(Public, generics.ListAPIView):
     serializer_class = CityInfo
     queryset = City.objects.defer("snapshot").order_by("code")
+
+
+class RankedStreet(serializers.Serializer):
+    street = serializers.CharField()
+    tickets = serializers.IntegerField(min_value=0)
+    tied_streets = serializers.IntegerField(min_value=1)
+
+
+class CityStreetWeek(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+    starts_on = serializers.DateField(allow_null=True)
+    ends_on = serializers.DateField(allow_null=True)
+    most = RankedStreet(many=True)
+    fewest = RankedStreet(many=True)
+
+
+class WeeklyStreets(Public, APIView):
+    @extend_schema(responses=CityStreetWeek(many=True))
+    def get(self, request):
+        """Latest seven published days per city. Only public street counts are included."""
+        data = CityStreetWeek(weekly_streets(), many=True).data
+        return Response(data, headers={"Cache-Control": "public, max-age=300"})
 
 
 class Snapshot(Public, APIView):

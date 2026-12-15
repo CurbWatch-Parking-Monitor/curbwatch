@@ -1,0 +1,254 @@
+import uuid
+from datetime import timedelta
+from unittest.mock import Mock, patch
+
+from django.contrib.admin.models import LogEntry
+from django.contrib.auth.models import Permission
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from core.archive import synchronize
+from core.models import City, Notification, TaskRun, Ticket, User, Vehicle
+from core.providers import dc_source, syracuse
+from core.providers import new_york_city as nyc
+from core.providers import washington_dc as dc
+from core.public_imports import dc_download
+from core.snapshots import prepare, publish
+from core.tasks import refresh
+
+from .test_api import CACHE, CODE, PROFILE, fixture
+from .test_archive import feature, mock_feed
+from .test_dc import MONTH, streets
+from .test_plate_checks import ROW, queued
+
+
+def city_run(action, code=CODE):
+    return reverse("admin:core_city_run", args=[code, action])
+
+
+@override_settings(CACHES=CACHE, SYNC_PUBLIC=True, ENABLE_CHECKS=True, ENABLE_NYC_CHECKS=True)
+class AdminRuns(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        publish(CODE, prepare(CODE, fixture()))
+        publish(nyc.CODE, prepare(nyc.CODE, dict(fixture(), city="New York City, NY")))
+        cls.later = timezone.now() + timedelta(hours=5)
+        City.objects.update(next_check=cls.later)
+        cls.admin = User.objects.create_superuser(**PROFILE)
+        cls.owner = User.objects.create_user(**dict(PROFILE, email="driver@example.invalid"))
+        cls.car = Vehicle.objects.create(
+            user=cls.owner, city_id=CODE, state="NY", plate="DEMO123", next_check=cls.later
+        )
+        cls.single = reverse("admin:core_vehicle_run", args=[cls.car.pk, "plates"])
+        cls.confirm = {"enrollment": cls.car.confirmed_at.isoformat()}
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+        self.enterContext(patch("core.tasks.time.sleep"))
+        self.enterContext(patch("core.tasks.nightly_window", return_value=False))
+
+    def test_links_confirm_without_writes_and_require_csrf(self):
+        for model, pk, actions in [
+            ("city", CODE, [city_run("full"), city_run("plates")]),
+            ("vehicle", self.car.pk, [self.single]),
+        ]:
+            for page in [
+                reverse(f"admin:core_{model}_changelist"),
+                reverse(f"admin:core_{model}_change", args=[pk]),
+            ]:
+                response = self.client.get(page)
+                for action in actions:
+                    self.assertContains(response, action)
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.admin)
+        for action in [city_run("full"), city_run("plates"), self.single]:
+            self.assertContains(client.get(action), 'name="csrfmiddlewaretoken"')
+            self.assertEqual(client.post(action, self.confirm).status_code, 403)
+        self.assertFalse(LogEntry.objects.exists())
+        self.assertEqual(queued(), [])
+
+    def test_permissions_apply_to_direct_requests_as_well_as_links(self):
+        self.owner.is_staff = True
+        self.owner.save()
+        self.owner.user_permissions.add(
+            *Permission.objects.filter(codename__in=["view_city", "view_vehicle"])
+        )
+        self.client.force_login(self.owner)
+        for action in [city_run("full"), city_run("plates"), self.single]:
+            self.assertEqual(self.client.get(action).status_code, 403)
+            self.assertEqual(self.client.post(action, self.confirm).status_code, 403)
+        self.owner.user_permissions.add(Permission.objects.get(codename="change_city"))
+        listing = self.client.get(reverse("admin:core_city_changelist"))
+        self.assertNotContains(listing, city_run("full"))
+        self.assertNotContains(listing, city_run("plates"))
+        self.assertEqual(self.client.post(city_run("full")).status_code, 403)
+        self.owner.user_permissions.add(Permission.objects.get(codename="change_vehicle"))
+        self.assertContains(self.client.get(city_run("plates")), "1 eligible monitor")
+        self.assertEqual(self.client.post(self.single, self.confirm).status_code, 302)
+        self.assertEqual(LogEntry.objects.get().user, self.owner)
+
+    def test_respects_provider_availability_and_supported_operations(self):
+        with self.settings(ENABLE_CHECKS=False, SYNC_PUBLIC=False):
+            for action in [city_run("full"), city_run("plates"), self.single]:
+                self.assertEqual(self.client.post(action, self.confirm).status_code, 403)
+        with self.settings(ENABLE_NYC_CHECKS=False):
+            self.assertEqual(self.client.post(city_run("plates", nyc.CODE)).status_code, 403)
+        publish("us-ny-example", prepare("us-ny-example", fixture()))
+        for action in ("full", "plates", "unknown"):
+            self.assertEqual(self.client.post(city_run(action, "us-ny-example")).status_code, 403)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_full_rechecks_unchanged_release_through_batches_outside_window(self):
+        with mock_feed():
+            synchronize(CODE)
+        # Existing incremental checkpoints must not skip a year in the new full run.
+        city = City.objects.get(pk=CODE)
+        city.archive_state.update(pending=True, historical_years={"2007": 1})
+        city.save(update_fields=["archive_state"])
+        self.client.post(city_run("full"))
+        self.client.post(city_run("full"))
+        self.assertEqual(LogEntry.objects.count(), 1)
+        with (
+            mock_feed(),
+            patch.object(syracuse, "HISTORICAL_YEARS", [2007, 2008]),
+            patch.object(
+                syracuse, "fetch_year", side_effect=lambda y, v: [feature(y, f"{y}-02-01", "Paid")]
+            ) as history,
+        ):
+            for _ in range(3):
+                (job,) = queued()
+                self.assertEqual(job[:2], ["imports", CODE])
+                self.assertEqual(queued(), [])
+                refresh.apply(args=job)
+                refresh(*job)
+            self.assertEqual([c.args[0] for c in history.call_args_list], [2007, 2008])
+            syracuse.fetch_tickets.assert_called_once_with(None, 1, corrections=[])
+        city.refresh_from_db()
+        self.assertIsNone(city.admin_requested_at)
+        self.assertIsNone(city.lease)
+        self.assertGreater(city.next_check, timezone.now())
+        self.assertEqual(queued(), [])
+        self.assertIn("Completed full import", TaskRun.objects.first().summary)
+        self.assertEqual(City.objects.get(pk=nyc.CODE).next_check, self.later)
+        self.assertEqual(Vehicle.objects.get().next_check, self.later)
+
+    def test_full_request_survives_backoff_and_never_takes_an_active_lease(self):
+        self.client.post(city_run("full"))
+        (job,) = queued()
+        with patch("core.tasks.synchronize", side_effect=ValueError), self.assertLogs("core.tasks"):
+            refresh(*job)
+        self.client.post(city_run("full"))
+        self.assertEqual(queued(), [])
+        City.objects.filter(pk=CODE).update(next_check=timezone.now())
+        (retry,) = queued()
+        with mock_feed():
+            refresh(*retry)
+        claim = uuid.uuid4()
+        City.objects.filter(pk=CODE).update(lease=claim, next_check=self.later)
+        self.client.post(city_run("full"))
+        city = City.objects.get(pk=CODE)
+        self.assertEqual((city.lease, city.next_check), (claim, self.later))
+        self.assertIsNone(city.admin_requested_at)
+
+    def test_dc_full_retry_rechecks_unfinished_months_even_with_unchanged_counts(self):
+        publish(dc.CODE, prepare(dc.CODE, dict(fixture(), city="Washington, DC")))
+        completed = dc_source.previous(MONTH)
+        layers = {completed: ("first", 4), MONTH: ("last", 4)}
+        city = City.objects.get(pk=dc.CODE)
+        city.failures = 1
+        city.archive_state = {
+            "full": True,
+            "pending": True,
+            "months": {str(k): list(v) for k, v in layers.items()},
+            "remaining": {str(MONTH): ["last", 4]},
+        }
+        with (
+            patch.object(dc_source, "months", return_value=layers),
+            patch.object(dc, "fetch_streets", side_effect=streets),
+            patch.object(dc, "fetch_tickets", return_value=[]) as fetch,
+        ):
+            dc_download(city, True, None)
+        fetch.assert_called_once_with({MONTH: ("last", 4)}, fresh=True)
+
+    def test_city_checks_are_scoped_grouped_and_not_limited_to_one_dispatch(self):
+        inactive = User.objects.create_user(
+            **dict(PROFILE, email="off@example.invalid"), is_active=False
+        )
+        claim = uuid.uuid4()
+        for user, code, plate, lease in [
+            (inactive, CODE, "INACTIVE", None),
+            (self.owner, CODE, "BUSY", claim),
+            (self.owner, nyc.CODE, "ELSEWHERE", None),
+            (self.admin, CODE, self.car.plate, None),
+            *((self.owner, CODE, f"DEMO{i}", None) for i in range(20)),
+        ]:
+            Vehicle.objects.create(
+                user=user, city_id=code, state="NY", plate=plate, lease=lease, next_check=self.later
+            )
+        self.assertContains(self.client.get(city_run("plates")), "22 eligible monitors")
+        self.client.post(city_run("plates"))
+        self.client.post(city_run("plates"))
+        self.assertEqual(LogEntry.objects.count(), 1)
+        self.assertEqual(Vehicle.objects.filter(next_check=self.later).count(), 3)
+        self.assertEqual(Vehicle.objects.get(plate="BUSY").lease, claim)
+        jobs = queued()
+        self.assertEqual(len(jobs), 20)
+        (last,) = queued()
+        self.assertEqual(queued(), [])
+        self.assertNotIn("DEMO", str([*jobs, last]))
+        self.assertIsNone(City.objects.get(pk=CODE).admin_requested_at)
+
+    def test_single_monitor_preserves_privacy_preferences_and_uses_fresh_lookup(self):
+        release = timezone.now() - timedelta(days=1)
+        car = Vehicle.objects.create(
+            user=self.owner,
+            city_id=nyc.CODE,
+            state="NY",
+            plate=self.car.plate,
+            license_type="PAS",
+            next_check=self.later,
+            notifications_enabled=False,
+            source_updated_at=release,
+            last_success=timezone.now(),
+        )
+        url = reverse("admin:core_vehicle_run", args=[car.pk, "plates"])
+        self.client.post(url, {"enrollment": car.confirmed_at.isoformat()})
+        log = LogEntry.objects.get()
+        self.assertNotIn(car.plate, log.object_repr + log.change_message)
+        (job,) = queued()
+        self.assertEqual(job[:2], ["checks", str(car.pk)])
+        checker = Mock(return_value=[ROW])
+        with (
+            patch("core.tasks.nyc_finance.release_time", return_value=release),
+            patch.dict("core.tasks.CHECKERS", {nyc.CODE: checker}),
+        ):
+            refresh(*job)
+            refresh(*job)
+        checker.assert_called_once_with(car.plate, state="NY", license_type="PAS")
+        self.assertEqual(Ticket.objects.get().vehicle, car)
+        self.assertFalse(Notification.objects.exists())
+        car.refresh_from_db()
+        self.assertIsNone(car.admin_requested_at)
+        self.assertEqual(car.next_check - car.last_success, timedelta(hours=6))
+        self.assertEqual(Vehicle.objects.get(pk=self.car.pk).next_check, self.later)
+
+    def test_replaced_or_inactive_monitor_cannot_be_checked(self):
+        Vehicle.objects.update(confirmed_at=timezone.now(), plate="CHANGED")
+        self.client.post(self.single, self.confirm)
+        self.assertEqual(queued(), [])
+        self.car.refresh_from_db()
+        self.owner.is_active = False
+        self.owner.save()
+        self.client.post(self.single, {"enrollment": self.car.confirmed_at.isoformat()})
+        self.assertEqual(Vehicle.objects.get().next_check, self.later)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_withdrawal_after_dispatch_prevents_lookup(self):
+        self.client.post(self.single, self.confirm)
+        (job,) = queued()
+        self.car.delete()
+        checker = Mock()
+        with patch.dict("core.tasks.CHECKERS", {CODE: checker}):
+            refresh(*job)
+        checker.assert_not_called()

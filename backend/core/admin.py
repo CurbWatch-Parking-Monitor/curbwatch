@@ -35,6 +35,7 @@ from .admin_maps import (
     refresh_archive,
     save_violation,
 )
+from .admin_runs import RunActions
 from .developer.models import clear_vehicle_results
 from .models import (
     AbuseReport,
@@ -256,7 +257,7 @@ class RecordAdmin(admin.ModelAdmin):
 
 
 @admin.register(City)
-class CityAdmin(RelatedRecords, RecordAdmin):
+class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
     related_records = ((Block, "city__code__exact"), (PublicViolation, "city__code__exact"))
     list_display = ("code", "coverage_end", "last_success", "next_check", "failures")
     form = CityForm
@@ -302,7 +303,7 @@ class CityAdmin(RelatedRecords, RecordAdmin):
         return super().get_deleted_objects(objs, request)
 
     def get_queryset(self, request):
-        return super().get_queryset(request).defer("snapshot")
+        return super().get_queryset(request).defer("snapshot", "archive_state")
 
 
 @admin.register(Block)
@@ -447,7 +448,7 @@ class TicketParserReview(admin.SimpleListFilter):
 
 
 @admin.register(Vehicle)
-class VehicleAdmin(RelatedRecords, RecordAdmin):
+class VehicleAdmin(RunActions, RelatedRecords, RecordAdmin):
     form = VehicleForm
     fixed_on_change = ("user",)
     autocomplete_fields = ("user",)
@@ -473,8 +474,8 @@ class VehicleAdmin(RelatedRecords, RecordAdmin):
     list_display = (
         "plate",
         "state",
-        "user",
         "city_id",
+        "user",
         "license_type",
         "notifications_enabled",
         "last_success",
@@ -517,7 +518,7 @@ class VehicleAdmin(RelatedRecords, RecordAdmin):
             obj.agentgrant_set.clear()
             obj.webhook_set.clear()
             obj.hookdelivery_set.all().delete()
-            obj.lease = obj.last_success = obj.source_updated_at = None
+            obj.lease = obj.last_success = obj.source_updated_at = obj.admin_requested_at = None
             obj.next_check = obj.confirmed_at = timezone.now()
             obj.failures = 0
         rows = registration_rows(obj.user, obj.plate, obj.state)

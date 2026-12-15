@@ -56,6 +56,8 @@ class Refreshable(models.Model):
     last_success = models.DateTimeField(null=True)
     failures = models.PositiveIntegerField(default=0)
     lease = models.UUIDField(null=True)
+    # A one-off request survives worker leases, retries and partial archive batches.
+    admin_requested_at = models.DateTimeField(null=True, editable=False)
 
     class Meta:
         abstract = True

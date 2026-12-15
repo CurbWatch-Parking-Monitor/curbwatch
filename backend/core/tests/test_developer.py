@@ -216,6 +216,12 @@ class Developer(APITestCase):
         self.client.credentials(HTTP_X_API_KEY=result.json()["secret"])
         self.assertEqual(self.client.get(BASE + "usage/").status_code, 429)
 
+    def test_admin_request_cannot_be_replaced_by_an_api_lease(self):
+        Vehicle.objects.filter(pk=self.vehicle.pk).update(admin_requested_at=timezone.now())
+        self.assertEqual(self.request_check().status_code, 409)
+        self.assertFalse(RequestedCheck.objects.exists())
+        self.assertIsNone(Vehicle.objects.get(pk=self.vehicle.pk).lease)
+
     def test_city_pause_preserves_pending_work(self):
         with self.settings(DEVELOPER_CHECK_CITIES=[]):
             self.assertEqual(self.request_check().status_code, 503)

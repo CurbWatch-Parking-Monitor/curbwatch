@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose*.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
+    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose*.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json', 'ios/Tools/build_street_index.py']
   pull_request:
-    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose*.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json']
+    paths: ['backend/**', 'landing/**', 'tests/landing-monitoring.test.cjs', 'compose*.yaml', '.github/workflows/backend.yml', 'ios/CurbWatch/Resources/syracuse-risk.json', 'ios/Tools/build_street_index.py']
 permissions:
   contents: read
 jobs:

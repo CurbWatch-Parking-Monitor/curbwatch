@@ -117,6 +117,50 @@ final class AccountSession {
         }
     }
 
+    /// Only retry the read-only opening request. Keep the same credential across
+    /// attempts, even if a different driver signs in during the delay.
+    func snapshot(initial: Bool,
+                  fetch: @MainActor () async throws -> AccountStorage = { try await AccountStorage.load() },
+                  pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async throws -> AccountStorage {
+        guard let credential = token else { throw CancellationError() }
+        let delays: [Duration] = initial ? [.milliseconds(400), .milliseconds(1200)] : []
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            expireIfNeeded()
+            guard token == credential else { throw CancellationError() }
+            do {
+                let data = try await fetch()
+                try Task.checkCancellation()
+                guard token == credential else { throw CancellationError() }
+                return data
+            } catch {
+                try Task.checkCancellation()
+                guard token == credential else { throw CancellationError() }
+                if (error as? MobileAPI.Failure)?.status == 401 {
+                    invalidate()
+                    throw AccountError.unauthorized
+                }
+                guard attempt < delays.count, Self.isTemporary(error) else { throw error }
+                try await pause(delays[attempt])
+                attempt += 1
+            }
+        }
+    }
+
+    private static func isTemporary(_ error: Error) -> Bool {
+        if let failure = error as? MobileAPI.Failure {
+            return [408, 500, 502, 503, 504].contains(failure.status)
+        }
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .networkConnectionLost, .notConnectedToInternet, .timedOut, .dnsLookupFailed,
+             .cannotFindHost, .cannotConnectToHost, .cancelled: return true
+        default: return false
+        }
+    }
+
     func expireIfNeeded() {
         if let expiresAt, expiresAt <= .now { invalidate() }
     }

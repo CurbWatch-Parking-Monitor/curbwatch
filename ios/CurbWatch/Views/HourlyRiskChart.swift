@@ -188,14 +188,14 @@ private struct HourRuler: View {
                     points: points, metrics: metrics, now: now, clock: clock,
                     selection: selected
                 )
-                if let selection {
-                    HourSelection(accent: selection, metrics: metrics, clock: clock, isScrubbing: isScrubbing)
-                        .transition(.opacity)
-                }
                 RulerBars(
                     points: points, metrics: metrics, selection: selection, nowHour: nowHour,
                     lens: lens, lensAmount: lensAmount
                 )
+                if let selection {
+                    HourSelection(accent: selection, metrics: metrics, clock: clock, isScrubbing: isScrubbing)
+                        .transition(.opacity)
+                }
                 Rectangle()
                     .fill(.clear)
                     .contentShape(.rect)
@@ -345,7 +345,7 @@ private struct RulerBars: View {
         let width = RulerMetrics.barWidth + RulerMetrics.lensSwell * lens
         return RoundedRectangle(cornerRadius: picked ? 2.5 : width / 2)
             .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            .frame(width: picked ? max(width, metrics.slot - 5) : width, height: height)
+            .frame(width: width, height: height)
             .opacity(isPast ? 0.6 + 0.4 * lens : 1)
             .position(x: metrics.center(of: point.hour), y: metrics.baseline - height / 2)
     }
@@ -500,11 +500,19 @@ private struct HourSelection: View {
         let lift: CGFloat = isScrubbing && !reduceMotion ? 4 : 0
 
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(LinearGradient(colors: [highlight.opacity(0.23), highlight.opacity(0.08)],
-                                     startPoint: .top, endPoint: .bottom))
-                .frame(width: max(1, metrics.slot - 1), height: metrics.plot)
-                .position(x: x, y: metrics.lane + metrics.plot / 2)
+            // Draw one uninterrupted cursor over the bars. Extend it under the
+            // floating label when it lifts, even at an hour with no tickets.
+            let top = metrics.lane - 6 - lift
+            Capsule()
+                .fill(highlight)
+                .frame(width: 2, height: metrics.baseline - top)
+                .background(Capsule().fill(Color(uiColor: .systemBackground)).padding(-1))
+                .position(x: x, y: (top + metrics.baseline) / 2)
+            Circle()
+                .fill(highlight)
+                .frame(width: 6, height: 6)
+                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1))
+                .position(x: x, y: metrics.baseline)
 
             // Reserve both localized day periods. Draw from the same center
             // every frame so changing digit widths can't shift the label.

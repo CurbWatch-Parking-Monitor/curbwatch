@@ -59,7 +59,7 @@ Parking changes require database confirmation. A failed request can retry with t
 
 After sign-in, the app opens the map as soon as the account loads. Earlier device records may have been shared across accounts. The app leaves those files untouched and never reads or uploads them. Only debug demos and tests can open explicit vehicle fixture files.
 
-Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Turning Nearby off returns GPS matching and search to the bundled Syracuse data. The map can still display all four covered areas. Panning and zooming never send viewport coordinates to CurbWatch. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Turning Nearby off returns GPS matching to the bundled Syracuse data. Street search uses a separate on-device name directory for all covered cities. It opens one street at a time, with nearby blocks first. Address queries of at least three characters also go to Apple Maps with an optional regional hint. Selecting an address shows a pin and only reports risk for a matching street within 60 m. In builds with downloadable maps, moving to an uncached area requests public files by content hash. These requests can reveal the area being viewed. They contain no account token or GPS coordinates. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
 ### Buffalo
 
@@ -77,7 +77,7 @@ The Bethesda map shows weekday totals for matched streets. The county archive la
 
 ### Washington, DC
 
-With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, search limit, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off restores Syracuse search.
+With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, cross-city search, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off restores Syracuse search.
 
 In DC, **Vehicles** includes Add and DC DMV services. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. The two DMV links also appear in account monitoring. They never include a saved plate. Saved Syracuse tickets are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
 
@@ -105,8 +105,10 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   a successful deletion.
 - The app uses `signup/`, `login/`, `me/` and `logout/` under
   `https://api.curbwatch.io/api/v1/auth/`. It stores the returned session and its expiry
-  in this device's Keychain. Opening the account requires a connection. A revoked or
-  expired session returns to sign-in. Sign out from the Account section of Settings.
+  in this device's Keychain. The foreground path checks the session before loading
+  account data. The first read retries brief network and server failures twice.
+  Sign-out cancels the read. Expired and revoked sessions return to sign-in.
+  Opening the account requires a connection. Sign out from the Account section of Settings.
 - `AccountTests` uses simulated responses and an isolated test Keychain item. It does
   not create accounts on the production service.
 
@@ -129,13 +131,17 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   text sizes).
 - Pan or zoom anywhere in Bethesda, Syracuse, New York City or Washington, DC to see activity for the
   streets in view. Tap a street to check a block. Gray streets lack sufficient history.
-  Outside coverage, only the base map appears.
+  The map draws indexed tiles for one city at a time. When multiple coverage areas
+  intersect the viewport, the closest city center wins. Outside coverage, only the base map appears.
+  GPS and saved parking keep their own context when the camera crosses a city boundary.
+- A confirmed block is remembered in memory for this session. Two reliable readings at
+  least two seconds apart must be more than 125 m from the road plus the reported
+  accuracy before a confirmed choice expires. Automatic matches use a shorter 55 m margin.
 - Everything lives in one panel with collapsed, summary and full heights. When collapsed,
   the block stays in the header and its risk dial appears in the map's top-left corner.
   Street search and a street's blocks open inside that
-  same panel, sliding in beside the rail. Moving between pages never changes the panel's height:
-  it stays where you left it until you drag it, tap More or start typing (tapping the search field
-  takes it to full height). On a narrow screen, opening a street moves the map to show it.
+  same panel, sliding in beside the rail. Typing opens the full panel. On narrow screens,
+  selecting an address or an indexed block reveals the map at the middle height.
 - Swipe right on search or a street's blocks to go back a page. The page follows your finger, so
   you can stop halfway and watch the page underneath; let go past a third of the way (or flick)
   to go back, otherwise it settles where it was.
@@ -161,6 +167,37 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 - Returning from Settings restarts permitted location updates and restores future reminders for
   a running stay when notifications are re-enabled. Returning alone never asks for permission.
 
+### Discover
+
+- Tap the Discover tab, then **Leaderboards**. Compare the three most or least
+  ticketed streets across cities or pick one city. Tap a card to open its blocks on the map.
+  Swipe back to return to the same city and ranking.
+- Each city contributes its latest seven complete days, which can differ across cities.
+  Cards show the actual dates. Equal counts share a rank. For ties across cities, the
+  combined list takes one street per city before taking a second from the same city.
+  A zero is a count for a previously active street. These totals cannot measure how many
+  people parked or whether a spot is legal.
+- On opening Leaderboards, the app displays a dated **Weekly snapshot** while it
+  requests `GET /api/v1/streets/leaderboards/`. A response with published weeks
+  replaces the snapshot. The last successful response stays in memory across tab
+  changes for five minutes. Refresh bypasses that timer. A network error, missing
+  route or empty import keeps the last available board visible.
+- The snapshot in `CurbWatch/Resources/weekly-streets.json` contains public counts,
+  dates and ties only. It covers the seven days ending at each bundled map's
+  coverage date. The initial export uses the municipal issuance feeds for
+  [New York City](https://data.cityofnewyork.us/resource/pvqr-7yc4.json) (September 30, 2026),
+  [Washington, DC](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2026/MapServer/9)
+  (October 31, 2026) and
+  [Syracuse](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0)
+  (December 9, 2026). Match addresses using the backend street keys, keep boroughs
+  and quadrants, restrict NYC to supported parking codes across fiscal files,
+  and count ties across all eligible mapped streets. Hourly map masks record
+  presence only and cannot supply ticket totals.
+- For future updates, publish the [weekly street totals](../backend/README.md#city-ticket-leaderboards)
+  and export the public response for the cities in the app's map index. Check
+  dates and run `StreetLeaderboardTests` before shipping. No network request
+  is needed to build the app.
+
 ### Vehicles
 
 - Save vehicles to your account. Each shows as a license-plate card with
@@ -172,6 +209,8 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   on the phone. A scanned plate needs the same text in two frames, and you confirm every
   character before enrolling it. The camera never guesses the state.
 - Save and Monitor enrolls the registration before retrieving any tickets.
+- Recent tickets shows five results across the garage. More reveals the complete history
+  above Check Now. Plate state and license type open attached Liquid Glass menus. Each menu keeps its scroll position across screen updates until a selection changes.
 - Turn on **Push alerts for monitored vehicles** in Settings or when saving a plate. After you allow notifications and this iPhone registers, **Send test push** appears in Settings only on TestFlight installs. The server checks monitored plates while the app is closed. A ticket push opens Vehicles. The test creates no tickets. Follow the [server setup and TestFlight checklist](../backend/README.md#apple-push-on-apollo-labs) before distributing a build.
 - Turn on **Settings → Notifications → On-device ticket alerts** to refresh saved Syracuse history locally. Allow
   notifications when prompted. **Preview local alert** previews a banner without adding a ticket. Enabling both local and server checks may generate two alerts for the same change. This switch is independent of parking reminders. Tickets already
@@ -215,19 +254,22 @@ The subscription preview is hidden in Settings for early builds. To restore it, 
 
 ### Layout
 
-- Everything lives in the panel. A Liquid Glass rail switches between Risk, Parked and Vehicles
-  (the pages swap at once) and holds locate and search. On a narrow screen (iPhone, folded iPhone Duo) the
-  panel floats along the bottom with the rail in its bottom-trailing corner and the content in a
-  column beside it, the same width at every height; the rail fades away as the panel collapses,
-  leaving the map clear. On a wide screen (unfolded iPhone Duo, landscape) the panel floats in the
-  bottom-left corner and the rail floats on its own in the bottom-right corner.
-- The rail lights up the chosen page's icon rather than circling it.
-- The rail never moves: not while pages change, nor while the panel is dragged or settles. It
-  lives in a layer of its own above the panel's sheet (`RailLayer`), because a sheet lays out its
-  content at its new height in one step when it settles, which would make anything pinned to the
-  panel's bottom jump.
-- The panel is the same size on every page: the risk page sets its heights, and other pages lay
-  out to them, with their last row level with the rail's foot.
+- Risk, Parked, Vehicles, Discover and Search share one native Liquid Glass
+  `UITabBar`. UIKit draws the sliding selection. Search stays selected while
+  browsing streets. Choose Risk to return to the dial.
+- Standard iPhones keep a horizontal bar at the bottom in both orientations.
+  The bottom sheet reserves space below its content for the tabs. On a Duo,
+  the same bar runs vertically with upright icons on the right. It sits inside
+  the folded panel's corner and beside the unfolded panel on the map.
+- `RailLayer` positions the bar in window coordinates so the Duo's status
+  column cannot push it inward. When the bottom sheet collapses, the bar
+  slides below the screen. It stays mounted at full opacity and follows
+  the sheet back up, reaching its resting position before medium height.
+- The map has Profile and Locate in the upper right. On standard phones
+  the controls stop receiving touches as the sheet covers them. Bug reports
+  are available in Settings.
+- The risk page sets the panel heights for every page. The summary ends above
+  the horizontal tabs or level with the bottom of the vertical bar.
 - The panel's backdrop is one solid colour at every height, a very dark gray in dark mode and an
   off-white in light mode, so it never shifts as the panel moves over the map. The system sheet's
   own response to touch is turned off (`PanelSheetGlass`): its glass would brighten under your
@@ -267,7 +309,7 @@ python3 ios/Tools/build_risk_snapshot.py
 | --- | --- |
 | `CurbWatch/Model` | Data loading (`CityRiskMap`), risk math (`RiskEngine`), GPS-to-block matching (`BlockMatcher`), location (`LocationService`), parking session and reminders (`Parking`), screen state (`RiskModel`) |
 | `CurbWatch/Model/Vehicles` | Saved vehicles (`VehicleStore`, `VehicleRecords`), the authenticated ticket history client (`AccountTicketHistory`, `PortalParser`), placing tickets on streets (`TicketLocator`), the scanner's plate filter (`PlateCandidates`) |
-| `CurbWatch/Views` | The screen (`RiskHomeView`), the panel's state (`PanelModel`), its pages (`RiskPanel`, `StreetSearch`, `ParkedPage`) and rail (`PanelRail`), shared panel pieces (`PanelComponents`), dial, hourly chart, map |
+| `CurbWatch/Views` | The screen (`RiskHomeView`), the panel's state (`PanelModel`), its pages (`RiskPanel`, `StreetSearch`, `ParkedPage`, `DiscoverPage`) and rail (`PanelRail`), shared panel pieces (`PanelComponents`), dial, hourly chart, map |
 | `CurbWatch/Views/Splash` | The launch splash: the mark's outlines and colours (`CurbWatchMark`), the animation (`LaunchSplashView`), its window (`LaunchSplash`) |
 | `CurbWatch/Views/Vehicles` | The Vehicles pages (list, vehicle, ticket, Add a Vehicle, scanner), the plate card and shared rows |
 | `CurbWatchTests` | Swift Testing tests for the risk math, matching, parking reminders, the ticket site client (against a stub, never the network), saved vehicles, ticket placement and the plate filter |
@@ -286,8 +328,22 @@ the space above it without updating the camera on every drag frame.
 
 Xcode runs `Tools/build_street_index.py` using Python 3 from the project checkout. It reads
 the Syracuse snapshot and the compressed NYC, DC and Montgomery County snapshots under `../backend/seeds`.
-Keep those files in the checkout. The build creates a read-only SQLite spatial index in the
-app bundle (about 43 MB uncompressed). Rebuild after updating the snapshots.
+Keep those files in the checkout. Rebuild after updating the snapshots. The read-only
+SQLite directory includes all street names and the Syracuse map. Normal development
+builds include compressed data for every city (about 14 MB total).
+
+The TestFlight uploader checks the [map host](../backend/README.md#street-map-files)
+before archiving. If the catalog and a sample file are available and the revision
+matches the local snapshots, the index is about 1.7 MB. Otherwise the app keeps
+all four areas offline. To exercise the smaller build locally, publish a matching
+catalog on the configured API host and pass its revision as `CW_HOSTED_MAP_REVISION`
+to xcodebuild.
+
+For NYC, DC and Montgomery County, the smaller build retrieves just the tiles needed for the current
+viewport, an opened street, a nearby block, or a saved parking spot. Visited areas
+work offline while cached. The app verifies each decompressed tile against its
+bundled SHA-256 and length. Unavailable data leaves gaps in the overlay. Public
+map files use up to 48 MB of purgeable disk cache and a 24 MB memory cache target.
 
 `StreetRenderer` draws a single MapKit overlay. For each requested tile, `StreetIndex` looks up
 intersecting block bounds and reads geometry and hourly activity masks. Drawing is batched by
@@ -301,8 +357,7 @@ The JSON snapshot is platform-neutral: Android can bundle the same file. The par
 `BlockMatcher.swift`, plus `riskRise` and `ParkingReminders` in `Parking.swift` for the Parked
 page. The tests in `CurbWatchTests` describe the expected behaviour. For the panel, Material 3's
 `BottomSheetScaffold` with three anchored heights plays the same role as the sheet here, and a
-`NavigationRail`-style column pinned to the screen's bottom-trailing corner, above the sheet,
-plays the rail.
+`NavigationBar` along the bottom or `NavigationRail` on a foldable carries the five tabs.
 
 For the splash, `CurbWatchMark.swift` holds the SVG path data and the circle the light follows
 (centre 512, 512, radius 325 in the icon's 1024-unit space; the wheel at 53.1°, the W's tips at
@@ -312,7 +367,7 @@ and a Compose `Canvas` with `Path.addPath`, `PathMeasure` for the trimmed reveal
 
 ## Sentry monitoring
 
-Tap the bug icon below the profile icon on the map, or choose **Report a bug**
+Open Settings from the profile icon and choose **Report a bug**
 in Settings, to send a description through Sentry Feedback. Sending a report includes
 the signed-in account’s ID, first and last names and sign-in email when available.
 The feedback name and contact email let support follow up without asking for those

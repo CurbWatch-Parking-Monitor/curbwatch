@@ -240,6 +240,78 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         #expect(try vault.load() == nil)
     }
 
+    private func restoredSession() async -> AccountSession {
+        let vault = MemoryVault()
+        vault.value = sampleGrant
+        let session = AccountSession(api: AccountAPI { request in
+            reply(request, 200, #"{"id":8,"first_name":"Alex","last_name":"Example","email":"alex@example.org"}"#)
+        }, vault: vault)
+        await session.resume()
+        return session
+    }
+
+    @Test func openingRecoversFromBriefConnectivityFailures() async throws {
+        let session = await restoredSession()
+        var requests = 0
+        var delays: [Duration] = []
+        let snapshot = try await session.snapshot(initial: true, fetch: {
+            requests += 1
+            if requests == 1 { throw URLError(.networkConnectionLost) }
+            if requests == 2 { throw MobileAPI.Failure(503, Data()) }
+            return AccountStorage(cars: [], profile: DriverPreferences(name: "Alex"),
+                                  current: nil, pushRegistered: nil)
+        }, pause: { delays.append($0) })
+        #expect(requests == 3)
+        #expect(delays == [.milliseconds(400), .milliseconds(1200)])
+        #expect(snapshot.profile.name == "Alex")
+        #expect(session.signedIn)
+    }
+
+    @Test func accountReadsStopAfterBoundedRetriesAndDoNotRetryThrottling() async {
+        let session = await restoredSession()
+        for (initial, status, expected) in [(true, 502, 3), (false, 502, 1), (true, 429, 1), (true, 400, 1)] {
+            var requests = 0
+            do {
+                _ = try await session.snapshot(initial: initial, fetch: {
+                    requests += 1
+                    throw MobileAPI.Failure(status, Data())
+                }, pause: { _ in })
+                Issue.record("Unexpected account data")
+            } catch {
+                #expect((error as? MobileAPI.Failure)?.status == status)
+            }
+            #expect(requests == expected)
+            #expect(session.signedIn)
+        }
+    }
+
+    @Test func openingNeverRetriesRevokedCredentials() async {
+        let session = await restoredSession()
+        do {
+            _ = try await session.snapshot(initial: true, fetch: {
+                throw MobileAPI.Failure(401, Data())
+            }, pause: { _ in Issue.record("Revoked session retried") })
+            Issue.record("Unexpected account data")
+        } catch {
+            #expect(!session.signedIn)
+        }
+    }
+
+    @Test func signingOutDuringBackoffStopsThePendingAccountRead() async {
+        let session = await restoredSession()
+        var requests = 0
+        do {
+            _ = try await session.snapshot(initial: true, fetch: {
+                requests += 1
+                throw URLError(.notConnectedToInternet)
+            }, pause: { _ in await session.signOut() })
+            Issue.record("Unexpected account data")
+        } catch {
+            #expect(error is CancellationError)
+        }
+        #expect(requests == 1)
+    }
+
     @Test func revokedSessionIsCleared() async {
         let vault = MemoryVault()
         vault.value = sampleGrant

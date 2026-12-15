@@ -64,6 +64,17 @@ The web overview shares a complete city layer only after a second request within
 
 The [public API and MCP guide](DEVELOPERS.md) covers web-only access management, the developer OpenAPI contract, plan limits, reverse proxy routes and webhooks.
 
+## Street map files
+
+Compose init generates public NYC, DC and Montgomery County street tiles from the same snapshots as
+the iOS app. WhiteNoise serves the shared `street-tiles` volume read-only. Forward
+`/maps/v1/` on the API origin to Django, including the catalog and `.cwmap` files.
+Check `curl -fsS http://127.0.0.1:8086/maps/v1/catalog.json` after deploying.
+Keep that volume across upgrades. Installed apps use the older files by hash,
+so rebuilding only the latest catalog after losing the volume can leave gaps.
+Restore the volume from backup or republish each supported version's seeds and
+builder in chronological order. The current catalog is published last.
+
 ## Friends
 
 Apply migrations `0017_friends`, `0018_social` and `0019_social_push` before starting the updated API and workers. The Compose init service handles migrations. Friends works with the existing app sessions and queues. No activation step is required. Use the same release for API, scheduler, checks and delivery workers. The checks worker records coverage from successful lookups, the hourly social task checks milestones, and normal dispatch expires invitations and buddy timers.
@@ -242,7 +253,7 @@ docker compose exec api python manage.py leaderboard us-dc-washington least-tick
 | `month` | Thirty days through that date, inclusive |
 | `all` | All dated records currently in the municipal feed, including newer partial days |
 
-Always display the dates alongside results. The latest complete day can be weeks behind today. Count each dated municipal ticket once per city regardless of its outcome or how many accounts monitor the plate. Withdrawals leave the rankings. A badge number takes precedence over an officer ID. The identifier type is part of the grouping key. Missing identifiers are skipped. These rankings stay internal to the database and management command.
+Always display the dates alongside results. The latest complete day can be weeks behind today. Count each dated municipal ticket once per city regardless of its outcome or how many accounts monitor the plate. Withdrawals leave the rankings. A badge number takes precedence over an officer ID. The identifier type is part of the grouping key. Missing identifiers are skipped. Issuer rankings stay internal to the database and management command. The public [weekly street rankings](API.md) at `GET /api/v1/streets/leaderboards/` expose only dates, city and street labels, counts and ties. Run the normal city sync to populate the boards before testing Discover.
 
 Street counts combine blocks using the printed street name and the current city street list. NYC preserves boroughs and DC requires a quadrant. Unmatched or ambiguous names are excluded. Street counts can differ from the map, which also requires block placement and a usable time. A previously active street on the current map can show zero for a shorter period. If no streets match for that city and period, the board is empty. Use **most ticketed** and **least ticketed** for these counts. The archive does not measure parking volume, legal spaces or time parked.
 

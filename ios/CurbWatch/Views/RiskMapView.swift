@@ -14,10 +14,13 @@ struct RiskMapView: UIViewRepresentable {
     let camera: CameraRequest
     var insets = EdgeInsets()
     let appearance: MapAppearance
+    var keepSelectionVisible = true
     var street: StreetEntry?
+    var preview: StreetPreview?
     var ticket: TicketPlace?
     var car: CLLocationCoordinate2D?
     var onCarTap: () -> Void = {}
+    var onMapUnavailable: (Bool) -> Void = { _ in }
     var onCameraChange: (MapCamera) -> Void = { _ in }
     let onTap: (CLLocationCoordinate2D) -> Void
 
@@ -26,6 +29,7 @@ struct RiskMapView: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
+        map.showsCompass = false
         map.insetsLayoutMarginsFromSafeArea = false
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
         tap.delegate = context.coordinator
@@ -43,7 +47,8 @@ struct RiskMapView: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.view = self
         let margins = UIEdgeInsets(top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing)
-        if map.layoutMargins != margins { map.layoutMargins = margins }
+        coordinator.updateMargins(margins, on: map, reduceMotion: context.environment.accessibilityReduceMotion,
+                                  newCamera: coordinator.request != camera.id)
         map.showsUserLocation = model.location.authorization == .allowed
         coordinator.updateStreets(map)
         coordinator.updateSelection(map)
@@ -64,6 +69,9 @@ struct RiskMapView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
+        coordinator.marginTask?.cancel()
+        coordinator.tileTask?.cancel()
+        coordinator.tapTask?.cancel()
         map.delegate = nil
     }
 
@@ -72,15 +80,71 @@ struct RiskMapView: UIViewRepresentable {
         var request: UUID?
         private var streets: StreetLayer?
         private var revision: Int?
+        private var configuredStyle: Bool?
         private var highlights: [Highlight] = []
         private var pins: [Pin] = []
         private var selection: Selection?
 
         init(_ view: RiskMapView) { self.view = view }
 
+        private var targetMargins: UIEdgeInsets?
+        var tileTask: Task<Void, Never>?
+        var tapTask: Task<Void, Never>?
+        var marginTask: Task<Void, Never>?
+
+        // Moving the logo margins alone doesn't move the camera. Ease the current
+        // framing into the space above the bottom sheet, preserving zoom and bearing.
+        func updateMargins(_ target: UIEdgeInsets, on map: MKMapView, reduceMotion: Bool, newCamera: Bool = false) {
+            if newCamera { tapTask?.cancel(); finishMargins(on: map) }
+            guard targetMargins != target else { return }
+            marginTask?.cancel()
+            let start = map.layoutMargins
+            defer { targetMargins = target }
+            guard !newCamera, targetMargins != nil, start.top == target.top,
+                  start.left == 0, target.left == 0, start.right == target.right,
+                  abs(target.bottom - start.bottom) > 60 else {
+                map.layoutMargins = target
+                return
+            }
+            let camera = map.camera
+            let origin = MKMapPoint(camera.centerCoordinate)
+            var destination = origin
+            if target.bottom > start.bottom, view.keepSelectionVisible,
+               let focus = view.model.searchedAddress?.coordinate ?? view.model.focusedBlock?.center,
+               map.bounds.inset(by: start).contains(map.convert(focus, toPointTo: map)) {
+                destination = MKMapPoint(focus)
+            }
+            marginTask = Task { @MainActor [weak map] in
+                let began = CACurrentMediaTime()
+                while !Task.isCancelled, let map {
+                    let fraction = reduceMotion ? 1 : min(1, (CACurrentMediaTime() - began) / 0.23)
+                    let progress = 1 - pow(1 - fraction, 3)
+                    var frame = target
+                    frame.bottom = start.bottom + (target.bottom - start.bottom) * progress
+                    map.layoutMargins = fraction == 1 ? target : frame
+                    map.layoutIfNeeded()
+                    let point = MKMapPoint(x: origin.x + (destination.x - origin.x) * progress,
+                                           y: origin.y + (destination.y - origin.y) * progress)
+                    let next = MKMapCamera(lookingAtCenter: point.coordinate,
+                                           fromDistance: camera.centerCoordinateDistance,
+                                           pitch: camera.pitch, heading: camera.heading)
+                    map.setCamera(next, animated: false)
+                    if fraction == 1 { break }
+                    try? await Task.sleep(for: .milliseconds(12))
+                }
+            }
+        }
+
+        private func finishMargins(on map: MKMapView) {
+            marginTask?.cancel()
+            marginTask = nil
+            if let targetMargins, map.layoutMargins != targetMargins { map.layoutMargins = targetMargins }
+        }
+
         func updateStreets(_ map: MKMapView) {
             let custom = view.appearance == .curbWatch
-            if streets?.custom != custom {
+            if configuredStyle != custom {
+                configuredStyle = custom
                 let configuration = MKStandardMapConfiguration(
                     elevationStyle: .flat, emphasisStyle: custom ? .default : .muted)
                 configuration.pointOfInterestFilter = custom
@@ -88,23 +152,60 @@ struct RiskMapView: UIViewRepresentable {
                     : .excludingAll
                 map.preferredConfiguration = configuration
             }
+            guard let area = StreetIndex.Coverage.visible(in: map.visibleMapRect) else {
+                if let streets {
+                    map.removeOverlay(streets)
+                    self.streets = nil
+                    requestVisibleTiles(map)
+                }
+                return
+            }
             let model = view.model
             let window = model.stayWindow ?? CityClock(timeZone: TimeZone(identifier: "America/New_York")!)
                 .window(startingAt: model.now, hours: model.stayHours)
-            guard streets?.window != window || streets?.custom != custom || revision != model.mapRevision else { return }
+            guard streets?.area.code != area.code || streets?.window != window || streets?.custom != custom || revision != model.mapRevision else { return }
             revision = model.mapRevision
             if let streets { map.removeOverlay(streets) }
             var overrides: [String: Int] = [:]
-            if model.online, let city = model.locationMap {
+            if model.online, model.ticketCity == area.code, let city = model.locationMap {
                 for block in city.blocks {
                     if let key = block.key {
                         overrides[key] = city.activity(for: block, in: window)?.level.rawValue ?? -1
                     }
                 }
             }
-            let layer = StreetLayer(window: window, custom: custom, overrides: overrides)
+            let layer = StreetLayer(area: area, window: window, custom: custom, overrides: overrides)
             streets = layer
             map.insertOverlay(layer, at: 0, level: .aboveRoads)
+            requestVisibleTiles(map)
+        }
+
+        // A brief debounce avoids downloading the cities passed during a flyover.
+        // Refresh only the current renderer, including when a previous pan filled
+        // the cache after MapKit had already painted a blank rectangle.
+        private func requestVisibleTiles(_ map: MKMapView) {
+            tileTask?.cancel()
+            tileTask = Task { @MainActor [weak self, weak map, weak layer = streets] in
+                guard !Task.isCancelled else { return }
+                self?.view.onMapUnavailable(false)
+                guard let layer, !layer.area.bundled else { return }
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled, let rect = map?.visibleMapRect else { return }
+                var lastPaint = CACurrentMediaTime()
+                do {
+                    try await StreetDownloads.shared.prepare(code: layer.area.code, rect: rect) {
+                        guard !Task.isCancelled, self?.streets === layer,
+                              CACurrentMediaTime() - lastPaint > 0.35 else { return }
+                        map?.renderer(for: layer)?.setNeedsDisplay(rect)
+                        lastPaint = CACurrentMediaTime()
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.view.onMapUnavailable(true)
+                }
+                guard !Task.isCancelled, self?.streets === layer else { return }
+                map?.renderer(for: layer)?.setNeedsDisplay(rect)
+            }
         }
 
         private struct Selection: Equatable {
@@ -112,6 +213,7 @@ struct RiskMapView: UIViewRepresentable {
             let focused: StreetBlock?
             let level: RiskLevel?
             let street: StreetEntry?
+            let address: SearchAddress?
             let ticket: TicketPlace?
             let car: CGPoint?
             let parked: StreetBlock?
@@ -126,7 +228,7 @@ struct RiskMapView: UIViewRepresentable {
             let custom = view.appearance == .curbWatch
             let close = map.region.span.longitudeDelta < 0.024
             let next = Selection(revision: model.mapRevision, focused: block, level: block.flatMap { model.risk(for: $0)?.level },
-                                 street: view.street, ticket: view.ticket, car: view.car.map { CGPoint(x: $0.longitude, y: $0.latitude) },
+                                 street: view.street, address: model.searchedAddress, ticket: view.ticket, car: view.car.map { CGPoint(x: $0.longitude, y: $0.latitude) },
                                  parked: model.parkedBlock, window: model.stayWindow, custom: custom, close: close)
             guard selection != next else { return }
             selection = next
@@ -136,23 +238,26 @@ struct RiskMapView: UIViewRepresentable {
             highlights = []
             if let car = view.car { pins.append(Pin(car, .car)) }
             if let pin = view.ticket?.pin { pins.append(Pin(pin, .ticket)) }
-            if custom, close, view.street == nil, view.ticket == nil, let block, block != next.parked {
+            if view.street == nil, view.ticket == nil, let address = next.address {
+                pins.append(Pin(address.coordinate, .address(address.title)))
+            } else if custom, close, view.street == nil, view.ticket == nil, let block, block != next.parked {
                 // Keep the borough in the panel and the street name on the small sign.
                 let label = block.streetName.components(separatedBy: " · ")[0]
                 pins.append(Pin(block.center, .sign(label, block.number)))
             }
             map.addAnnotations(pins)
-            guard let city = model.city else { return }
+            guard let city = model.city ?? view.preview?.map else { return }
             func draw(_ ids: [Int], width: CGFloat, color: UIColor? = nil, dashed: Bool = false, source: CityRiskMap? = nil) {
                 let city = source ?? city
                 let blocks = ids.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil }
-                let groups = Dictionary(grouping: blocks) { color ?? UIColor(model.risk(for: $0)?.level.color ?? .gray) }
+                let window = CityClock(timeZone: city.timeZone).window(startingAt: model.now, hours: model.stayHours)
+                let groups = Dictionary(grouping: blocks) { color ?? UIColor(city.activity(for: $0, in: window)?.level.color ?? .gray) }
                 for (tint, group) in groups {
                     let lines = group.flatMap(\.lines).map { MKPolyline(coordinates: $0, count: $0.count) }
                     highlights.append(Highlight(lines, color: tint, width: width, dashed: dashed))
                 }
             }
-            if let street = view.street { draw(street.blockIDs, width: 7) }
+            if let street = view.street { draw(street.blockIDs, width: 7, source: view.preview?.map) }
             if let block {
                 draw([block.id], width: 15, color: .white)
                 if custom { draw([block.id], width: 12, color: UIColor(red: 0.04, green: 0.16, blue: 0.21, alpha: 1)) }
@@ -179,6 +284,9 @@ struct RiskMapView: UIViewRepresentable {
         }
 
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
+            if streets?.area.code != StreetIndex.Coverage.visible(in: map.visibleMapRect)?.code {
+                updateStreets(map)
+            }
             let current = map.camera
             let camera = MapCamera(centerCoordinate: current.centerCoordinate, distance: current.centerCoordinateDistance,
                                    heading: current.heading, pitch: current.pitch)
@@ -188,6 +296,7 @@ struct RiskMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, regionDidChangeAnimated animated: Bool) {
             updateSelection(map)
             mapViewDidChangeVisibleRegion(map)
+            if streets?.area.bundled == false { requestVisibleTiles(map) }
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
@@ -197,6 +306,13 @@ struct RiskMapView: UIViewRepresentable {
                 switch pin.kind {
                 case .car: CarMarker().accessibilityLabel("Your car")
                 case .ticket: TicketMarker()
+                case .address(let title):
+                    Image(systemName: "mappin.circle.fill")
+                        .font(.system(size: 34))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
+                        .shadow(radius: 2)
+                        .accessibilityLabel(Text(verbatim: title))
                 case let .sign(name, number): BlockSign(name: name, number: number).fixedSize()
                 }
             }.margins(.all, 0).makeContentView()
@@ -221,6 +337,7 @@ struct RiskMapView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if let map = gestureRecognizer.view as? MKMapView { finishMargins(on: map) }
             var target = touch.view
             while let current = target {
                 if current is MKAnnotationView || current is UIControl { return false }
@@ -231,13 +348,19 @@ struct RiskMapView: UIViewRepresentable {
 
         @objc func tap(_ sender: UITapGestureRecognizer) {
             guard let map = sender.view as? MKMapView else { return }
-            view.onTap(map.convert(sender.location(in: map), toCoordinateFrom: map))
+            let coordinate = map.convert(sender.location(in: map), toCoordinateFrom: map)
+            tapTask?.cancel()
+            tapTask = Task { @MainActor [weak self] in
+                try? await StreetDownloads.shared.prepare(around: coordinate, radius: 40)
+                guard !Task.isCancelled else { return }
+                self?.view.onTap(coordinate)
+            }
         }
     }
 }
 
 private final class Pin: NSObject, MKAnnotation {
-    enum Kind { case car, ticket, sign(String, Int) }
+    enum Kind { case car, ticket, address(String), sign(String, Int) }
     let coordinate: CLLocationCoordinate2D
     let kind: Kind
     init(_ coordinate: CLLocationCoordinate2D, _ kind: Kind) {

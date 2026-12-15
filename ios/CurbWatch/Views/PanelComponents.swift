@@ -24,6 +24,7 @@ enum PanelMetrics {
 extension EnvironmentValues {
     /// Width of the rail along the panel's trailing edge, or zero when it has none.
     @Entry var panelRailWidth: CGFloat = 0
+    @Entry var bottomTabInset: CGFloat = 0
     /// True while the panel is collapsed to its header.
     @Entry var isPanelCollapsed = false
     /// The shared capsule height for pages with shorter headers than the street page.
@@ -81,6 +82,7 @@ struct PanelPage<Header: View, Content: View>: View {
     @ViewBuilder var content: Content
 
     @Environment(\.panelRailWidth) private var railWidth
+    @Environment(\.bottomTabInset) private var bottomTabInset
     @Environment(\.isPanelCollapsed) private var isCollapsed
     @Environment(\.isPanelFull) private var isFull
     @Environment(\.colorScheme) private var scheme
@@ -114,7 +116,7 @@ struct PanelPage<Header: View, Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, PanelMetrics.inset + collapsedInset)
                 .padding(.trailing, max(PanelMetrics.inset + trailingInset, obstruction.width + 10,
-                                        isFull && railWidth > 0 ? contentTrailing : 0))
+                                        !isCollapsed && railWidth > 0 ? contentTrailing : 0))
                 .padding(.vertical, headerVerticalInset)
                 .animation(.smooth(duration: 0.25), value: obstruction.width)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -166,6 +168,7 @@ struct PanelPage<Header: View, Content: View>: View {
             .visualEffect { content, proxy in
                 content.opacity(PanelMetrics.revealOpacity(proxy.size.height))
             }
+            .padding(.bottom, bottomTabInset)
         }
         // Keep secondary and tertiary text at its resting color even while the
         // system changes the sheet material during a quick drag.
@@ -316,8 +319,8 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Search streets", text: $text,
-                      prompt: Text("Search streets").foregroundStyle(Color.primary.opacity(0.65)))
+            TextField("Street or address", text: $text,
+                      prompt: Text("Street or address").foregroundStyle(Color.primary.opacity(0.65)))
                 .focused(isFocused)
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()

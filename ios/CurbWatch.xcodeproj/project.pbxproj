@@ -198,6 +198,7 @@
 /* Begin PBXShellScriptBuildPhase section */
 		5AE9E214FD2737470DCAE538 /* Index street activity */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);

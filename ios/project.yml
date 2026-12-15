@@ -24,6 +24,7 @@ targets:
       Release: Support/Monitoring.xcconfig
     preBuildScripts:
       - name: Index street activity
+        basedOnDependencyAnalysis: false
         showEnvVars: false
         inputFiles:
           - "$(SRCROOT)/Tools/build_street_index.py"

@@ -1,0 +1,10 @@
+<dl class="cw-bars">
+  {% for row in rows %}
+    <div data-key="{{ row.key }}">
+      <dt>{{ row.label }}</dt><dd>{{ row.value|floatformat:"0g" }}</dd>
+      <i class="cw-meter" style="--width: {{ row.width }}%" aria-hidden="true"></i>
+    </div>
+  {% empty %}
+    <div><dt>No groups meet the reporting threshold.</dt><dd></dd></div>
+  {% endfor %}
+</dl>

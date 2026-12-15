@@ -1,0 +1,44 @@
+{% if has_permission %}
+  <details class="cw-navigation" open>
+    <summary>{% include "admin/core/icon.html" with icon="menu" %} Navigation</summary>
+    <nav aria-label="Administration">
+      {% if navigation %}
+        <label class="cw-search">
+          {% include "admin/core/icon.html" with icon="search" %}
+          <input type="search" placeholder="Search navigation…" aria-label="Search navigation">
+        </label>
+      {% endif %}
+      {% url 'admin:index' as home %}
+      <a href="{{ home }}" class="cw-overview" {% if request.path == home %}aria-current="page"{% endif %}>
+        {% include "admin/core/icon.html" with icon="overview" %}Overview
+      </a>
+      {% if can_view_analytics %}
+        <a href="{{ home }}{% if event_chart %}?days={{ event_chart.days }}{% endif %}#event-analytics" class="cw-overview cw-event-link">
+          {% include "admin/core/icon.html" with icon="chart" %}Event analytics
+        </a>
+      {% endif %}
+      {% for name, links in navigation.items %}
+        <section>
+          <h2>{{ name }}</h2>
+          {% for link in links %}
+            <div class="cw-model">
+              {% if link.admin_url %}
+                <a href="{{ link.admin_url }}" {% if link.admin_url in request.path %}aria-current="page"{% endif %}>
+                  {% include "admin/core/icon.html" with icon=link.object_name|lower %}{{ link.name }}
+                </a>
+              {% else %}
+                <span>{% include "admin/core/icon.html" with icon=link.object_name|lower %}{{ link.name }}</span>
+              {% endif %}
+              {% if link.add_url %}
+                <a class="cw-add" href="{{ link.add_url }}" aria-label="Add {{ link.singular }}" title="Add {{ link.singular }}">
+                  {% include "admin/core/icon.html" with icon="plus" %}
+                </a>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </section>
+      {% endfor %}
+      <p role="status" hidden>No matching sections</p>
+    </nav>
+  </details>
+{% endif %}

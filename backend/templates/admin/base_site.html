@@ -1,0 +1,55 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title }}{% endblock %}
+
+{% block responsive %}
+  {{ block.super }}
+  <link rel="icon" href="{% static 'admin/curbwatch/logo.svg' %}">
+  <link rel="stylesheet" href="{% static 'admin/curbwatch/admin.css' %}">
+  <script src="{% static 'admin/curbwatch/admin.js' %}" defer></script>
+{% endblock %}
+
+{% block branding %}
+  <a class="cw-brand" href="{% url 'admin:index' %}">
+    <img src="{% static 'admin/curbwatch/logo.svg' %}" alt="" width="52" height="52">
+    CurbWatch <span>Admin</span>
+  </a>
+  {% if not has_permission %}{% include "admin/color_theme_toggle.html" %}{% endif %}
+{% endblock %}
+
+{% block usertools %}
+  {% if has_permission %}
+    <div class="cw-tools">
+      <a class="cw-docs" href="{% url 'staff-api-docs' %}" aria-label="Private API reference">
+        {% include "admin/core/icon.html" with icon="book" %}<span>Private API reference</span>
+      </a>
+      {% include "admin/color_theme_toggle.html" %}
+      <details class="cw-account">
+        <summary aria-label="Account menu for {{ user.get_full_name }}">
+          <span class="cw-initials">{{ user.first_name|first|upper }}{{ user.last_name|first|upper }}</span>
+          <span class="cw-name">{{ user.get_full_name }}</span>
+          {% include "admin/core/icon.html" with icon="chevron" %}
+        </summary>
+        <div>
+          {% if site_url %}<a href="{{ site_url }}">View site</a>{% endif %}
+          {% if user.has_usable_password %}<a href="{% url 'admin:password_change' %}">Change password</a>{% endif %}
+          <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+            {% csrf_token %}<button type="submit">Log out</button>
+          </form>
+        </div>
+      </details>
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block nav-sidebar %}{% include "admin/core/navigation.html" %}{% endblock %}
+
+{% block content_title %}
+  {% if cl and not is_popup %}
+    <h1>{{ opts.verbose_name_plural|capfirst }}</h1>
+    {% if cl.has_filters %}<a href="#changelist-filter" class="cw-filter-link">Jump to filters</a>{% endif %}
+  {% else %}
+    {{ block.super }}
+  {% endif %}
+{% endblock %}

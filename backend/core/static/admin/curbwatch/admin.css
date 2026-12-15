@@ -1,0 +1,323 @@
+@font-face {
+    font-family: Inter;
+    src: url(inter.woff2) format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+/* Use Django's theme selection for the entire admin, including native widgets. */
+html:root {
+    --font-family-primary: Inter, system-ui, sans-serif;
+    --page: light-dark(#f4f7fc, #0c0e13);
+    --body-bg: light-dark(#fff, #191d26);
+    --body-fg: light-dark(#101521, #f5f6fa);
+    --body-loud-color: light-dark(#080e20, #fff);
+    --body-medium-color: light-dark(#38445a, #cfdaee);
+    --body-quiet-color: light-dark(#546179, #b1bdd1);
+    --hairline-color: light-dark(#dfe6f0, #303849);
+    --border-color: light-dark(#cbd5e4, #495468);
+    --darkened-bg: light-dark(#f7f9fc, #1e2531);
+    --selected-bg: light-dark(#eaf1ff, #263449);
+    --selected-row: light-dark(#e1edff, #203862);
+    --link-fg: light-dark(#1459da, #93bbff);
+    --link-hover-color: light-dark(#1047aa, #b3d0ff);
+    --link-selected-fg: var(--link-fg);
+    --header-bg: var(--body-bg);
+    --header-color: var(--body-fg);
+    --header-link-color: var(--body-fg);
+    --breadcrumbs-bg: var(--body-bg);
+    --breadcrumbs-fg: var(--body-quiet-color);
+    --breadcrumbs-link-fg: var(--link-fg);
+    --primary: #2066f5;
+    --secondary: #175bcd;
+    --button-bg: #35537f;
+    --button-hover-bg: #263f68;
+    --default-button-bg: var(--primary);
+    --default-button-hover-bg: #114ecb;
+    --object-tools-bg: var(--primary);
+    --object-tools-hover-bg: var(--default-button-hover-bg);
+    --radius: 15px;
+    --shadow: 0 1px 3px #10285a06;
+    --gutter: clamp(20px, 2.2vw, 40px);
+}
+
+body { background: var(--page); letter-spacing: -.015em; }
+#container { min-width: 0; }
+.main > .content { min-width: 0; }
+.cw-filter-link { display: none; }
+#content { padding: 28px var(--gutter); overflow-wrap: anywhere; }
+#content > h1 {
+    font-size: clamp(25px, 2.2vw, 34px);
+    color: var(--body-loud-color);
+    letter-spacing: -.045em;
+    font-weight: 760;
+    margin: 0 0 20px;
+}
+#content > h2 { font-weight: 500; color: var(--body-quiet-color); }
+:focus-visible { outline: 3px solid var(--link-fg); outline-offset: 2px; }
+summary { cursor: pointer; }
+.cw-icon {
+    width: 21px;
+    height: 21px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.7;
+}
+
+/* Shared header and account menu. */
+#header {
+    flex-flow: row nowrap;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 24px;
+    border-bottom: 1px solid var(--hairline-color);
+    box-shadow: 0 2px 6px #10285a08;
+}
+#branding, .cw-brand, .cw-tools, .cw-docs, .cw-account summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.cw-brand { font-size: 27px; letter-spacing: -.05em; font-weight: 780; }
+.cw-brand span { font-size: .8em; font-weight: 410; letter-spacing: -.03em; color: var(--body-quiet-color); }
+.cw-tools { gap: 26px; font-size: 17px; font-weight: 500; }
+.cw-docs { padding-right: 26px; border-right: 1px solid var(--border-color); min-height: 30px; }
+#header .theme-toggle { margin: 0; padding: 6px; border-radius: 50%; }
+#header .theme-toggle:hover, .cw-account > div > a:hover, #logout-form button:hover { background: var(--selected-bg); }
+.cw-account { position: relative; }
+.cw-account summary, .cw-navigation summary { list-style: none; }
+:is(.cw-account, .cw-navigation) summary::-webkit-details-marker { display: none; }
+.cw-account .cw-icon { transform: rotate(90deg); }
+.cw-account[open] .cw-icon { transform: rotate(-90deg); }
+.cw-name { max-width: 23vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cw-initials {
+    border-radius: 50%;
+    background: var(--selected-row);
+    color: var(--link-fg);
+    font-weight: 670;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+}
+.cw-account > div {
+    position: absolute;
+    z-index: 50;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 195px;
+    background: var(--body-bg);
+    border: 1px solid var(--hairline-color);
+    padding: 6px;
+    border-radius: 12px;
+    box-shadow: 0 8px 32px #10285a21;
+}
+.cw-account > div > a, #logout-form button {
+    display: block;
+    padding: 12px;
+    border: 0;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    text-transform: none;
+    letter-spacing: inherit;
+    font: 500 15px var(--font-family-primary);
+    border-radius: 8px;
+}
+#logout-form button:hover { margin: 0; }
+div.breadcrumbs { padding: 12px 24px; border-bottom: 1px solid var(--hairline-color); overflow-wrap: anywhere; }
+
+/* Model navigation */
+.cw-navigation {
+    flex: 0 0 clamp(232px, 17.2vw, 275px);
+    background: var(--body-bg);
+    border-right: 1px solid var(--hairline-color);
+    font-size: clamp(14px, 1.04vw, 16px);
+    font-weight: 480;
+}
+.cw-navigation summary { display: none; }
+@media (min-width: 961px) {
+    /* Let the sticky navigation follow the entire overview past the charts. */
+    .cw-navigation::details-content { height: 100%; }
+}
+.cw-navigation nav {
+    position: sticky;
+    top: 0;
+    box-sizing: border-box;
+    max-height: 100vh;
+    overflow: auto;
+    padding: 22px 12px;
+    scrollbar-width: thin;
+}
+.cw-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 4px 18px;
+    padding: 0 12px;
+    background: var(--darkened-bg);
+    border: 1px solid var(--hairline-color);
+    border-radius: 9px;
+}
+.cw-search:focus-within { border-color: var(--primary); }
+.cw-search input[type=search] {
+    height: 40px;
+    width: 100%;
+    min-width: 0;
+    font: 400 14px var(--font-family-primary);
+    background: none;
+    color: var(--body-fg);
+    border: none;
+    padding: 0;
+    margin: 0;
+}
+.cw-search input::placeholder { color: var(--body-quiet-color); }
+.cw-navigation section { padding: 16px 0 10px; }
+.cw-navigation section + section { border-top: 1px solid var(--hairline-color); }
+.cw-navigation h2 {
+    margin: 0 12px 7px;
+    font-size: .81em;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: .055em;
+    color: var(--body-medium-color);
+}
+.cw-model:not([hidden]) { display: flex; align-items: center; }
+.cw-navigation a, .cw-model > span {
+    color: var(--body-fg);
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    border-radius: 8px;
+    min-height: 37px;
+}
+.cw-navigation a:first-child, .cw-model > span, .cw-overview { flex: 1; padding-left: 12px; }
+.cw-navigation .cw-icon { color: var(--body-medium-color); }
+.cw-navigation .cw-overview { min-height: 43px; margin-bottom: 10px; }
+.cw-navigation .cw-event-link[hidden] { display: none; }
+.cw-add { justify-content: center; width: 32px; }
+.cw-add .cw-icon { width: 18px; }
+.cw-navigation a:hover { background: var(--darkened-bg); }
+.cw-navigation a[aria-current] { background: var(--selected-row); font-weight: 600; }
+.cw-navigation :is(a[aria-current], a:hover, a[aria-current] .cw-icon, a:hover .cw-icon) { color: var(--link-fg); }
+.cw-navigation [role=status] { padding: 12px; }
+
+/* Lists, filters and record forms retain Django's native actions and widgets. */
+.module, #changelist .changelist-form-container, #changelist-filter, .submit-row {
+    border: 1px solid var(--hairline-color);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    background: var(--body-bg);
+    min-width: 0;
+}
+.module:not(fieldset, #changelist), #change-history { overflow-x: auto; }
+.module h2, .module caption, #changelist-filter h2 {
+    padding: 14px 16px;
+    border-radius: var(--radius) var(--radius) 0 0;
+    border-bottom: 1px solid var(--hairline-color);
+    background: var(--darkened-bg);
+    color: var(--body-fg);
+    font-size: 16px;
+    font-weight: 660;
+    letter-spacing: -.025em;
+    text-transform: none;
+}
+#changelist { border: 0; box-shadow: none; background: transparent; gap: 20px; }
+#changelist-filter { flex: 0 0 clamp(200px, 16vw, 245px); margin: 0; }
+#changelist-filter details summary { font-weight: 600; }
+#changelist-filter li a { padding: 4px 0; }
+#changelist-filter li.selected a, #changelist-filter li a:hover { color: var(--link-fg); }
+#changelist-filter li.selected { border-color: var(--primary); }
+#toolbar { border: 0; margin: 0; border-radius: var(--radius) var(--radius) 0 0; background: transparent; padding: 14px; }
+#toolbar #searchbar { padding: 8px; border-radius: 8px; max-width: min(62%, 35rem); }
+#toolbar form input[type=submit] {
+    box-shadow: none;
+    background: var(--primary);
+    color: white;
+    padding: 10px 14px;
+    font-weight: 600;
+    border: 0;
+    border-radius: 8px;
+}
+#toolbar form input[type=submit]:hover { background: var(--default-button-hover-bg); }
+#changelist-search img { margin-top: 8px; }
+#changelist .actions { background: transparent; box-sizing: border-box; padding: 10px 14px; }
+#changelist .results { border-radius: 10px; }
+#changelist .paginator { border-radius: 0 0 var(--radius) var(--radius); border: 0; padding: 16px; }
+thead th { font-size: 12px; font-weight: 620; letter-spacing: .02em; }
+thead th .text :is(span, a) { padding: 12px; }
+tbody :is(td, th) { padding: 12px; vertical-align: middle; font-size: 14px; overflow-wrap: normal; }
+tbody tr:hover { background: var(--selected-bg); }
+ul.object-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; float: none; }
+ul.object-tools:empty { margin: 0; }
+ul.object-tools li, ul.object-tools li + li { margin: 0; height: auto; }
+ul.object-tools a:is(:link, :visited), .button, input[type=submit], .submit-row a.deletelink {
+    font-weight: 560;
+    letter-spacing: 0;
+    text-transform: none;
+    font-size: 14px;
+    border-radius: 8px;
+}
+ul.object-tools a:is(:link, :visited) { padding-block: 9px; }
+.form-row { padding: 15px 16px; }
+.form-row :is(input, textarea, select) { box-sizing: border-box; max-width: 100%; border-radius: 7px; padding: 8px; }
+.form-row select:not([multiple]) { height: auto; min-height: 36px; }
+.aligned label + div.readonly { min-width: 0; overflow-wrap: anywhere; }
+.form-row :is(input, textarea, select):focus { border-color: var(--primary); }
+.form-row .readonly { overflow-wrap: anywhere; }
+#content .submit-row { padding: 16px; }
+#content-main .record-links p { padding: 0 16px; }
+
+/* Login */
+body.login { background: var(--page); }
+.login #container {
+    width: min(430px, 94%);
+    min-width: 0;
+    margin: 12vh auto 0;
+    border-radius: 20px;
+    box-shadow: 0 12px 48px #162f630c;
+}
+.login #header { padding: 24px 0 18px; }
+.login #content { padding: 24px 30px; }
+.login #content .submit-row { padding: 16px 0 0; border: 0; box-shadow: none; }
+.login #login-form :is(#id_username, #id_password) { padding: 12px; }
+.login .submit-row input { width: 100%; background: var(--default-button-bg); }
+.login .submit-row input:hover { background: var(--default-button-hover-bg); }
+
+@media (max-width: 960px) {
+    #container > .main { flex-direction: column; }
+    .main > .content, .cw-navigation { flex: none; }
+    .cw-navigation { font-size: 16px; border: 0; border-bottom: 1px solid var(--hairline-color); }
+    .cw-navigation summary { display: flex; gap: 10px; padding: 12px 18px; align-items: center; }
+    .cw-navigation nav { max-height: none; padding-top: 4px; }
+    .cw-navigation a { min-height: 44px; }
+    .cw-add { width: 44px; }
+    #header { padding: 10px 16px; }
+    .cw-tools { gap: 12px; }
+    .cw-name, .cw-docs span { display: none; }
+    .cw-docs { padding: 6px; border: 0; }
+}
+@media (max-width: 767px) {
+    #changelist-filter { flex: auto; }
+    .cw-filter-link { display: inline-block; margin: 0 0 14px; font-weight: 550; }
+    .aligned .form-row > div { width: 100%; }
+    #content { padding: 18px 14px; }
+    div.breadcrumbs { padding: 10px 16px; font-size: 13px; }
+    .cw-brand { font-size: 21px; gap: 7px; }
+    .cw-brand img, .cw-initials { width: 36px; height: 36px; }
+    .cw-tools, .cw-account summary { gap: 5px; font-size: 14px; }
+    .cw-account summary .cw-icon { display: none; }
+    .cw-navigation input[type=search] { font-size: 16px; }
+    #changelist-search > div { flex-wrap: wrap; align-items: center; }
+    #changelist-search .quiet { flex-basis: 100%; }
+    #toolbar form #searchbar { max-width: none; min-width: 60px; }
+    #content-main form { flex-wrap: wrap; }
+    .form-row { padding: 12px; }
+}
+@media (max-width: 430px) {
+    .cw-brand span { display: none; }
+    .login .cw-brand span { display: inline; }
+}

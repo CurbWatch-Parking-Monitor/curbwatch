@@ -22,6 +22,7 @@ import {
 import { Icon } from "./icons";
 import { TicketStatus } from "./ticket-status";
 import { Developer } from "./developer";
+import { BugReport } from "./bug-report";
 import { settingsPages } from "./routes";
 import { states, licenseTypes, VehicleNotifications } from "./garage";
 import { City, SYR, DC, NYC, places, money } from "./risk.ts";
@@ -32,6 +33,7 @@ import { City, SYR, DC, NYC, places, money } from "./risk.ts";
     DatePipe,
     Icon,
     Developer,
+    BugReport,
     VehicleNotifications,
     TicketStatus,
   ],
@@ -49,7 +51,15 @@ export class Settings {
   @ViewChild("dialog") dialog!: ElementRef<HTMLDialogElement>;
   store = inject(Store);
   pages = settingsPages;
-  accounts = ["monitor", "inbox", "history", "profile", "developer", "plans"];
+  accounts = [
+    "monitor",
+    "inbox",
+    "history",
+    "profile",
+    "report",
+    "developer",
+    "plans",
+  ];
   names = places;
   locations = Object.entries(places);
   states = states;

@@ -361,16 +361,75 @@ async function checkMonitoring(browser, url) {
       },
     });
   });
-  await ctx.route(ingest + "/**", (route) =>
-    route.fulfill({
+  const reports = [];
+  await ctx.route(ingest + "/**", (route) => {
+    const request = route.request();
+    const feedback = request.postData()?.includes('"type":"feedback"');
+    if (feedback) reports.push(request);
+    return route.fulfill({
+      status: feedback && reports.length === 1 ? 503 : 200,
       headers: { "Access-Control-Allow-Origin": "*" },
       json: {},
-    }),
-  );
-  // Use a valid private consent link so the app handles the error after routing.
-  const nonce = "PRIVATE_ROUTE".padEnd(43, "x");
-  await page.goto(url + "/?code=PRIVATE_TOKEN#settings/developer/" + nonce);
+    });
+  });
+  await page.goto(url + "/#settings/report");
   await page.getByRole("heading", { name: "Log in" }).waitFor();
+  assert.equal(await page.locator("cw-bug-report").count(), 0);
+  await ctx.addCookies([{ url, name: "test-driver", value: "1" }]);
+  await page.goto(url + "/?code=PRIVATE_QUERY#risk");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Profile and settings" }).click();
+  await dialog.getByRole("button", { name: "Report a bug" }).click();
+  const description = dialog.getByLabel("What happened?");
+  const submit = dialog.getByRole("button", { name: "Send report" });
+  await submit.waitFor();
+  assert.ok(await submit.isDisabled());
+  await description.fill("PRIVATE_DRAFT");
+  await dialog.getByRole("button", { name: "Back to settings" }).click();
+  await dialog.getByRole("button", { name: "Close settings" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Report a bug" }).click();
+  assert.equal(await description.inputValue(), "");
+  // A report must never include private query or fragment parameters.
+  const nonce = "PRIVATE_ROUTE".padEnd(43, "x");
+  await page.evaluate((nonce) => {
+    history.replaceState(null, "", "/?code=PRIVATE_TOKEN#settings/developer/" + nonce);
+  }, nonce);
+  await description.fill("   ");
+  assert.ok(await submit.isDisabled());
+  await description.fill("🅿".repeat(4096));
+  assert.ok(await submit.isEnabled());
+  await description.fill("a".repeat(4097));
+  await dialog.getByText(/too long/).waitFor();
+  assert.ok(await submit.isDisabled());
+  const message = "Street search stopped responding.";
+  await description.fill(message);
+  assert.equal(reports.length, 0);
+  await submit.click();
+  await dialog.getByText(/Couldn’t send your report/).waitFor();
+  assert.equal(await description.inputValue(), message);
+  await submit.click();
+  await dialog.getByText(/Report sent/).waitFor();
+  assert.equal(reports.length, 2);
+  for (const report of reports) {
+    const headers = await report.allHeaders();
+    assert.equal(headers.cookie, undefined);
+    assert.equal(headers.referer, undefined);
+    const body = report.postData();
+    assert.doesNotMatch(body, /PRIVATE_|#settings|#risk/);
+    const [, item, event] = body.trim().split("\n").map(JSON.parse);
+    assert.equal(item.type, "feedback");
+    assert.deepEqual(event.contexts.feedback, {
+      message,
+      name: "Test Driver",
+      contact_email: email,
+      source: "api",
+    });
+    assert.deepEqual(event.user, { ...driver, id: "1", name: "Test Driver" });
+    assert.equal(event.request, undefined);
+    assert.equal(event.breadcrumbs, undefined);
+  }
+  // Automatic errors must still be anonymous after a signed-in report.
   const envelope = page.waitForRequest(
     (req) =>
       req.method() === "POST" &&
@@ -391,6 +450,7 @@ async function checkMonitoring(browser, url) {
   assert.equal(headers.referer, undefined);
   const body = request.postData();
   assert.doesNotMatch(body, /PRIVATE_|43\.049/);
+  assert.ok(!body.includes(email));
   const [, item, event] = body.trim().split("\n").map(JSON.parse);
   assert.equal(item.type, "event");
   assert.equal(event.environment, "development");
@@ -402,6 +462,8 @@ async function checkMonitoring(browser, url) {
   assert.equal(exception.type, "TypeError");
   assert.equal(exception.stacktrace.frames[0].filename, "/main-ABCD.js");
   assert.equal(exception.stacktrace.frames[0].lineno, 19);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "hidden" });
   await ctx.close();
 }
 
@@ -728,6 +790,15 @@ try {
     0,
   );
   await shot("settings");
+  if (!process.env.PWA_URL) {
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Report a bug" })
+      .click();
+    await page.locator('dialog a[href="mailto:hello@curbwatch.io"]').waitFor();
+    assert.equal(await button("Send report").count(), 0);
+    await click("Back to settings");
+  }
   await click("API & MCP");
   if (process.env.PWA_URL) {
     await see("Create an API key");

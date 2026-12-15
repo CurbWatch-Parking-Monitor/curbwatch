@@ -39,6 +39,14 @@
         <cw-icon [name]="store.profile.avatar || 'profile'" />
       }
     </button>
+    <button
+      class="avatar glass report-bug"
+      aria-label="Report a bug"
+      title="Report a bug"
+      (click)="configure('report')"
+    >
+      <cw-icon name="bug" />
+    </button>
     @if (stay && size === "peek") {
       <button class="timer glass" (click)="go('parked')">
         <cw-icon name="car" /> {{ timeLeft }} · {{ time(end(stay)) }}

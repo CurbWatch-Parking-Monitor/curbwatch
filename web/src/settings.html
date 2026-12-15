@@ -149,6 +149,9 @@
         </p>
       }
     }
+    @if (page === "report") {
+      <cw-bug-report (done)="close.emit()" />
+    }
     @if (page === "developer") {
       <cw-developer />
     }

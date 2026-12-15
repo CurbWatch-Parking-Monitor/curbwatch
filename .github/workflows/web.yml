@@ -3,11 +3,30 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['web/**', 'docs/analytics/events-v1.schema.json', 'backend/seeds/montgomery-county.json.gz', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
+    # Shared files come from web/scripts/assets.mjs and web/tests/.
+    paths: &inputs
+      - 'docs/analytics/events-v1.schema.json'
+      - 'web/**'
+      - '!web/README.md'
+      - '!web/tests/**/*.md'
+      - '.github/workflows/web.yml'
+      - 'backend/seeds/montgomery-county.json.gz'
+      - 'ios/CurbWatch/Resources/syracuse-risk.json'
+      - 'ios/CurbWatch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png'
+      - 'landing/404.html'
+      - 'landing/style.css'
+      - 'landing/theme.js'
+      - 'landing/logo.svg'
+      - 'landing/fonts/inter.woff2'
+      - 'landing/fonts/Inter.txt'
   pull_request:
-    paths: ['web/**', 'docs/analytics/events-v1.schema.json', 'backend/seeds/montgomery-county.json.gz', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
+    paths: *inputs
 permissions:
   contents: read
+concurrency:
+  # Supersede older commits on the same PR. Keep pushes and manual runs independent.
+  group: web-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   browser:
     runs-on: ubuntu-latest
@@ -23,6 +42,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm run e2e
-      - run: WEBKIT=1 npm run e2e
+      - run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: Run Chromium and WebKit against independent local servers
+        shell: bash
+        run: |
+          npm run e2e &
+          chromium=$!
+          WEBKIT=1 npm run e2e &
+          webkit=$!
+          result=0
+          wait "$chromium" || { echo "::error::Chromium tests failed"; result=1; }
+          wait "$webkit" || { echo "::error::WebKit tests failed"; result=1; }
+          exit "$result"

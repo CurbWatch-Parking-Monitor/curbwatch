@@ -245,7 +245,7 @@ def identify(record):
     ticket, issued, *_ = record
     if not ticket.isdigit() or int(ticket) == 0:
         raise ValueError("Missing NYC summons")
-    return ticket, date.fromisoformat(issued[:10]), None
+    return ticket, date.fromisoformat(issued[:10]) if issued else None, None
 
 
 def summarize(streets, features, start, end, review=None, *, check_duplicates=False):

@@ -113,6 +113,20 @@ class DCSource(SimpleTestCase):
             with self.assertRaisesRegex(ValueError, "volume"):
                 source.months(date(2027, 1, 2))
 
+    def test_all_history_lists_every_layer_and_defers_older_counts(self):
+        def catalog(year):
+            return {date(year, m, 1): f"{year}-{m}" for m in range(1, 13)}
+
+        with (
+            patch.object(source, "catalog", side_effect=catalog),
+            patch.object(source, "layer_count", return_value=90000) as count,
+        ):
+            result = source.months(date(2026, 12, 1), source.FIRST_MONTH, defer_history=True)
+            self.assertEqual(len(result), 215)
+            self.assertEqual(result[date(2009, 1, 1)], ("2009-1", None))
+            self.assertEqual(result[date(2026, 11, 1)], ("2026-11", 90000))
+            self.assertEqual(count.call_count, 13)
+
     def test_reject_changed_membership_missing_page_and_duplicate_id(self):
         with patch.object(source, "request", return_value={"objectIds": [1, 1]}):
             with self.assertRaisesRegex(ValueError, "IDs"):
@@ -329,7 +343,7 @@ class DCIntegration(APITestCase):
         self.rows[0] = ticket(1, date(2026, 9, 30))
         self.rows.append(ticket(2, TICKET_NUMBER="extra"))
         synchronize(dc.CODE, full=True)
-        self.assertEqual(self.months.call_args.args[1], date(2025, 10, 1))
+        self.assertEqual(self.months.call_args.args[1], date(2009, 1, 1))
         self.assertEqual(PublicViolation.objects.get(pk=row.pk).issued_on, date(2026, 9, 30))
         self.rows.pop()
         summary = synchronize(dc.CODE, full=True)

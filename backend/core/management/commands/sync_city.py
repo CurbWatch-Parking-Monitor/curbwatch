@@ -9,7 +9,7 @@ from core.providers import IMPORTERS, syracuse, washington_dc
 
 
 class Command(BaseCommand):
-    help = "Import missing public parking tickets and publish the validated activity map."
+    help = "Backfill all public parking history on first sync, then import changed ranges."
 
     def add_arguments(self, parser):
         parser.add_argument("code", choices=sorted(IMPORTERS))
@@ -22,7 +22,10 @@ class Command(BaseCommand):
             "--since",
             type=date.fromisoformat,
             metavar="YYYY-MM-01",
-            help="Also backfill earlier DC or NYC months, starting with this month.",
+            help=(
+                "Recheck DC counts back to this month or refresh the NYC inventory. "
+                "First sync always loads all history."
+            ),
         )
 
     def handle(self, code, full, since, **options):

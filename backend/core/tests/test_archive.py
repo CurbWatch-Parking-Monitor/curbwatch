@@ -56,6 +56,7 @@ def mock_feed(rows=None, version=1):
         }
     ]
     with (
+        patch.object(syracuse, "HISTORICAL_YEARS", ()),
         patch.object(syracuse, "revision", return_value=version),
         patch.object(
             syracuse, "older_counts", return_value={date(2023, 1, 1): 1, date(2026, 1, 1): 6}

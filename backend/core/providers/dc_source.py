@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 ZONE = ZoneInfo("America/New_York")
 ROOT = "https://maps2.dcgis.dc.gov/dcgis/rest/services/"
+FIRST_MONTH = date(2009, 1, 1)
 PARKING = ROOT + "DCGIS_DATA/Violations_Parking_{}/MapServer"
 MAR = ROOT + "DCGIS_DATA/Location_WebMercator/FeatureServer"
 ROADS = ROOT + "DCGIS_APPS/DDOT_TOPS/MapServer/5"
@@ -83,8 +84,10 @@ def records(url, fields, *, geometry=False, ids=None):
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         # Limit outstanding work even on the large address layer.
-        for i in range(0, len(ids), 6000):
-            batches = [ids[j : j + 2000] for j in range(i, min(len(ids), i + 6000), 2000)]
+        # DC's older annual MapServers cap pages at 1,000 features.
+        size = 1000 if "Violations_Parking_" in url else 2000
+        for i in range(0, len(ids), 3 * size):
+            batches = [ids[j : j + size] for j in range(i, min(len(ids), i + 3 * size), size)]
             for rows in pool.map(page, batches):
                 yield from rows
     if membership(url) != ids:
@@ -194,7 +197,11 @@ def month_end(month):
     return month.replace(day=calendar.monthrange(month.year, month.month)[1])
 
 
-def months(today, first=None):
+def layer_count(url):
+    return request(url + "/query", where="1=1", returnCountOnly="true")["count"]
+
+
+def months(today, first=None, *, defer_history=False):
     """Ignore pre-created future tables, never step over a gap inside the archive."""
     month = previous(today.replace(day=1))
     years = {}
@@ -203,10 +210,14 @@ def months(today, first=None):
         if month.year not in years:
             years[month.year] = catalog(month.year)
         url = years[month.year].get(month)
-        if url:
-            count = request(url + "/query", where="1=1", returnCountOnly="true")["count"]
+        if url and defer_history and len(result) >= 13:
+            # Check older counts just before their batch, so a slow monthly
+            # table cannot block the whole collection from making progress.
+            result[month] = (url, None)
+        elif url:
+            count = layer_count(url)
             # DC tables can contain a placeholder row before the monthly release.
-            if count >= 10000:
+            if count >= 10000 or (len(result) >= 13 and count > 1):
                 result[month] = (url, count)
             elif result:
                 raise ValueError(f"Incomplete DC archive month {month:%Y-%m}")
@@ -215,7 +226,9 @@ def months(today, first=None):
         if len(result) >= 13 and (not first or month <= first.replace(day=1)):
             # A partial upload can already have rows on every day. Fail closed
             # on an anomalous volume even if the server agrees with itself.
-            counts = [n for _, n in result.values()]
+            # Compare only the current map's months. Historic issuance fell
+            # sharply in 2020 and must not be judged against today's volume.
+            counts = [n for _, n in result.values()][:13]
             if min(counts) < median(counts) / 2:
                 raise ValueError("Unusually low DC monthly volume, check the release")
             return result

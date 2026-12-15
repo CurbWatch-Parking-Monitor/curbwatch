@@ -1,9 +1,11 @@
 """Incremental public ticket archive and rolling 52-week activity maps."""
 
+import gzip
 import json
 from datetime import date, timedelta
 from tempfile import TemporaryFile
 
+from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, Max, Min, Q
 from django.db.models.functions import TruncMonth
@@ -166,12 +168,14 @@ def affected(start, end, batch, moved):
 def summarize(city, provider, batch, start, end, moved):
     """Resolve only changed or newly clipped months against the street network."""
     slices = ActivitySlice.objects.filter(city=city)
-    if city.archive_state.get("network") != batch.state["network"]:
+    if city.archive_state.get("network") != batch.state.get("network"):
         slices.delete()
     else:
         for pk, first, last in slices.values_list("pk", "start", "end"):
             if first < start or last > end or affected(first, last, batch, moved):
                 slices.filter(pk=pk).delete()
+    if batch.streets is None:
+        return
     network = syracuse.index(batch.streets) if provider is syracuse else batch.streets
     totals = Activity(end)
     first = start
@@ -294,16 +298,19 @@ def sync_batch(code, claim, full, since):
                 if current or provider is not washington_dc:
                     raise ValueError("Initialize city before importing")
                 # DC also supports a standalone first installation.
-                snapshot = provider.build(
-                    batch.streets,
-                    map(json.loads, stream),
-                    batch.end - timedelta(days=363),
-                    batch.end,
-                )
-                values, _ = prepare(code, snapshot)
-                values["revision"] = ""
-                city = City.objects.create(code=code, **values)
-                stream.seek(0)
+                if batch.pending:
+                    path = settings.BASE_DIR / "seeds" / "washington-dc.json.gz"
+                    with gzip.open(path, "rb") as seed:
+                        publish(code, prepare(code, json.load(seed)))
+                    city = City.objects.defer("snapshot").get(pk=code)
+                else:
+                    snapshot = provider.build(
+                        batch.streets, map(json.loads, stream), batch.end - 363 * DAY, batch.end
+                    )
+                    values, _ = prepare(code, snapshot)
+                    values["revision"] = ""
+                    city = City.objects.create(code=code, **values)
+                    stream.seek(0)
             summary = city.summary
             if batch:
                 moved = []
@@ -315,13 +322,17 @@ def sync_batch(code, claim, full, since):
                 if batch.pending:
                     # Resolve this month now. The final batch only combines
                     # completed summaries and validates the finished map.
-                    summarize(city, provider, batch, batch.end - 363 * DAY, batch.end, moved)
+                    if batch.end is not None:
+                        summarize(city, provider, batch, batch.end - 363 * DAY, batch.end, moved)
                     City.objects.filter(pk=code).update(
                         archive_state=batch.state, lease=None, failures=0, next_check=timezone.now()
                     )
                     return {"pending": True, "history": counts}
                 if batch.streets is not None:
                     summary = rebuild(city, provider, batch, moved, counts)
+                elif "history" in summary:
+                    summary["history"].update(counts)
+                    city.save(update_fields=["summary"])
                 batch.state["published"] = True
                 city.archive_state = batch.state
             now = timezone.now()

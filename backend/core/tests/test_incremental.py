@@ -60,6 +60,52 @@ class Rollups(SimpleTestCase):
                     "issued_date >= TIMESTAMP '2026-01-27 00:00:00' OR issued_date IS NULL",
                 )
 
+    def test_syracuse_historical_layer_uses_its_own_object_id_and_year(self):
+        row = feature(8, "2007-02-02", "Paid")
+        row["attributes"]["ObjectID"] = row["attributes"].pop("ObjectId")
+        with patch.object(
+            syracuse,
+            "request",
+            side_effect=[
+                {"count": 1},
+                {"objectIds": [8]},
+                {"features": [row]},
+                {"editingInfo": {"dataLastEditDate": 5}},
+            ],
+        ) as request:
+            self.assertEqual(list(syracuse.fetch_year(2007, 5)), [row])
+            self.assertEqual(request.call_args_list[0].args[0], syracuse.HISTORICAL + "/query")
+            self.assertEqual(
+                request.call_args_list[0].kwargs["where"],
+                "issued_date >= TIMESTAMP '2007-01-01 00:00:00' AND issued_date < TIMESTAMP '2008-01-01 00:00:00'",
+            )
+            request.assert_called_with(syracuse.HISTORICAL)
+
+    def test_nyc_includes_early_and_undated_rows(self):
+        early = "2012-01-01"
+        expected = {early: 1, "": 1}
+        with (
+            patch.object(
+                nyc_source,
+                "query",
+                return_value=[{"issue_date": early, "n": 1}, {"n": 1}],
+            ),
+            patch.object(nyc_source, "count", return_value=2),
+            patch.object(nyc_source, "extract") as download,
+            patch.object(
+                nyc_source,
+                "verified_rows",
+                return_value=[("1", early, *ISSUE[2:]), ("2", "", *ISSUE[2:])],
+            ),
+        ):
+            inventory = nyc_source.inventory("a", nyc_source.FIRST_MONTH, END)
+            self.assertEqual(inventory, expected)
+            rows = list(
+                nyc_source.read_issues("a", 1, date.min, nyc_source.FIRST_MONTH - DAY, inventory)
+            )
+            self.assertIn("IS NULL", download.call_args.args[2])
+            self.assertEqual([nyc.identify(r)[1] for r in rows], [date(2012, 1, 1), None])
+
     def test_nyc_rejects_wrong_dates_even_when_total_matches(self):
         path = Mock()
         with (
@@ -69,6 +115,85 @@ class Rollups(SimpleTestCase):
         ):
             list(nyc_source.read_issues("a", 1, START, END, {str(END - DAY): 1}))
         path.unlink.assert_called_once()
+
+
+class FirstImport(TestCase):
+    def test_syracuse_finishes_every_year_then_only_checks_the_current_feed(self):
+        publish(CODE, prepare(CODE, fixture()))
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        seed = City.objects.get().revision
+        with (
+            mock_feed(),
+            patch.object(syracuse, "HISTORICAL_YEARS", range(2007, 2023)),
+            patch.object(
+                syracuse,
+                "fetch_year",
+                side_effect=lambda y, v: [feature(y, f"{y}-06-10", "Paid")],
+            ) as fetch,
+        ):
+            self.assertTrue(synchronize(CODE, claim=claim)["pending"])
+            city = City.objects.get()
+            self.assertEqual(city.revision, seed)
+            self.assertIsNone(city.last_success)
+            syracuse.fetch_tickets.assert_not_called()
+            result = synchronize(CODE)
+            self.assertEqual(result["history"]["published"], 25)
+            self.assertEqual(result["tickets"], 5)
+            self.assertEqual(synchronize(CODE), result)
+            syracuse.fetch_tickets.assert_called_once_with(None, 1, corrections=[])
+            syracuse.revision.side_effect = lambda layer=syracuse.TICKETS: (
+                1 if layer == syracuse.HISTORICAL else 2
+            )
+            syracuse.fetch_tickets.return_value = records()[7:]
+            self.assertEqual(synchronize(CODE)["history"]["published"], 25)
+            syracuse.fetch_tickets.assert_called_with(date(2026, 1, 27), 2, corrections=[])
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], list(range(2007, 2023)))
+
+    def test_dc_resumes_from_oldest_missing_month_then_downloads_only_a_change(self):
+        publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        layers = {date(2009, 1, 1): ("first", None), date(2009, 2, 1): ("second", 4)}
+        month = MONTH
+        for _ in range(13):
+            layers[month] = (str(month), 4)
+            month = dc_source.previous(month)
+
+        def fetch_rows(batch, *, fresh):
+            return [
+                ticket(i, day, TICKET_NUMBER=f"{day}-{i}") for day in batch for i in dc.QUADRANTS
+            ]
+
+        with (
+            patch.object(dc_source, "months", return_value=layers) as listing,
+            patch.object(dc_source, "layer_count", return_value=4) as count,
+            patch.object(dc, "fetch_streets", side_effect=streets) as roads,
+            patch.object(dc, "fetch_tickets", side_effect=fetch_rows) as fetch,
+        ):
+            self.assertTrue(synchronize(dc.CODE, claim=claim)["pending"])
+            self.assertEqual(list(fetch.call_args.args[0]), [date(2009, 1, 1)])
+            count.assert_called_once_with("first")
+            self.assertIsNone(City.objects.get().last_success)
+            roads.assert_not_called()
+            summary = synchronize(dc.CODE)
+            self.assertEqual(listing.call_count, 1)
+            self.assertEqual(listing.call_args.args[1], date(2009, 1, 1))
+            self.assertEqual(summary["history"]["published"], 60)
+            self.assertEqual(
+                [day for call in fetch.call_args_list for day in call.args[0]].count(
+                    date(2009, 1, 1)
+                ),
+                1,
+            )
+            fetch.reset_mock()
+            self.assertEqual(synchronize(dc.CODE), summary)
+            self.assertEqual(listing.call_args.args[1], MONTH)
+            count.assert_called_once_with("first")
+            fetch.assert_not_called()
+            layers[MONTH] = ("changed", 4)
+            self.assertEqual(synchronize(dc.CODE)["history"]["published"], 60)
+            fetch.assert_called_once_with({MONTH: ("changed", 4)}, fresh=True)
 
 
 class SyracuseIncremental(TestCase):
@@ -216,10 +341,53 @@ class NYCIncremental(TestCase):
 
     def issues(self, dataset, version, start, end, counts):
         for key in counts:
-            day = date.fromisoformat(key)
+            day = date.fromisoformat(key) if key else date.min
             if start <= day <= end:
                 yield ("1" + key.replace("-", "") + str(int(dataset == "next")), key, *ISSUE[2:])
                 yield ("2" + key.replace("-", ""), key, "36", *ISSUE[3:])
+
+    def test_first_sync_discovers_every_fiscal_file_including_pre_collection_records(
+        self,
+    ):
+        oldest = nyc_source.FISCAL[2014]
+        self.versions[oldest] = 1
+        self.counts[oldest] = {"2013-07-01": 1, "2012-01-01": 1, "": 1}
+        with (
+            patch.object(
+                nyc_source,
+                "fiscal_file",
+                side_effect=lambda y: oldest if y == 2014 else "issues",
+            ) as fiscal,
+            patch.object(
+                nyc_source,
+                "release",
+                return_value=(
+                    START,
+                    END,
+                    {nyc_source.STREETS: 1, "issues": 1, "next": 1},
+                ),
+            ),
+        ):
+            result = synchronize(nyc.CODE)
+            self.assertIn(2014, [c.args[0] for c in fiscal.call_args_list])
+            self.assertEqual(result["history"]["retained"], 367)
+            self.assertEqual(result["tickets"], 364)
+            self.assertTrue(PublicViolation.objects.filter(issued_on=None).exists())
+            self.assertEqual(result["history"]["first_issued"], "2012-01-01")
+            self.assertEqual(self.inventory.call_count, 3)
+            self.read.reset_mock()
+            self.assertEqual(synchronize(nyc.CODE), result)
+            self.read.assert_not_called()
+
+    def test_previous_map_only_checkpoint_cannot_skip_history(self):
+        synchronize(nyc.CODE)
+        city = City.objects.get()
+        del city.archive_state["history_origin"]
+        city.save(update_fields=["archive_state"])
+        self.counts["issues"]["2013-07-01"] = 1
+        self.read.reset_mock()
+        self.assertEqual(synchronize(nyc.CODE)["history"]["published"], 365)
+        self.assertEqual({c.args[2] for c in self.read.call_args_list}, {date(2013, 7, 1)})
 
     def test_resume_and_late_fiscal_posting(self):
         claim = str(uuid.uuid4())

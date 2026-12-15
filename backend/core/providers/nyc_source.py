@@ -17,7 +17,25 @@ from urllib.request import Request, urlopen
 
 ROOT = "https://data.cityofnewyork.us/"
 STREETS = "inkn-q76z"
-FISCAL = {2026: "9mwx-gamw", 2027: "pvqr-7yc4"}
+# Official DOF Parking Violations Issued collection. The first file starts
+# July 2013, but older postings also appear in subsequent fiscal files.
+FISCAL = {
+    2014: "jt7v-77mi",
+    2015: "c284-tqph",
+    2016: "kiv2-tbus",
+    2017: "2bnn-yakx",
+    2018: "a5td-mswe",
+    2019: "faiq-9dfq",
+    2020: "p7t3-5i9s",
+    2021: "kvfd-bves",
+    2022: "7mxj-7a6y",
+    2023: "869v-vr48",
+    2024: "8zf9-spf8",
+    2025: "m5vz-tzqv",
+    2026: "9mwx-gamw",
+    2027: "pvqr-7yc4",
+}
+FIRST_MONTH = date(min(FISCAL) - 1, 7, 1)
 ROAD_COLUMNS = "physicalid,boroughcode,b5sc,full_street_name,l_low_hn,l_high_hn,r_low_hn,r_high_hn,rw_type,status,the_geom"
 ISSUE_COLUMNS = "summons_number,issue_date,violation_code,violation_county,street_code1,street_code2,street_code3,street_name,house_number,violation_time"
 
@@ -212,36 +230,48 @@ def verified_rows(path, expected):
 
 
 def inventory(dataset, start, end):
-    """Cheap daily counts include late postings in adjacent fiscal datasets."""
-    scope = period(start, end)
-    rows = query(
+    """Count the full publication, even undated rows and earlier postings."""
+    scope = (
+        f"issue_date < '{end + timedelta(days=1)}' OR issue_date IS NULL"
+        if start == FIRST_MONTH
+        else period(start, end)
+    )
+    results = query(
         dataset,
         **{
             "$where": scope,
             "$select": "issue_date,count(*) as n",
             "$group": "issue_date",
-            "$limit": (end - start).days + 1,
+            "$limit": 100000,
         },
     )
     days = Counter()
-    for row in rows:
-        day = date.fromisoformat(row["issue_date"][:10])
-        if not start <= day <= end:
+    for row in results:
+        key = (row.get("issue_date") or "")[:10]
+        if key and date.fromisoformat(key) > end:
             raise ValueError("Unexpected NYC inventory date")
-        days[day.isoformat()] += int(row["n"])
+        if start != FIRST_MONTH and key < str(start):
+            raise ValueError("NYC inventory outside requested period")
+        days[key] += int(row["n"])
     if sum(days.values()) != count(dataset, scope):
         raise ValueError("Incomplete NYC ticket inventory")
     return dict(days)
 
 
 def read_issues(dataset, version, start, end, counts):
-    expected = {k: v for k, v in counts.items() if start.isoformat() <= k <= end.isoformat()}
+    # The first, exceptional batch collects pre-collection and undated
+    # postings. It must never retire a record from a normal monthly range.
+    early = start == date.min
+    lo, hi = ("" if early else str(start)), str(end)
+    expected = {k: v for k, v in counts.items() if lo <= k <= hi}
     if not expected:
         return
-    path = extract(dataset, ISSUE_COLUMNS, period(start, end), version)
+    scope = f"issue_date < '{FIRST_MONTH}' OR issue_date IS NULL" if early else period(start, end)
+    path = extract(dataset, ISSUE_COLUMNS, scope, version)
     observed = Counter()
+    width = len(ISSUE_COLUMNS.split(","))
     for row in verified_rows(path, sum(expected.values())):
-        if len(row) != len(ISSUE_COLUMNS.split(",")):
+        if len(row) != width:
             raise ValueError("Unexpected NYC issue columns")
         observed[row[1][:10]] += 1
         yield row

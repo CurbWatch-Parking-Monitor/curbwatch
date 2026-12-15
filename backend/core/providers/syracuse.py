@@ -16,6 +16,9 @@ TICKETS = (
     "https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/"
     "Parking_Violations_2023_Present/FeatureServer/0"
 )
+HISTORICAL = TICKETS.replace("2023_Present", "2007_2022")
+HISTORICAL_YEARS = range(2007, 2023)
+CURRENT_START = date(2023, 1, 1)
 STREETS = (
     "https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/"
     "Syracuse_Ratings_Open_Data_Copy_2023/FeatureServer/0"
@@ -126,8 +129,8 @@ def fetch_streets():
     return features
 
 
-def revision():
-    return request(TICKETS)["editingInfo"]["dataLastEditDate"]
+def revision(layer=TICKETS):
+    return request(layer)["editingInfo"]["dataLastEditDate"]
 
 
 def timestamp(day):
@@ -168,11 +171,21 @@ def older_counts(before):
 
 def fetch_tickets(since=None, expected_revision=None, *, corrections=()):
     """The ArcGIS date field stores local wall time labelled as UTC."""
-    query = TICKETS + "/query"
     version = expected_revision if expected_revision is not None else revision()
     where = "1=1" if since is None else f"issued_date >= {timestamp(since)} OR issued_date IS NULL"
     for first, last in corrections:
         where += f" OR (issued_date >= {timestamp(first)} AND issued_date < {timestamp(last + timedelta(days=1))})"
+    yield from fetch_layer(TICKETS, "ObjectId", version, where)
+
+
+def fetch_year(year, version):
+    first, stop = date(year, 1, 1), date(year + 1, 1, 1)
+    where = f"issued_date >= {timestamp(first)} AND issued_date < {timestamp(stop)}"
+    yield from fetch_layer(HISTORICAL, "ObjectID", version, where)
+
+
+def fetch_layer(layer, oid, version, where):
+    query = layer + "/query"
     count = request(query, where=where, returnCountOnly="true")["count"]
     ids = sorted(request(query, where=where, returnIdsOnly="true")["objectIds"])
     if not count or len(ids) != count or len(set(ids)) != count:
@@ -187,14 +200,14 @@ def fetch_tickets(since=None, expected_revision=None, *, corrections=()):
             returnGeometry="true",
         )
         rows = data["features"]
-        if sorted(item["attributes"]["ObjectId"] for item in rows) != list(batch):
+        if sorted(item["attributes"][oid] for item in rows) != list(batch):
             raise RuntimeError("Ticket download incomplete or duplicated")
         return rows
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         for rows in workers.map(page, batched(ids, 1000, strict=False)):
             yield from rows
-    if revision() != version:
+    if revision(layer) != version:
         raise RuntimeError("Source changed during download")
 
 

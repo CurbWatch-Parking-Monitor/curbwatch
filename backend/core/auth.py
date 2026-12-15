@@ -53,9 +53,8 @@ class BearerSchema(OpenApiAuthenticationExtension):
         return {"type": "http", "scheme": "bearer"}
 
 
-def verified_account(request, password):
-    """Called inside a transaction for password changes and permanent deletion."""
-    # Recheck after taking the lock in case a reset or logout raced authentication.
+def locked_session_user(request):
+    """Inside a transaction, serialize account writes and recheck expiry or revocation."""
     user = User.objects.select_for_update().filter(pk=request.user.pk, is_active=True).first()
     if (
         not user
@@ -69,6 +68,12 @@ def verified_account(request, password):
         .exists()
     ):
         raise AuthenticationFailed("Invalid or expired session.")
+    return user
+
+
+def verified_account(request, password):
+    """Called inside a transaction for password changes and permanent deletion."""
+    user = locked_session_user(request)
     if not check_password(password, user.password):
         raise ValidationError({"current_password": ["Incorrect current password."]})
     return user

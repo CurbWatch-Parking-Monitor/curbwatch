@@ -22,7 +22,7 @@ from .developer.queries import ticket_data
 from .enrollment import extend_monitoring, monitoring_cities
 from .friends import buddy, feed, stats
 from .friends import service as friends
-from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
+from .models import City, EmailChallenge, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
 from .plate_checks import PlateLookup, claim_due
@@ -73,6 +73,7 @@ def dispatch(self):
     expire_runs(now)
     plate_limits.expire(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
+    EmailChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
     friends.expire(now)
     prune_events(now)

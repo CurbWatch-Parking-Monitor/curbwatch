@@ -16,6 +16,7 @@ from core import (
     recovery,
     site,
     staff_docs,
+    verification,
 )
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
@@ -36,6 +37,8 @@ api = [
     path("friends/", include(friends.routes(friends.Friends))),
     path("web/friends/", include(friends.routes(friends.BrowserFriends))),
     path("web/", include("core.web")),
+    path("auth/email-verification/", verification.RequestVerification.as_view()),
+    path("auth/email-verification/confirm/", verification.ConfirmVerification.as_view()),
     path("auth/password-change/", recovery.ChangePassword.as_view()),
     path("auth/password-reset/", recovery.RequestReset.as_view()),
     path("auth/password-reset/confirm/", recovery.ConfirmReset.as_view()),

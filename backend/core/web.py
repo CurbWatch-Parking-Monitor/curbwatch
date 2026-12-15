@@ -18,7 +18,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import accounts, nearby, overview, private, public, recovery, webpush
+from . import accounts, nearby, overview, private, public, recovery, verification, webpush
 from .auth import digest, valid_session
 from .models import ParkingReminder, PushDevice
 from .public import Timestamp
@@ -236,6 +236,14 @@ class Me(Private, accounts.Me):
     pass
 
 
+class RequestVerification(Private, verification.RequestVerification):
+    pass
+
+
+class ConfirmVerification(Private, verification.ConfirmVerification):
+    pass
+
+
 class ChangePassword(ClearCookie, Private, recovery.ChangePassword):
     pass
 
@@ -286,6 +294,8 @@ urlpatterns = [
     path("auth/login/", Login.as_view()),
     path("auth/logout/", Logout.as_view()),
     path("auth/me/", Me.as_view()),
+    path("auth/email-verification/", RequestVerification.as_view()),
+    path("auth/email-verification/confirm/", ConfirmVerification.as_view()),
     path("auth/password-change/", ChangePassword.as_view()),
     path("auth/password-reset/", Reset.as_view()),
     path("auth/password-reset/confirm/", Confirm.as_view()),

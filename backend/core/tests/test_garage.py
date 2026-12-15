@@ -23,6 +23,7 @@ DATA = {"plate": "00-test", "state": "NY", "license_type": "COM", "confirmed": T
     SYNC_PUBLIC=False,
     ENABLE_CHECKS=True,
     ENABLE_DC_CHECKS=True,
+    ENABLE_MONTGOMERY_CHECKS=False,
     ENABLE_NYC_CHECKS=True,
 )
 class GarageTests(APITestCase):

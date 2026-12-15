@@ -9,23 +9,30 @@ import Testing
     typealias Support = VehicleTestSupport
 
     let file = Support.temporaryFile()
-    let portal = ScriptedPortal()
-    let clock = TestClock()
+    let portal: ScriptedPortal
+    let clock: TestClock
+
+    init() {
+        let time = TestClock()
+        clock = time
+        portal = ScriptedPortal(clock: time)
+    }
 
     func makeStore() -> VehicleStore {
         let clock = clock
         return VehicleStore(fileURL: file, portal: portal, now: { clock.now })
     }
 
-    /// Looks up and saves a car with the portal answering `tickets`.
+    /// Seeds an enrolled car with account history `tickets`.
     @discardableResult
     func addCar(
         _ store: VehicleStore, plate: String = "TEST123", tickets: [PortalTicket] = [Support.ticket("A1")],
         nickname: String? = "Blue Civic", state: PlateState? = .newYork
     ) async throws -> Vehicle {
         await portal.then(plate, .success(tickets))
-        let lookup = try await store.lookUp(plate: plate)
-        return try store.add(lookup, kind: .car, nickname: nickname, state: state, confirmedNoTickets: tickets.isEmpty)
+        let car = try store.addEnrolled(plate, kind: .car, nickname: nickname, state: state)
+        _ = await store.refresh(car.id)
+        return try #require(store.vehicle(car.id))
     }
 
     // MARK: Persistence
@@ -35,8 +42,8 @@ import Testing
         let car = try await addCar(store, tickets: [Support.ticket("A1"), Support.ticket("A2", balance: 4500, status: 96, issuedAt: nil)])
         clock.advance(120)
         await portal.then("PLATE1", .success([]))
-        let lookup = try await store.lookUp(plate: "plate-1")
-        let plate = try store.add(lookup, kind: .plate, nickname: nil, state: PlateState(code: "NJ"), confirmedNoTickets: true)
+        let plate = try store.addEnrolled("PLATE1", kind: .plate, nickname: nil, state: PlateState(code: "NJ"))
+        _ = await store.refresh(plate.id)
         store.rename(car.id, to: "  Work car  ")
         #expect(store.saveFailed == false)
         #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
@@ -171,83 +178,25 @@ import Testing
 
     // MARK: Adding
 
-    @Test func addsOnlyWithAFreshLookupItMadeItself() async throws {
+    @Test func enrollmentStartsPendingWithoutReadingTickets() async throws {
         let store = makeStore()
-        // Made up rather than looked up.
-        let forged = PlateLookup(plate: "TEST123", tickets: [Support.ticket("A1")], checkedAt: clock.now)
-        #expect(throws: VehicleStoreError.lookupRequired) {
-            try store.add(forged, kind: .car, nickname: nil, state: nil, confirmedNoTickets: false)
-        }
-        await portal.then("TEST123", .success([Support.ticket("A1")]))
-        let lookup = try await store.lookUp(plate: "test 123")
-        #expect(lookup.plate == "TEST123")
-        #expect(lookup.checkedAt == clock.now)
-        clock.advance(PlateLookup.lifetime + 1)
-        #expect(throws: VehicleStoreError.lookupExpired) {
-            try store.add(lookup, kind: .car, nickname: nil, state: nil, confirmedNoTickets: false)
-        }
-        #expect(store.vehicles.isEmpty)
+        let vehicle = try store.addEnrolled("TEST123", kind: .car, nickname: nil, state: .newYork)
+        #expect(vehicle.lastChecked == nil)
+        #expect(vehicle.lastSuccess == nil)
+        #expect(store.nextCheck(for: vehicle) == nil)
+        #expect(throws: VehicleStoreError.duplicatePlate) { try store.validateAddition("TEST123") }
+        #expect(throws: VehicleStoreError.invalidPlate) { try store.validateAddition("<script>") }
+        #expect(await portal.calls.isEmpty)
     }
 
-    @Test func needsConfirmationWhenNoTicketsWereFound() async throws {
+    @Test func plateOnlyRecordsNeedAStateAndNoName() throws {
         let store = makeStore()
-        await portal.then("EMPTY1", .success([]))
-        let lookup = try await store.lookUp(plate: "EMPTY1")
-        #expect(throws: VehicleStoreError.noTicketsNotConfirmed) {
-            try store.add(lookup, kind: .car, nickname: nil, state: nil, confirmedNoTickets: false)
-        }
-        let car = try store.add(lookup, kind: .car, nickname: nil, state: nil, confirmedNoTickets: true)
-        #expect(car.lastChecked == lookup.checkedAt)
-        #expect(car.lastSuccess == lookup.checkedAt)
-        // A lookup authorizes one save.
-        #expect(throws: VehicleStoreError.duplicatePlate) {
-            try store.add(lookup, kind: .car, nickname: nil, state: nil, confirmedNoTickets: true)
-        }
-    }
-
-    @Test func refusesDuplicatePlatesBeforeAskingThePortal() async throws {
-        let store = makeStore()
-        try await addCar(store)
-        let callsBefore = await portal.calls.count
-        await #expect(throws: VehicleStoreError.duplicatePlate) { try await store.lookUp(plate: "test-123") }
-        await #expect(throws: VehicleStoreError.invalidPlate) { try await store.lookUp(plate: "<script>") }
-        #expect(await portal.calls.count == callsBefore)
-    }
-
-    @Test func plateOnlyRecordsNeedAStateAndNoName() async throws {
-        let store = makeStore()
-        await portal.always("PLATE1", .success([Support.ticket("P1")]))
-        let lookup = try await store.lookUp(plate: "PLATE1")
         #expect(throws: VehicleStoreError.stateRequired) {
-            try store.add(lookup, kind: .plate, nickname: nil, state: nil, confirmedNoTickets: false)
+            try store.addEnrolled("PLATE1", kind: .plate, nickname: nil, state: nil)
         }
-        // Naming it makes it a car, which needs no state.
-        let car = try store.add(lookup, kind: .plate, nickname: "Rental", state: nil, confirmedNoTickets: false)
+        let car = try store.addEnrolled("PLATE1", kind: .plate, nickname: "Rental", state: nil)
         #expect(car.kind == .car)
         #expect(car.nickname == "Rental")
-        #expect(throws: VehicleStoreError.vehicleNotFound) { try store.setState(nil, for: UUID()) }
-        try store.setState(.newYork, for: car.id)
-        #expect(store.vehicle(car.id)?.state == .newYork)
-    }
-
-    @Test func keepsATicketOnOneVehicle() async throws {
-        let store = makeStore()
-        try await addCar(store, plate: "CAR1", tickets: [Support.ticket("SHARED")])
-        await portal.then("CAR2", .success([Support.ticket("SHARED")]))
-        let lookup = try await store.lookUp(plate: "CAR2")
-        #expect(throws: VehicleStoreError.ticketOnAnotherVehicle) {
-            try store.add(lookup, kind: .car, nickname: nil, state: nil, confirmedNoTickets: false)
-        }
-    }
-
-    @Test func reportsPortalFailuresOnLookup() async throws {
-        let store = makeStore()
-        await portal.then("DOWN1", .failure(PortalError.offline))
-        await #expect(throws: VehicleStoreError.portal(.offline)) { try await store.lookUp(plate: "DOWN1") }
-        await portal.then("DOWN1", .failure(URLError(.badServerResponse)))
-        await #expect(throws: VehicleStoreError.portal(.unavailable(status: nil))) { try await store.lookUp(plate: "DOWN1") }
-        #expect(store.isLookingUp == false)
-        #expect(await portal.endedSessions == 2)
     }
 
     // MARK: Checking
@@ -259,7 +208,7 @@ import Testing
         clock.advance(119)
         let reopened = makeStore()
         #expect(await reopened.refresh(car.id) == .skipped)
-        #expect(await portal.calls == [.lookUp("TEST123")])
+        #expect(await portal.calls == [.search("TEST123")])
         clock.advance(1)
         #expect(reopened.nextGarageCheck == nil)
         #expect(await reopened.refresh(car.id) == .checked(new: 0, updated: 0))
@@ -267,7 +216,7 @@ import Testing
         #expect(await reopened.refresh(car.id) == .skipped)
         clock.advance(1)
         #expect(await reopened.refresh(car.id) == .checked(new: 0, updated: 0))
-        #expect(await portal.calls == [.lookUp("TEST123"), .search("TEST123"), .search("TEST123")])
+        #expect(await portal.calls == [.search("TEST123"), .search("TEST123"), .search("TEST123")])
     }
 
     @Test func aFailedCheckKeepsTheTicketsAndCanBeRetried() async throws {
@@ -428,17 +377,18 @@ import Testing
         await portal.hold()
         async let check = store.refresh(car.id)
         await portal.waitForCalls(2)
-        async let lookup = store.lookUp(plate: "NEW1")
+        let other = try store.addEnrolled("NEW1", kind: .car, nickname: nil, state: .newYork)
+        async let second = store.refresh(other.id)
         for _ in 0..<20 { await Task.yield() }
-        // The lookup waits its turn behind the check the portal is still answering.
+        // The second history read waits behind the first.
         #expect(await portal.calls.count == 2)
         #expect(store.isChecking(car.id))
         #expect(store.isBusy)
         await portal.release()
         #expect(await check == .checked(new: 0, updated: 0))
-        _ = try await lookup
+        _ = await second
         #expect(await portal.mostAtOnce == 1)
-        #expect(await portal.calls.suffix(2) == [.search("TEST123"), .lookUp("NEW1")])
+        #expect(await portal.calls.suffix(2) == [.search("TEST123"), .search("NEW1")])
         #expect(store.isBusy == false)
     }
 
@@ -458,7 +408,7 @@ import Testing
         #expect(a == .checked(new: 0, updated: 0))
         #expect(b == a)
         #expect(c.outcomes[car.id] == a)
-        #expect(await portal.calls.filter { $0 == .search("TEST123") }.count == 1)
+        #expect(await portal.calls.count == 2)
     }
 
     @Test func dropsTheAnswerForAVehicleRemovedMeanwhile() async throws {
@@ -482,13 +432,14 @@ import Testing
         let car = try await addCar(store)
         clock.advance(3600)
         await portal.hold()
-        let blocker = Task { try await store.lookUp(plate: "NEW1") }
+        let other = try store.addEnrolled("NEW1", kind: .car, nickname: nil, state: .newYork)
+        let blocker = Task { await store.refresh(other.id) }
         await portal.waitForCalls(2)
         let check = Task { await store.refresh(car.id) }
         await Task.yield()
         check.cancel()
         await portal.release()
-        _ = try await blocker.value
+        _ = await blocker.value
         #expect(await check.value == .cancelled)
         #expect(store.vehicle(car.id)?.lastError == nil)
         #expect(store.checking.isEmpty)
@@ -533,127 +484,29 @@ import Testing
         draft.state = PlateState(code: "PA")
         draft.nickname = "  Mustang  "
         await portal.then("CAR123", .success([Support.ticket("A1")]))
-        await draft.runCheck(in: store)
-        let saved = try draft.save(in: store)
+        let saved = try await draft.saveAndMonitor(in: store) { _ in }
+        #expect(await portal.calls.isEmpty)
+        #expect(saved.lastSuccess == nil)
+        _ = await store.refresh(saved.id)
         #expect(saved.displayName == "Mustang")
         #expect(saved.state?.code == "PA")
     }
 
-    @Test func editingThePlateThrowsAwayTheCheck() async throws {
+    @Test func refusesInvalidOrDuplicateEnrollmentBeforeSending() async throws {
         let store = makeStore()
-        await portal.always("EMPTY1", .success([]))
-        let draft = VehicleDraft()
-        draft.plateText = "empty1"
-        #expect(draft.canCheck)
-        await draft.runCheck(in: store)
-        guard case .checked(let lookup) = draft.check else {
-            Issue.record("Expected a check, got \(draft.check)")
-            return
+        let draft = VehicleDraft(plate: "AB.C")
+        await #expect(throws: VehicleStoreError.invalidPlate) {
+            try await draft.saveAndMonitor(in: store) { _ in Issue.record("Invalid plate sent") }
         }
-        #expect(lookup.plate == "EMPTY1")
-        #expect(!draft.canSave)
-        draft.confirmedNoTickets = true
-        #expect(draft.canSave)
-        // The same plate typed differently keeps the check.
-        draft.plateText = "EMPTY 1"
-        #expect(draft.canSave)
-        draft.plateText = "EMPTY2"
-        #expect(draft.check == .notChecked)
-        #expect(!draft.confirmedNoTickets)
-        #expect(!draft.canSave)
-    }
-
-    @Test func ignoresAnAnswerForAPlateNoLongerTyped() async throws {
-        let store = makeStore()
-        await portal.hold()
-        let draft = VehicleDraft()
-        draft.plateText = "OLD1"
-        let check = Task { await draft.runCheck(in: store) }
-        await portal.waitForCalls(1)
-        #expect(draft.check == .checking)
-        draft.plateText = "NEW2"
-        await portal.release()
-        await check.value
-        #expect(draft.check == .notChecked)
-    }
-
-    @Test func editingThePlateDropsALookupStillWaiting() async throws {
-        let store = makeStore()
-        await portal.hold()
-        let blocker = Task { try await store.lookUp(plate: "BLOCK1") }
-        await portal.waitForCalls(1)
-        let draft = VehicleDraft(plate: "OLD1")
-        draft.startCheck(in: store)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(draft.check == .checking)
-        draft.plateText = "NEW2"
-        #expect(draft.check == .notChecked)
-        await portal.release()
-        _ = try await blocker.value
-        // Queued after the abandoned lookup, so it has drained by the time this answers.
-        _ = try await store.lookUp(plate: "LAST1")
-        #expect(await portal.calls == [.lookUp("BLOCK1"), .lookUp("LAST1")])
-        #expect(draft.check == .notChecked)
-        #expect(store.isBusy == false)
-    }
-
-    @Test func closingTheFormDropsALookupStillWaiting() async throws {
-        let store = makeStore()
-        await portal.hold()
-        let blocker = Task { try await store.lookUp(plate: "BLOCK1") }
-        await portal.waitForCalls(1)
-        let draft = VehicleDraft(plate: "OLD1")
-        draft.startCheck(in: store)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(VehiclePage.add(draft).holds(draft))
-        #expect(VehiclePage.scan(draft).holds(draft))
-        #expect(!VehiclePage.add(VehicleDraft()).holds(draft))
-        #expect(!VehiclePage.list.holds(draft))
-        draft.cancelCheck()
-        #expect(draft.check == .notChecked)
-        await portal.release()
-        _ = try await blocker.value
-        _ = try await store.lookUp(plate: "LAST1")
-        #expect(await portal.calls == [.lookUp("BLOCK1"), .lookUp("LAST1")])
-        #expect(draft.check == .notChecked)
-    }
-
-    @Test func startedChecksFinishOnTheirOwn() async throws {
-        let store = makeStore()
-        await portal.always("TEST123", .success([Support.ticket("A1", balance: 4500, status: 96)]))
-        let draft = VehicleDraft(plate: "TEST123")
-        draft.startCheck(in: store)
-        await portal.waitForCalls(1)
-        while draft.check == .checking { await Task.yield() }
-        guard case .checked(let lookup) = draft.check else {
-            Issue.record("Expected a check, got \(draft.check)")
-            return
+        try store.addEnrolled("TEST123", kind: .car, nickname: nil, state: .newYork)
+        draft.plateText = "test-123"
+        await #expect(throws: VehicleStoreError.duplicatePlate) {
+            try await draft.saveAndMonitor(in: store) { _ in Issue.record("Duplicate plate sent") }
         }
-        #expect(lookup.tickets.map(\.number) == ["A1"])
-        #expect(draft.canSave)
+        #expect(await portal.calls.isEmpty)
     }
 
-    @Test func announcesHowTheCheckWent() {
-        let time = clock.now
-        let found = PlateLookup(plate: "TEST123", tickets: [Support.ticket("A1", balance: 4500, status: 96), Support.ticket("A2")], checkedAt: time)
-        #expect(AddVehiclePage.announcement(for: .checked(found)) == "2 tickets found for TEST123, $45 owed.")
-        let none = PlateLookup(plate: "EMPTY1", tickets: [], checkedAt: time)
-        #expect(AddVehiclePage.announcement(for: .checked(none)) == "No tickets found for EMPTY1. To save it, confirm you checked the plate text.")
-        #expect(AddVehiclePage.announcement(for: .failed("You're offline.")) == "You're offline.")
-        #expect(AddVehiclePage.announcement(for: .checking) == nil)
-        #expect(AddVehiclePage.announcement(for: .notChecked) == nil)
-    }
-
-    @Test func reportsAFailedCheck() async {
-        let store = makeStore()
-        await portal.then("DOWN1", .failure(PortalError.offline))
-        let draft = VehicleDraft(plate: "DOWN1")
-        await draft.runCheck(in: store)
-        #expect(draft.check == .failed(VehicleStoreError.portal(.offline).message))
-        #expect(!draft.canSave)
-    }
-
-    @Test func signedInSaveMonitorsNamedAndUnnamedVehiclesAndRetriesWithoutAnotherLookup() async throws {
+    @Test func signedInSaveMonitorsNamedAndUnnamedVehiclesAndRetriesWithoutPreview() async throws {
         for nickname in ["", "Mustang"] {
             let store = makeStore()
             await portal.always("TEST123", .success([]))
@@ -663,16 +516,7 @@ import Testing
             draft.licenseType = "COM"
             #expect(draft.notificationsEnabled)
             draft.notificationsEnabled = false
-            await draft.runCheck(in: store)
-            do {
-                _ = try await draft.saveAndMonitor(in: store) { _ in
-                    Issue.record("Unconfirmed empty lookup reached enrollment")
-                }
-                Issue.record("Accepted an unconfirmed plate")
-            } catch {
-                #expect((error as? VehicleStoreError) == .noTicketsNotConfirmed)
-            }
-            draft.confirmedNoTickets = true
+            #expect(draft.canSave)
             do {
                 _ = try await draft.saveAndMonitor(in: store) { _ in throw URLError(.timedOut) }
                 Issue.record("Saved after enrollment failed")
@@ -687,6 +531,8 @@ import Testing
                 #expect(request.license_type == "COM")
                 #expect(!request.notifications_enabled)
                 #expect(request.confirmed)
+                #expect(request.car?.tickets.isEmpty == true)
+                #expect(request.car?.success == nil)
             }
             #expect(saved.plate == "TEST123")
             #expect(store.vehicles.count == 1)
@@ -697,9 +543,11 @@ import Testing
         let store = makeStore()
         await portal.always("TEST123", .success([Support.ticket("A1")]))
         let draft = VehicleDraft(plate: "test-123")
-        await draft.runCheck(in: store)
         #expect(draft.canSave)
-        let saved = try draft.save(in: store)
+        let saved = try await draft.saveAndMonitor(in: store) { _ in }
+        #expect(await portal.calls.isEmpty)
+        #expect(saved.lastSuccess == nil)
+        _ = await store.refresh(saved.id)
         #expect(saved.kind == .car)
         #expect(saved.displayName == "TEST123")
         #expect(saved.nickname == nil)
@@ -721,6 +569,5 @@ import Testing
         #expect(draft.plateProblem == nil)
         draft.plateText = "AB.C"
         #expect(draft.plateProblem == PlateText.problem)
-        #expect(!draft.canCheck)
     }
 }

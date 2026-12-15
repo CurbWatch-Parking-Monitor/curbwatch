@@ -1,8 +1,10 @@
+import { gunzipSync } from "node:zlib";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   City,
+  MONTGOMERY,
   windowAt,
   parts,
   level,
@@ -11,6 +13,19 @@ import {
   durations,
 } from "../src/risk.ts";
 import { normalizePlate, plateCandidates } from "../src/candidates.js";
+
+test("Bethesda retains weekday totals without an hourly rating", () => {
+  const raw = JSON.parse(gunzipSync(readFileSync("../backend/seeds/montgomery-county.json.gz")));
+  const nearby = new City(raw, MONTGOMERY);
+  const observed = nearby.blocks.filter((b) => b.tickets);
+  assert.ok(observed.length);
+  for (const b of observed) {
+    assert.equal(b.weekdays.length, 7);
+    assert.equal(b.weekdays.reduce((a, n) => a + n), b.tickets);
+    assert.equal(nearby.activity(b, Date.now(), 2), null);
+    assert.equal(nearby.rate(b, 0, 7), null);
+  }
+});
 
 const data = JSON.parse(
   readFileSync("../ios/CurbWatch/Resources/syracuse-risk.json"),

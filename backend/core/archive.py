@@ -15,10 +15,24 @@ from psycopg.types.json import Jsonb
 from . import leaderboards
 from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
-from .providers import IMPORTERS, dc_source, new_york_city, nyc_source, syracuse, washington_dc
+from .providers import (
+    IMPORTERS,
+    dc_source,
+    montgomery,
+    new_york_city,
+    nyc_source,
+    syracuse,
+    washington_dc,
+)
 from .providers.issuers import identifier, officer_fields, ticket_details
 from .providers.rollups import Activity
-from .public_imports import DAY, dc_download, nyc_download, syracuse_download
+from .public_imports import (
+    DAY,
+    dc_download,
+    montgomery_download,
+    nyc_download,
+    syracuse_download,
+)
 from .schedule import next_night
 from .snapshots import prepare, publish
 
@@ -65,7 +79,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                             feature["attributes"] = ticket_details(feature["attributes"])
                     copy.write_row((number, day, status, Jsonb(feature), badge, officer))
         except IntegrityError as exc:
-            if provider in (washington_dc, new_york_city):
+            if provider in (washington_dc, new_york_city, montgomery):
                 raise ValueError("Duplicate ticket in municipal download") from exc
             raise
         cursor.execute("ANALYZE incoming")
@@ -228,6 +242,29 @@ def summarize(city, provider, batch, start, end, moved):
 
 def rebuild(city, provider, batch, moved, counts):
     end = batch.end
+    if provider is montgomery:
+        # A county release is a complete fiscal year, without hourly masks.
+        start = date.fromisoformat(batch.state["map_start"])
+        if any(not day or not start <= day <= end for day in moved):
+            raise ValueError("Montgomery County ticket number reused across fiscal years")
+        features = (
+            PublicViolation.objects.filter(city=city, in_feed=True, issued_on__range=(start, end))
+            .values_list("feature", flat=True)
+            .iterator(chunk_size=2000)
+        )
+        snapshot, report = provider.build(
+            batch.streets, features, start, end, batch.state["versions"]
+        )
+        if report["rows"] != batch.state["expected_rows"]:
+            raise ValueError("Montgomery County archive count differs from the release")
+        values, blocks = prepare(city.pk, snapshot)
+        summary = values["summary"]
+        summary["placement"] = report
+        summary["history"] = counts | dict(
+            window_total=report["rows"], window_unmapped=report["rows"] - report["mapped"]
+        )
+        publish(city.pk, (values, blocks))
+        return summary
     if provider is syracuse:
         if not counts["last_issued"]:
             raise ValueError("Missing Syracuse issue dates")
@@ -312,6 +349,8 @@ def sync_batch(code, claim, full, since):
             return {"pending": True}
     if provider is new_york_city:
         batch = nyc_download(current, full, since)
+    elif provider is montgomery:
+        batch = montgomery_download(current, full)
     elif provider is washington_dc:
         batch = dc_download(current, full, since)
     else:
@@ -334,11 +373,11 @@ def sync_batch(code, claim, full, since):
             ):
                 raise ValueError("City changed during download, retry")
             if not city:
-                if current or provider is not washington_dc:
+                if current or provider not in (washington_dc, montgomery):
                     raise ValueError("Initialize city before importing")
-                # DC also supports a standalone first installation.
-                if batch.pending:
-                    path = settings.BASE_DIR / "seeds" / "washington-dc.json.gz"
+                if batch.pending or provider is montgomery:
+                    seed_name = "montgomery-county" if provider is montgomery else "washington-dc"
+                    path = settings.BASE_DIR / "seeds" / f"{seed_name}.json.gz"
                     with gzip.open(path, "rb") as seed:
                         publish(code, prepare(code, json.load(seed)))
                     city = City.objects.defer("snapshot").get(pk=code)

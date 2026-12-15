@@ -8,7 +8,6 @@ from django.core.cache import cache
 from django.db import connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
-from rest_framework.test import APIClient
 
 from core.models import Notification, Ticket, User, Vehicle
 from core.plate_checks import PlateLookup
@@ -17,7 +16,7 @@ from core.providers import washington_dc as dc
 from core.snapshots import prepare, publish
 from core.tasks import dispatch, refresh
 
-from .test_api import API, CACHE, CODE, PROFILE, fixture
+from .test_api import CACHE, CODE, PROFILE, fixture
 
 CHECKS = dict(
     CACHES=CACHE,
@@ -228,16 +227,6 @@ class ConcurrentChecks(TransactionTestCase):
                 self.assertTrue(entered.wait(10))
                 with PlateLookup.for_vehicle(cars[1]).lock(wait=False) as acquired:
                     self.assertFalse(acquired)
-                client = APIClient()
-                client.force_authenticate(owner)
-                with patch("core.private.syracuse_portal.check") as transient:
-                    response = client.post(
-                        API + "web/lookup/",
-                        {"plate": cars[0].plate, "confirmed": True},
-                        format="json",
-                    )
-                    self.assertEqual(response.status_code, 429)
-                    transient.assert_not_called()
                 second = pool.submit(worker, cars[1])
             finally:
                 release.set()

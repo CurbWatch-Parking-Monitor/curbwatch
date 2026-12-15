@@ -96,7 +96,6 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth": "10/min",
         "vehicles": "10/hour",
-        "web_lookup": "20/hour",
         "web_reminders": "60/hour",
         "private": "120/min",
         "push_test": "3/min",
@@ -132,6 +131,7 @@ SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "true").lower() == "true"
 ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "true").lower() == "true"
 ENABLE_NYC_CHECKS = os.getenv("ENABLE_NYC_CHECKS", "true").lower() == "true"
 ENABLE_DC_CHECKS = os.getenv("ENABLE_DC_CHECKS", "true").lower() == "true"
+ENABLE_MONTGOMERY_CHECKS = os.getenv("ENABLE_MONTGOMERY_CHECKS", "true").lower() == "true"
 
 # Only the delivery worker receives the actual provider credentials.
 MAIL_ENABLED = os.getenv("MAIL_ENABLED", "false").lower() == "true"

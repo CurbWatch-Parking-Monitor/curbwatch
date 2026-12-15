@@ -82,15 +82,18 @@ def encode_blocks(blocks):
             "tickets": b.tickets,
             "fine": details["fine"],
             "cats": [[names.index(name), count] for name, count in details["categories"]],
-            "slots": sorted([int(slot), mask] for slot, mask in b.slots.items()),
         }
+        if city.weeks == 0:
+            entry["weekdays"] = details["weekdays"]
+        else:
+            entry["slots"] = sorted([int(slot), mask] for slot, mask in b.slots.items())
         by_street.setdefault(b.street, []).append(entry)
     streets = [
         {"name": street, "blocks": sorted(rows, key=lambda r: r["block"])}
         for street, rows in sorted(by_street.items())
     ]
     snapshot = dict(
-        version=1,
+        version=2 if city.weeks == 0 else 1,
         city=city.name,
         timeZone=city.timezone,
         weeks=city.weeks,

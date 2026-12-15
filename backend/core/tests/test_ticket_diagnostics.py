@@ -14,7 +14,7 @@ from django.utils import timezone
 from config.monitoring import _filter_error
 from core.models import Delivery, Notification, Ticket, User, Vehicle
 from core.providers import dc_portal as dc
-from core.providers import new_york_city, washington_dc
+from core.providers import montgomery, montgomery_portal, new_york_city, washington_dc
 from core.providers import nyc_finance as nyc
 from core.providers import ticket_diagnostics as diagnostics
 from core.providers.syracuse_portal import PortalError
@@ -134,6 +134,25 @@ class TicketDiagnostics(SimpleTestCase):
         self.assertEqual(self.signals(), ["DC_TICKET_PARSE_FAILED"] * 2)
         self.assertIsNone(self.events[0]["extra"]["returned"])
         self.assertEqual(self.events[0]["extra"]["parsed"], 2)
+
+    def test_montgomery_sends_counts_only_and_deduplicates_positive_results(self):
+        def lookup(html):
+            return montgomery_portal.tickets(dc.Page(html), "DEMO123", "MD")
+
+        for _ in range(2):
+            self.assertEqual(len(lookup(results())), 2)
+        for html in (results().replace("Ticket&nbsp;Number", "Citation"), "<html></html>"):
+            with self.assertRaises(PortalError):
+                lookup(html)
+        self.assertEqual(
+            self.signals(),
+            [
+                "MONTGOMERY_TICKET_PARSE_SUCCESS",
+                "MONTGOMERY_TICKET_PARSE_FAILED",
+                "MONTGOMERY_UNEXPECTED_RESPONSE",
+            ],
+        )
+        self.assertEqual(self.events[1]["extra"], {"returned": 2, "parsed": 0, "unknown": 0})
 
     def test_nyc_unverified_pages_never_claim_a_positive(self):
         one, two = [{"n": "1"}], [{"n": "2"}]
@@ -255,6 +274,60 @@ class ParserReviewTests(TestCase):
         url = reverse("admin:core_vehicle_changelist")
         self.assertNotContains(self.client.get(url), "Ticket parser review")
         self.assertEqual(self.client.get(url, {"parser_review": signal}).status_code, 400)
+
+    @override_settings(ENABLE_MONTGOMERY_CHECKS=True)
+    def test_montgomery_review_only_for_matching_registration(self):
+        vehicle = self.vehicle(montgomery, montgomery.NAME, plate="DEMO123", state="MD")
+
+        def checker(plate, state):
+            return montgomery_portal.tickets(dc.Page(html), plate, state)
+
+        self.enterContext(patch.dict("core.tasks.CHECKERS", {montgomery.CODE: checker}))
+        failed = "MONTGOMERY_TICKET_PARSE_FAILED"
+        html = results().replace("MDDEMO123", "VADEMO123")
+        self.run_check(vehicle)
+        self.assertEqual(self.review(failed), [])
+        html = (
+            results()
+            .replace("Ticket&nbsp;Number", "Citation")
+            .replace("ticketTotalPayment", "renamed")
+        )
+        self.run_check(vehicle)
+        self.assertEqual(self.review(failed), [vehicle])
+        self.assertIsNone(vehicle.last_success)
+        self.assertFalse(Ticket.objects.exists())
+        html = results()
+        self.run_check(vehicle)
+        self.assertEqual(self.review("MONTGOMERY_TICKET_PARSE_SUCCESS"), [vehicle])
+        self.assertEqual(Ticket.objects.count(), 2)
+        first_success = vehicle.last_success
+        self.assertIsNotNone(first_success)
+        html = results().replace('value="225.50"', 'value="12.34"')
+        self.run_check(vehicle)
+        self.assertEqual(vehicle.last_success, first_success)
+        self.assertEqual(Ticket.objects.count(), 2)
+        self.assertFalse(Delivery.objects.exists())
+
+    @override_settings(ENABLE_MONTGOMERY_CHECKS=True)
+    @patch.object(sentry_sdk, "is_initialized", return_value=False)
+    def test_county_first_positive_is_reviewable_without_sentry(self, initialized):
+        vehicle = self.vehicle(montgomery, montgomery.NAME, plate="DEMO123", state="MD")
+
+        def checker(plate, state):
+            return montgomery_portal.tickets(dc.Page(results()), plate, state)
+
+        signal = "MONTGOMERY_TICKET_PARSE_SUCCESS"
+        with (
+            patch.dict("core.tasks.CHECKERS", {montgomery.CODE: checker}),
+            self.assertLogs(diagnostics.__name__, level="WARNING") as logs,
+        ):
+            self.run_check(vehicle)
+            self.run_check(vehicle)
+        self.assertEqual(
+            [r.getMessage() for r in logs.records], [f"{signal} returned=2 parsed=2 unknown=0"]
+        )
+        self.capture.assert_not_called()
+        self.assertEqual(self.review(signal), [vehicle])
 
     def test_nyc_ambiguous_result_preserves_last_success_and_does_not_notify(self):
         vehicle = self.vehicle(new_york_city, "New York City, NY", **IDENTITY)

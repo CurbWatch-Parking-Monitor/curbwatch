@@ -2,9 +2,12 @@ import { chromium, webkit } from "playwright";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
+import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
-import { DC, NYC, places, SYR } from "../src/risk.ts";
-let lookups = 0;
+import { DC, MONTGOMERY, NYC, places, SYR } from "../src/risk.ts";
+let historyReads = 0;
+let testingCounty = false;
+let repeatPage = true;
 const database = { profile: {}, cars: [], current: null };
 const history = new Map();
 async function read(req) {
@@ -61,7 +64,8 @@ const fixture = {
 };
 const registration = {
   id: "00000000-0000-4000-8000-000000000123",
-  city: DC,
+  city: SYR,
+  last_success: "2026-12-08T14:00:00Z",
   plate: "TEST482",
   state: "NY",
   license_type: "",
@@ -69,7 +73,6 @@ const registration = {
   failures: 0,
 };
 let rejectChange = false;
-let lookupFailure;
 let enrollmentFailure;
 const subscriptions = [];
 
@@ -82,7 +85,11 @@ function garageResponse(path, method, data) {
   }
   if (path === "/api/v1/web/tickets/") {
     assert.equal(method, "GET");
-    return { json: { results: [], next: null } };
+    historyReads++;
+    const results = fixture.tickets.map(details => ({
+      vehicle: registration.id, number: details.ticket_number, details,
+    }));
+    return { json: { results, count: results.length, next: null } };
   }
   if (path === "/api/v1/web/vehicles/" + registration.id + "/") {
     assert.equal(method, "PATCH");
@@ -111,7 +118,7 @@ function garageResponse(path, method, data) {
         notifications_enabled: false,
         confirmed: true,
       });
-      assert.equal(car.tickets[0].ticket_number, "0001");
+      assert.deepEqual(car.tickets, []);
       if (enrollmentFailure) {
         const response = enrollmentFailure;
         enrollmentFailure = undefined;
@@ -137,22 +144,7 @@ function garageResponse(path, method, data) {
     subscriptions.push(saved);
     return { json: [saved] };
   }
-  assert.equal(path, "/api/v1/web/lookup/");
-  assert.deepEqual(data, {
-    plate: lookupFailure || lookups < 2 ? "TEST482" : "NEW731",
-    confirmed: true,
-  });
-  if (lookupFailure) {
-    const status = lookupFailure;
-    lookupFailure = undefined;
-    return {
-      status,
-      headers: status === 429 ? { "Retry-After": "37" } : {},
-      json: {},
-    };
-  }
-  lookups++;
-  return { json: lookups <= 2 ? fixture : { tickets: [] } };
+  assert.fail("Unexpected API path " + path);
 }
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -251,14 +243,20 @@ const server = createServer(async (req, res) => {
       const request = JSON.parse(body);
       const code = viewport
         ? request.code
-        : [DC, NYC].find(
+        : [DC, MONTGOMERY, NYC].find(
             (id) =>
               places[id].point[0] === request.longitude &&
               places[id].point[1] === request.latitude,
           );
-      assert.ok([DC, NYC].includes(code));
+      assert.ok([DC, MONTGOMERY, NYC].includes(code));
       const [x, y] = places[code].point;
       if (!viewport) areaRequests.push([x, y]);
+      if (code === MONTGOMERY) {
+        const snapshot = JSON.parse(
+          gunzipSync(await readFile("../backend/seeds/montgomery-county.json.gz")),
+        );
+        return res.end(JSON.stringify({ code, revision: "test-revision", truncated: false, snapshot }));
+      }
       const block = {
         key: "center",
         block: 100,
@@ -311,6 +309,22 @@ const server = createServer(async (req, res) => {
       return res.end(
         JSON.stringify({ results: cityCodes.map((code) => ({ code, ticket_checks: true })) }),
       );
+    if (testingCounty && path === "/api/v1/web/vehicles/") {
+      const vehicle = { ...registration, plate: "DEMO123", state: "VA", city: MONTGOMERY };
+      return res.end(JSON.stringify({ results: [vehicle], count: 1, next: null }));
+    }
+    if (testingCounty && path === "/api/v1/web/tickets/") {
+      const p = Number(new URL(req.url, "http://localhost").searchParams.get("page"));
+      const results = Array.from({ length: p === 1 ? 50 : 1 }, (_, i) => ({
+        vehicle: registration.id, number: String(100000001 + i + 50 * (p - 1)),
+        details: { description: "Example meter ticket", status: "Unknown", balance_cents: 100, issued_on: "2026-06-01" },
+      }));
+      if (p === 2 && repeatPage) {
+        results[0].number = "100000001";
+        repeatPage = false;
+      }
+      return res.end(JSON.stringify({ count: 51, results, next: p === 1 ? "next" : null }));
+    }
     const response = garageResponse(
       path, req.method, req.method === "GET" ? null : await read(req),
     );
@@ -779,7 +793,7 @@ try {
   await button("Change").waitFor();
   await page.waitForURL("**/#risk");
   // The initial search above covers a Syracuse-only server. Now offer both remote maps.
-  cityCodes = [SYR, DC, NYC];
+  cityCodes = [SYR, DC, MONTGOMERY, NYC];
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
@@ -823,6 +837,7 @@ try {
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const [width, height, id, street] of [
       [1280, 800, DC, "10th St NW"],
+      [375, 812, MONTGOMERY, "Fairmont Ave"],
       [320, 568, NYC, "W 40 St"],
     ]) {
       await page.setViewportSize({ width, height });
@@ -846,6 +861,35 @@ try {
         .locator(".eyebrow")
         .filter({ hasText: places[id].name })
         .waitFor();
+      if (id === MONTGOMERY) {
+        await page.locator(".weekday-counts").waitFor();
+        assert.equal(await page.locator(".weekday-counts b").count(), 7);
+        assert.equal(await page.locator("cw-hourly-chart, .dial").count(), 0);
+        await shot("bethesda");
+        await click("Vehicles");
+        testingCounty = true;
+        await click("Montgomery County ticket history");
+        const countyForm = page.locator("dialog");
+        await countyForm.getByText(/Montgomery County receives your plate/).waitFor();
+        assert.equal(await countyForm.locator("select").first().inputValue(), MONTGOMERY);
+        const states = countyForm.locator("select").nth(1);
+        assert.equal(await states.locator("option").count(), 51);
+        await states.selectOption({ label: "VA" });
+        assert.equal(await states.inputValue(), "VA");
+        await countyForm.getByRole("button", { name: /VA DEMO123/ }).click();
+        await countyForm.getByText("50 of 51 saved tickets").waitFor();
+        await shot("county-history");
+        await click("Load more tickets");
+        await countyForm.getByText(/Couldn’t verify the ticket history/).waitFor();
+        assert.equal(await countyForm.locator("article").count(), 50);
+        await click("Retry");
+        await countyForm.getByText("51 of 51 saved tickets").waitFor();
+        assert.equal(await countyForm.locator("article").count(), 51);
+        assert.equal(await button("Load more tickets").count(), 0);
+        await click("Close settings");
+        testingCounty = false;
+        await click("Ticket risk");
+      }
       if (id === DC) {
         await page.setViewportSize({ width: 2519, height: 1380 });
         await page.waitForFunction(
@@ -879,7 +923,7 @@ try {
         await shot("dc-zoom-out");
       }
     }
-    assert.deepEqual(areaRequests, [places[DC].point, places[NYC].point]);
+    assert.deepEqual(areaRequests, [places[DC].point, places[MONTGOMERY].point, places[NYC].point]);
     await page.setViewportSize({ width: 390, height: 844 });
     await click("Change");
     await click("Syracuse");
@@ -958,7 +1002,7 @@ try {
     await page.route("**/api/v1/web/account-data/", (route) =>
       route.fulfill({ json: database }),
     );
-    for (const endpoint of ["vehicles/**", "garage-cars/**", "lookup/", "tickets/**"]) {
+    for (const endpoint of ["vehicles/**", "garage-cars/**", "tickets/**"]) {
       await page.route("**/api/v1/web/" + endpoint, (route) => {
         const req = route.request();
         assert.ok(req.headers()["x-curbwatch-owner"]);
@@ -979,19 +1023,14 @@ try {
     [409, "plate_capacity", "Stop monitoring one plate in every city."],
   ]) {
     enrollmentFailure = { status, json: { code, detail } };
-    await click("Check, save and monitor");
+    await click("Save and monitor");
     await page.getByText(detail, { exact: true }).waitFor();
     assert.equal(await alerts.isChecked(), false);
-    assert.equal(lookups, 1, "Retrying enrollment reuses the checked plate");
+    assert.equal(historyReads, 0, "No history before enrollment succeeds");
   }
-  await click("Check, save and monitor");
+  await click("Save and monitor");
   await page.getByText("Sample ticket").waitFor();
-  const checkCooldown = async (time) => {
-    const check = button("Check again in " + time);
-    await check.waitFor();
-    assert.ok(await check.isDisabled());
-  };
-  await checkCooldown("2:00");
+  assert.equal(historyReads, 1);
   const ticketTags = page.locator(".ticket-row cw-ticket-status");
   assert.deepEqual(await ticketTags.allInnerTexts(), [
     "Owed",
@@ -1046,7 +1085,7 @@ try {
     .locator("cw-settings")
     .getByRole("button", { name: /NY TEST482/ })
     .click();
-  await see("No tickets reported yet.");
+  await see("4 of 4 saved tickets");
   assert.equal(await alerts.isChecked(), false);
   await alerts.check();
   await page
@@ -1059,30 +1098,11 @@ try {
   await click("Add");
   assert.equal(await alerts.isChecked(), true);
   await click("Back");
-  await checkCooldown("2:00");
-  const checkTime = await page.evaluate(() => Date.now());
-  const advanceChecks = (seconds) =>
-    page.clock.setFixedTime(new Date(checkTime + seconds * 1000));
-  await advanceChecks(119);
-  await checkCooldown("0:01");
-  assert.equal(lookups, 1);
-  await advanceChecks(120);
-  await click("Check Now");
-  await checkCooldown("2:00");
-  assert.equal(lookups, 2);
-  await page.locator(".cardrow").first().click();
-  await checkCooldown("2:00");
-  // The same plate was just checked in another browser.
-  lookupFailure = 429;
-  await advanceChecks(240);
-  await click("Check Now");
-  await checkCooldown("0:37");
-  await advanceChecks(277);
-  lookupFailure = 503;
-  await click("Check Now");
-  await checkCooldown("2:00");
-  await click("Back");
-  await checkCooldown("2:00");
+  const beforeRefresh = historyReads;
+  const refreshed = page.waitForResponse(r => r.url().includes("/garage-cars/") && r.request().method() === "PUT");
+  await click("Refresh history");
+  await refreshed;
+  assert.equal(historyReads, beforeRefresh + 1);
   if (!process.env.PWA_URL) {
     assert.equal(enrollments, 0);
     assert.equal(database.cars.length, 1);
@@ -1106,15 +1126,12 @@ try {
     await alerts.press("Space");
     assert.equal(await alerts.isChecked(),false);
     await alerts.press("Space");
-    await click("Check, save and monitor");
-    await see("No tickets found. Confirm that NEW731 is correct.");
-    assert.equal(enrollments, 0);
-    await click("Confirm, save and monitor");
+    await click("Save and monitor");
     await see("Retry enrollment");
-    await click("Confirm, save and monitor");
-    await see("No tickets on record.");
+    await click("Save and monitor");
+    await see("Waiting for the first scheduled check.");
     assert.equal(enrollments, 2);
-    assert.equal(lookups, 3);
+    assert.equal(historyReads, beforeRefresh + 1);
   }
   const paths = await page.evaluate(async () =>
     Promise.all(

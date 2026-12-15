@@ -31,9 +31,6 @@ enum PortalError: Error, Equatable, Sendable, LocalizedError {
     case missingTicketNumber
     /// Backend: "The portal returned a ticket for a different license plate".
     case differentPlate
-    /// New-plate lookups only: a ticket with no plate number.
-    /// Backend: "The ticket response did not identify a license plate. Try again later."
-    case missingPlate
     /// A ticket whose fields have the wrong JSON types (a string `location`, an object
     /// `surcharges`, …). Backend collector: "Unable to process ticket data. Try again shortly."
     case invalidTicketData
@@ -53,7 +50,6 @@ enum PortalError: Error, Equatable, Sendable, LocalizedError {
         case .invalidIssueDate: String(localized: "Syracuse's ticket site sent an issue date CurbWatch couldn't read.")
         case .missingTicketNumber: String(localized: "A ticket from Syracuse's site is missing its ticket number.")
         case .differentPlate: String(localized: "Syracuse's ticket site returned a ticket for a different license plate.")
-        case .missingPlate: String(localized: "The ticket response didn't identify a license plate. Try again later.")
         case .invalidTicketData: String(localized: "Unable to process ticket data. Try again shortly.")
         }
     }

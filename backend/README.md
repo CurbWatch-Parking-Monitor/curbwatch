@@ -99,11 +99,10 @@ Open **Plate reviews** in Django admin and filter **Reviewed at** for records wi
 
 - At least three additions and three complete stops, including repeats of the same registration.
 - At least five distinct plate numbers added.
-- At least eight distinct plate numbers checked while unmonitored. The counter includes attempts that reached the provider even if the provider failed. Refreshing monitored plates and background checks do not count.
 
 The queue records possible misuse. A household registering several vehicles can also reach a threshold. Review the counts alongside any reported incidents before taking action. To acknowledge a flag, select it and choose **Mark selected flags as reviewed**. Grant `core.view_platereview` to read and `core.change_platereview` to acknowledge. A later qualifying event reopens the row. Flags never automatically suspend an account.
 
-The dispatch task prunes activity after 24 hours and review summaries 30 days after the latest flag for each reason. Activity contains timestamps, event kinds and account-specific keyed digests for additions and unmonitored lookups. Review summaries contain counts without digests. Neither table stores raw plates, ticket details or locations. The ordinary monitoring records have a separate lifecycle. Removing a car from the garage and staff maintenance actions are outside the customer activity counters.
+The dispatch task prunes activity after 24 hours and review summaries 30 days after the latest flag for each reason. Activity contains timestamps, event kinds and account-specific keyed digests for additions. Review summaries contain counts without digests. Neither table stores raw plates, ticket details or locations. The ordinary monitoring records have a separate lifecycle. Removing a car from the garage and staff maintenance actions are outside the customer activity counters.
 
 ### Upgrading an existing archive
 
@@ -119,23 +118,25 @@ Keep the same project name and volume. To restore a dump into a fresh test insta
 
 ## Scheduled jobs
 
-Nightly public imports and ticket monitoring for Syracuse, Washington, DC and New York City default to on. A signed-in garage save enrolls the vehicle across enabled cities. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Explicit settings in an existing `.env` take precedence. After changing them, run `docker compose up --build -d --wait`. Setting `SYNC_PUBLIC=false` pauses scheduled downloads while all three bundled maps remain available.
+Nightly public imports and ticket monitoring for Montgomery County, Syracuse, Washington, DC and New York City default to on. A signed-in garage save enrolls the vehicle across enabled cities. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Explicit settings in an existing `.env` take precedence. After changing them, run `docker compose up --build -d --wait`. Setting `SYNC_PUBLIC=false` pauses scheduled downloads while all four bundled maps remain available.
 
 One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
 
 | Setting | Effect when true |
 | --- | --- |
 | SYNC_PUBLIC | The imports worker fetches public records at 03:00 in each registered city’s time zone. Retries can start until 06:00. A missed window waits for the next night. Syracuse uses public ArcGIS ticket and street feeds. Incomplete downloads and invalid snapshots leave the previous version active. |
-| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. Syracuse and DC checks run about hourly. NYC uses publication updates. New and changed tickets produce private in-app notifications. |
+| ENABLE_CHECKS | An authenticated user can confirm a vehicle for recurring checks. Montgomery County, Syracuse and DC checks run about hourly. NYC uses publication updates. New and changed tickets produce private in-app notifications. |
+| ENABLE_MONTGOMERY_CHECKS | Defaults to true. Allow [Montgomery County](#montgomery-county-maryland) checks and enrollment while ENABLE_CHECKS is true. |
 | ENABLE_DC_CHECKS | Allow DC enrollment and recurring checks when ENABLE_CHECKS is true. The checks worker needs its provider credential. |
 | ENABLE_NYC_CHECKS | Allow NYC enrollment and recurring checks when ENABLE_CHECKS is true. |
 
 ### Full public history
 
-New installations serve three bundled maps immediately. The first public sync populates **Public violations** with individual parking tickets. Keep the city records, public archive and migration 0011's import state together when backing up. Private vehicle checks use a separate table and schedule.
+New installations serve four bundled maps immediately. The first public sync populates **Public violations** with individual parking tickets. Keep the city records, public archive and migration 0011's import state together when backing up. Private vehicle checks use a separate table and schedule.
 
 | City | First load | Later nightly checks |
 | --- | --- | --- |
+| Montgomery County | Archive the fiscal year available in [DOT Parking Tickets](https://data.montgomerycountymd.gov/d/uyb2-cfmc). | Check release timestamps for tickets, roads and urban districts. Reload the published fiscal year when any changes. Keep earlier years. |
 | Syracuse | Load [2007–2022](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2007_2022/FeatureServer/0) by year, then the [current feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) including undated tickets. | Check each layer's revision separately. A new modern release fetches the latest saved week, new dates, undated records and earlier months with changed counts. A replacement historical layer refreshes its affected years. |
 | Washington, DC | All published monthly tables from [January 2009](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2009/MapServer) through the latest complete month. | Check the latest 13 complete months and any gap since the last import. Download only missing months or those with changed counts or URLs. |
 | New York City | Every issuance file from [FY 2014](https://data.cityofnewyork.us/d/jt7v-77mi) onward. Include parking summonses dated through today, earlier postings and undated records. Exclude camera and other nonparking codes. | Check file revisions and compare daily counts. Reconcile changed dates across all overlapping files. |
@@ -278,6 +279,25 @@ Signup, login, password reset and successful password change generate email when
 4. Use the updated TestFlight app on a physical iPhone. Sign in, turn on **Push alerts for monitored vehicles** in Settings, allow notifications and tap **Send test push**. Look for **CurbWatch test alert** on that phone. In Django admin, a `push_test` delivery marked `sent` means APNs accepted the request. Confirm actual receipt separately. A pending delivery with zero attempts suggests the scheduler or delivery worker needs attention.
 5. Enroll an authorized vehicle and verify its first successful check. Existing tickets form the baseline. Verify a later new ticket or status change reaches the phone and opens Vehicles. For a repeatable check without live plate data, run the delivery tests against the isolated test database.
 
+## Montgomery County, Maryland
+
+The countywide archive and the downtown Bethesda map share the code `us-md-montgomery-county`. The annual DOT file omits AM/PM. The [v2 snapshot](API.md) shows historical weekday counts and leaves hourly activity unavailable. See the [coverage audit](../docs/maryland-plan.md) for the match method, excluded facilities and expansion candidates.
+
+~~~sh
+docker compose exec imports python manage.py audit_montgomery
+docker compose exec imports python manage.py sync_city us-md-montgomery-county
+~~~
+
+The audit downloads and validates the public feeds without writing to the database. To regenerate the bundled map, run the audit with `--write-seed /tmp/montgomery-county.json.gz` and copy the file to `backend/seeds/`. The sync checks for a completed July–June release with records in every month, unique ticket numbers, stable daily counts and unchanged metadata. The map requires at least 70% coverage of eligible Bethesda addresses. A failed refresh leaves the last published data intact. Use `--full` to force reconciliation even when release timestamps are unchanged. The first sync can only recover the fiscal year still available at the source.
+
+The [county parking portal](https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp) receives the plate and state for an authorized registration. Checks run about hourly. A garage save enrolls eligible registrations when enabled. Upgrading does not enroll existing vehicles. The first successful check establishes a baseline. The county warns that tickets may take seven days to appear. An explicit zero balance leaves previous ticket details intact. The developer API keeps the completeness flag false.
+
+**Positive results still require live verification.** The checker accepts the observed zero-balance response and provisionally supports the DC-style eTIMS ticket table. A positive result requires a matching registration, unique ticket numbers and reconciled amounts. DC adjudication colors have no assigned county meaning. An unfamiliar layout triggers a retry. Only the search form is submitted.
+
+The worker saves all verified rows from the initial county response in batches of 500. Repeated results update history by ticket number. A partial range or multiple-page indicator stops the import and preserves the previous check while the county paging format awaits verification. The account API serves 50 saved tickets per page. The [county integration test](core/tests/test_montgomery.py) exercises 1,001 synthetic tickets across 21 account pages, including a repeat and an incomplete response.
+
+With `SENTRY_DSN` configured, include `MONTGOMERY_TICKET_PARSE_SUCCESS` (info), `MONTGOMERY_TICKET_PARSE_FAILED` and `MONTGOMERY_UNEXPECTED_RESPONSE` (error) in the team’s Sentry alert rules. Use [Ticket parser verification](#ticket-parser-verification) to locate the first matching case locally within 24 hours. A registration alone generates no signal.
+
 ## Washington, DC
 
 The backend includes DC by default. For an existing installation, the usual `docker compose up --build -d --wait` adds the map automatically. The seed contains only block aggregates and street geometry. The iPhone uses it through Nearby Streets.
@@ -342,7 +362,7 @@ Sentry Crons requires whole minutes. Set up uptime checks separately after deplo
 
 The [ticket diagnostics helper](core/providers/ticket_diagnostics.py) observes existing checks.
 It never starts a lookup. Filter **curbwatch-backend** by environment and the `signal` tag.
-The active parsers use `DC` and `NYC`. The helper also supports `BUFFALO` for a separate pilot.
+The active parsers use `MONTGOMERY`, `DC` and `NYC`. The helper also supports `BUFFALO` for a separate pilot.
 Only production events are candidates for live verification.
 
 | Example signal | Meaning and response |

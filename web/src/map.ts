@@ -13,6 +13,7 @@ import type { Map as MapGL } from "maplibre-gl";
 import {
   Block,
   City,
+  DC,
   Point,
   colors,
   nearest,
@@ -47,6 +48,7 @@ type Shape = [string, number[], string];
         @for (p of cityPins; track p.code) {
           <button
             class="city-pin"
+            [class.dc]="p.code === dc"
             [class.current]="city.code === p.code"
             [attr.aria-label]="'Explore ' + p.name"
             [style.left.px]="p.x"
@@ -88,7 +90,7 @@ type Shape = [string, number[], string];
     }
     <small class="credits">
       @if (wide) {
-        Natural Earth · Syracuse, DC &amp; NYC Open Data
+        Natural Earth · Syracuse, DC, Montgomery County &amp; NYC Open Data
       } @else {
         {{ city.data.attribution }}
         @if (city.code === syr) {
@@ -131,6 +133,7 @@ export class StreetMap {
   @ViewChild("labels") labels!: ElementRef<HTMLDivElement>;
   @ViewChild("surface") surface!: ElementRef<HTMLCanvasElement>;
   syr = SYR;
+  dc = DC;
   sign?: Point;
   pin?: Point;
   dot?: Point;
@@ -625,7 +628,8 @@ export class StreetMap {
     const selected = this.active;
     // Paint all visible activity in one stroke per color. Drawing thousands
     // of separate paths during a wheel or pinch gesture stalls the camera.
-    const groups = colors.map(() => [] as Block[]);
+    const activityColors = [...colors, "#4783d6"];
+    const groups = activityColors.map(() => [] as Block[]);
     const highlights = new Set<Block>();
     for (const b of visible) {
       if (b === selected || this.ticket.includes(b)) continue;
@@ -635,12 +639,13 @@ export class StreetMap {
       }
       const a = this.city.rate(b, win.day, win.start, win.count);
       if (a) groups[a.level].push(b);
+      else if (b.weekdays && b.tickets) groups[3].push(b);
     }
     g.globalAlpha = this.classic ? 0.78 : 0.7;
     groups.forEach((blocks, i) => {
       g.beginPath();
       for (const b of blocks) b.lines.forEach(path);
-      stroke(colors[i], Math.min(5, 3.8 * size));
+      stroke(activityColors[i], Math.min(5, 3.8 * size));
     });
     g.globalAlpha = 1;
     if (selected) highlights.add(selected);
@@ -649,7 +654,7 @@ export class StreetMap {
       const focus = selected === b,
         isTicket = this.ticket.includes(b);
       const a = this.city.rate(b, win.day, win.start, win.count);
-      const color = isTicket ? "#2e6bff" : a ? colors[a.level] : "#999da5";
+      const color = isTicket || (b.weekdays && b.tickets) ? "#2e6bff" : a ? colors[a.level] : "#999da5";
       g.beginPath();
       b.lines.forEach(path);
       if (focus || isTicket) {

@@ -1,7 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from unittest.mock import patch
 
 from django.contrib.auth.models import Permission
 from django.core.cache import cache
@@ -58,9 +57,9 @@ class PlateLimits(APITestCase):
         url = API + ("web/" if web else "") + "vehicles/" + str(item.pk) + "/"
         self.assertEqual(self.client.delete(url).status_code, 204)
 
-    def test_account_required_for_lookups_and_saves(self):
+    def test_account_required_for_monitoring_and_saves(self):
         for prefix in ("", "web/"):
-            for path in ("lookup/", "vehicles/", "vehicles/garage/"):
+            for path in ("vehicles/", "vehicles/garage/"):
                 response = APIClient().post(API + prefix + path, DATA, format="json")
                 self.assertIn(response.status_code, (401, 403))
         self.assertFalse(PlateActivity.objects.exists())
@@ -165,29 +164,17 @@ class PlateLimits(APITestCase):
         )
         self.assertEqual(self.single("TEST5").status_code, 201)
 
-    @patch("core.private.syracuse_portal.check", return_value=[])
-    def test_unmonitored_distinct_searches_only_and_retention(self, check):
-        def lookup(plate, web=False):
-            return self.client.post(
-                API + ("web/" if web else "") + "lookup/",
-                {"plate": plate, "confirmed": True},
-                format="json",
-            )
-
+    def test_registration_activity_and_review_retention(self):
         self.assertEqual(self.single("SAVED").status_code, 201)
-        self.assertEqual(lookup("SAVED").status_code, 200)
-        for i in range(7):
-            self.assertEqual(lookup(f"TRY{i}", web=i % 2).status_code, 200)
-        self.assertEqual(lookup("try1").status_code, 429)
-        cache.clear()
-        self.assertEqual(lookup("try1").status_code, 200)
-        self.assertFalse(PlateReview.objects.exists())
-        self.assertEqual(lookup("TRY7").status_code, 200)
-        self.assertEqual(check.call_count, 10)
-        self.assertEqual(PlateActivity.objects.filter(kind=Kind.LOOKUP).count(), 8)
-        flag = PlateReview.objects.get()
-        self.assertEqual((flag.reason, flag.distinct_checked), (Reason.LOOKUPS, 8))
-        self.assertNotIn("TRY", str(flag.__dict__))
+        PlateReview.objects.create(
+            user=self.user,
+            reason=Reason.ADDITIONS,
+            flagged_at=timezone.now(),
+            additions=5,
+            stops=0,
+            distinct_added=5,
+            distinct_checked=0,
+        )
         self.assertTrue(all(len(row.digest) == 64 for row in PlateActivity.objects.all()))
         old = timezone.now() - timedelta(days=1)
         PlateActivity.objects.update(occurred_at=old)

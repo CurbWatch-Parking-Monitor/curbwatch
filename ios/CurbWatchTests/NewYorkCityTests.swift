@@ -30,7 +30,7 @@ import Testing
         {"id":7,"vehicle":"00000000-0000-0000-0000-000000000001","number":"0000000001",
         "details":{"description":"FIRE HYDRANT","balance_cents":null,"fine_cents":0,"status":"HEARING"}}
         """
-        let ticket = try JSONDecoder().decode(NYCAccountTicket.self, from: Data(body.utf8))
+        let ticket = try JSONDecoder().decode(MonitoredTicket.self, from: Data(body.utf8))
         #expect(ticket.number == "0000000001")
         #expect(ticket.details.balance_cents == nil)
         #expect(ticket.details.fine_cents == 0)

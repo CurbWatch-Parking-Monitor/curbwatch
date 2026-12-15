@@ -131,10 +131,6 @@ class Viewport(Private, APIView):
         return Response(nearby.encode_blocks(list(blocks)))
 
 
-class Lookup(Private, private.Lookup):
-    pass
-
-
 def lock_subscription(token):
     # A first registration has no row to lock. Serialize concurrent tabs on
     # the same subscription until the replacement has committed.
@@ -263,7 +259,6 @@ urlpatterns = [
     path("streets/nearby/", Nearby.as_view()),
     path("streets/viewport/", Viewport.as_view()),
     path("parking/", WebStays.as_view()),
-    path("lookup/", Lookup.as_view()),
     path("push/", Subscription.as_view()),
     path("reminders/", Reminders.as_view()),
     path("vehicles/", Vehicles.as_view()),

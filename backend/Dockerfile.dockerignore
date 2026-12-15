@@ -4,6 +4,7 @@ backend/**
 !backend/**/*.py
 !backend/requirements.txt
 !backend/seeds/washington-dc.json.gz
+!backend/seeds/montgomery-county.json.gz
 !backend/seeds/new-york-city.json.gz
 !landing/
 landing/**

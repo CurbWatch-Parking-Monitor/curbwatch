@@ -5,6 +5,7 @@ export interface RawBlock {
   from: string;
   to: string;
   key?: string;
+  weekdays?: number[];
   slots?: [number, number][];
   tickets?: number;
   fine?: number | null;
@@ -35,10 +36,12 @@ export interface Block extends RawBlock {
   detail: string;
 }
 export const SYR = "us-ny-syracuse",
+  MONTGOMERY = "us-md-montgomery-county",
   DC = "us-dc-washington",
   NYC = "us-ny-new-york-city";
 export const places: Record<string, { name: string; point: Point }> = {
   [SYR]: { name: "Syracuse", point: [-76.13555, 43.0416] },
+  [MONTGOMERY]: { name: "Bethesda, MD", point: [-77.097, 38.988] },
   [DC]: { name: "Washington, DC", point: [-77.026, 38.898] },
   [NYC]: { name: "New York City", point: [-73.986, 40.754] },
 };

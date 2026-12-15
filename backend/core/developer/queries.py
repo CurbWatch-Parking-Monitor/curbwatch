@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from core.activity import activity
 from core.models import Block, City, Ticket
+from core.providers import montgomery, washington_dc
 
 from .access import missing
 from .checks import accepting
@@ -125,7 +126,8 @@ def summary(access, args, *_):
     vehicle = access.vehicle(args.id)
     totals = dict(outstanding=0, paid=0, known_balance_cents=0, tickets=0)
     details = freshness(vehicle)
-    complete = not details["stale"] and vehicle.city_id != "us-dc-washington"
+    # A zero balance at eTIMS cannot establish a complete payment history.
+    complete = not details["stale"] and vehicle.city_id not in (washington_dc.CODE, montgomery.CODE)
     for record in (
         Ticket.objects.filter(vehicle=vehicle).values_list("details", flat=True).iterator()
     ):

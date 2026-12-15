@@ -60,6 +60,8 @@ class StaffReferenceTests(TestCase):
             paths = spec["paths"]
             self.assertTrue(all(path.startswith("/api/v1/") for path in paths))
             self.assertIn("/api/v1/vehicles/", paths)
+            self.assertNotIn("/api/v1/lookup/", paths)
+            self.assertNotIn("/api/v1/web/lookup/", paths)
             self.assertIn("/api/v1/web/bootstrap/", paths)
             self.assertEqual(
                 paths["/api/v1/web/tickets/"]["get"]["security"], [{"browserSession": []}]

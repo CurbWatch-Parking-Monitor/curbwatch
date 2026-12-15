@@ -34,7 +34,7 @@ docker compose up --build -d --wait
 curl -fsS http://127.0.0.1:8086/health/
 ```
 
-The bootstrap command creates a private .env once. The API starts with maps for Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all three cities. You need a CurbWatch account to add vehicles or look up tickets. Saving a vehicle starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
+The bootstrap command creates a private .env once. The API starts with maps for [Bethesda, Maryland](backend/README.md#montgomery-county-maryland), Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all four jurisdictions. You need a CurbWatch account to add vehicles or read monitored ticket history. Saving a vehicle starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
 
 Nearby Streets selects the closest covered city for block activity, planned stays and saved parking. The offline iPhone map covers Syracuse. DC ticket monitoring uses a server-side [CapSolver integration](backend/README.md#private-ticket-checks). Vehicles also links to DC DMV. NYC account monitoring uses NYC Open Data. Expect weekly publication of new tickets.
 

@@ -22,7 +22,7 @@ from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehi
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
 from .plate_checks import PlateLookup, claim_due
-from .providers import CHECKERS, IMPORTERS, enabled_checkers, new_york_city, nyc_finance
+from .providers import CHECKERS, IMPORTERS, enabled_checkers, montgomery, new_york_city, nyc_finance
 from .providers.issuers import officer_fields, ticket_details
 from .providers.ticket_diagnostics import review_registration
 from .schedule import next_night, nightly_window
@@ -79,20 +79,50 @@ def dispatch(self):
 
 
 def reconcile(vehicle, rows):
+    # The worker holds this enrollment's row lock for the whole reconciliation.
+    # Load a county history once, including when hundreds of unchanged tickets
+    # are returned together. The parser has already checked unique numbers.
+    saved = None
+    if vehicle.city_id == montgomery.CODE and rows:
+        saved = {t.number: t for t in Ticket.objects.filter(vehicle=vehicle).order_by()}
+        if not saved and not vehicle.last_success:
+            tickets = Ticket.objects.bulk_create(
+                [
+                    Ticket(
+                        vehicle=vehicle,
+                        number=row["ticket_number"],
+                        details=ticket_details(row),
+                        **officer_fields(row),
+                    )
+                    for row in rows
+                ],
+                batch_size=500,
+            )
+            if vehicle.notifications_enabled:
+                Notification.objects.bulk_create(
+                    [Notification(ticket=ticket, event="new") for ticket in tickets], batch_size=500
+                )
+            # Only the developer check receipt has a 50-change preview limit.
+            return dict(
+                new=len(tickets), changed=0, changes=tickets[:50], truncated=len(tickets) > 50
+            )
     result = {"new": 0, "changed": 0, "changes": [], "truncated": False}
     for source in rows:
         row = ticket_details(source)
         identifiers = officer_fields(source)
         number = row["ticket_number"]
-        ticket, created = Ticket.objects.get_or_create(
-            vehicle=vehicle, number=number, defaults={"details": row, **identifiers}
-        )
+        if saved is not None and number in saved:
+            ticket, created = saved[number], False
+        else:
+            ticket, created = Ticket.objects.get_or_create(
+                vehicle=vehicle, number=number, defaults={"details": row, **identifiers}
+            )
         status_changed = any(
             ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
         )
         status_event = status_changed
         balance_event = ticket.details.get("balance_cents") != row.get("balance_cents")
-        if vehicle.city_id == new_york_city.CODE:
+        if vehicle.city_id in (new_york_city.CODE, montgomery.CODE):
             status_changed |= ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
             changed = {k: v for k, v in identifiers.items() if getattr(ticket, k) != v}

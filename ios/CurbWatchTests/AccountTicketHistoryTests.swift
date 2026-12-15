@@ -3,51 +3,58 @@ import Testing
 @testable import CurbWatch
 
 @MainActor
-@Suite struct AccountTicketLookupTests {
-    @Test func guestsCannotCheckPlates() async {
+@Suite struct AccountTicketHistoryTests {
+    @Test func guestsCannotEnroll() {
         let session = Session()
         session.isAvailable = false
         let store = VehicleStore(fileURL: VehicleTestSupport.temporaryFile(), portal: session)
-        await #expect(throws: VehicleStoreError.signInRequired) {
-            try await store.lookUp(plate: "TEST123")
+        #expect(throws: VehicleStoreError.signInRequired) {
+            try store.validateAddition("TEST123")
         }
-        #expect(store.vehicles.isEmpty)
     }
 
     @MainActor private final class Session: TicketSearching {
         var isAvailable = true
         var signOutDuringRequest = false
-        func search(plate: String) async throws -> [PortalTicket] {
+        var result: MonitoredHistory?
+        func history(for vehicle: Vehicle) async throws -> MonitoredHistory? {
             if signOutDuringRequest { isAvailable = false }
-            return []
+            return result
         }
-        func lookUp(plate: String) async throws -> [PortalTicket] { try await search(plate: plate) }
         func endSession() async {}
     }
 
     @Test func signOutDiscardsIncomingResultsAndInvalidatesPriorChecks() async throws {
         let session = Session()
         let store = VehicleStore(fileURL: VehicleTestSupport.temporaryFile(), portal: session)
-        let previous = try await store.lookUp(plate: "TEST123")
+        let vehicle = try store.addEnrolled("TEST123", kind: .car, nickname: nil, state: .newYork)
+        session.result = MonitoredHistory(tickets: [VehicleTestSupport.ticket("B1")], lastSuccess: .now)
         session.signOutDuringRequest = true
-        await #expect(throws: VehicleStoreError.signInRequired) {
-            try await store.lookUp(plate: "TEST456")
-        }
+        #expect(await store.refresh(vehicle.id) == .cancelled)
+        #expect(store.tickets(for: vehicle.id).isEmpty)
         #expect(throws: VehicleStoreError.signInRequired) {
-            try store.add(previous, kind: .car, nickname: nil, state: .newYork, confirmedNoTickets: true)
+            try store.addEnrolled("TEST456", kind: .car, nickname: nil, state: .newYork)
         }
-        #expect(store.vehicles.isEmpty)
+    }
+
+    @Test func pendingIsDistinctFromSuccessfulEmptyHistory() async throws {
+        let session = Session()
+        let store = VehicleStore(fileURL: VehicleTestSupport.temporaryFile(), portal: session)
+        let vehicle = try store.addEnrolled("TEST123", kind: .car, nickname: nil, state: .newYork)
+        #expect(await store.refresh(vehicle.id) == .pending)
+        #expect(store.vehicle(vehicle.id)?.lastSuccess == nil)
+        let checked = VehicleTestSupport.utc("2024-11-04T14:30:00+00:00")
+        session.result = MonitoredHistory(tickets: [], lastSuccess: checked)
+        #expect(await store.refresh(vehicle.id) == .checked(new: 0, updated: 0))
+        #expect(store.vehicle(vehicle.id)?.lastSuccess == checked)
     }
 
     @Test func fullGarageRejectsNewSavesBeforeEnrolling() async throws {
         let store = VehicleStore(fileURL: VehicleTestSupport.temporaryFile(), portal: Session())
         for i in 1...5 {
-            let result = try await store.lookUp(plate: "TEST\(i)")
-            try store.add(result, kind: .car, nickname: nil, state: .newYork, confirmedNoTickets: true)
+            try store.addEnrolled("TEST\(i)", kind: .car, nickname: nil, state: .newYork)
         }
         let draft = VehicleDraft(plate: "TEST6")
-        await draft.runCheck(in: store)
-        draft.confirmedNoTickets = true
         await #expect(throws: VehicleStoreError.garageFull) {
             try await draft.saveAndMonitor(in: store) { _ in
                 Issue.record("A full garage must not start account monitoring.")
@@ -67,23 +74,31 @@ import Testing
     }
 
     @Test func decodesServerTicketsAndRejectsIncompleteResponses() throws {
+        let id = UUID()
         let text = """
-        {"tickets":[{"ticket_number":"CASE1","issued_at":"2024-11-04T14:30:00+00:00",
+        {"count":51,"next":"page2","results":[{"vehicle":"\(id)","number":"CASE1","details":{"ticket_number":"CASE1","issued_at":"2024-11-04T14:30:00+00:00",
          "description":"Parking violation","location_name":"WAVERLY AVE","location_id":"39",
          "fine_cents":2500,"surcharge_cents":0,"additional_fees_cents":0,"balance_cents":2500,
-         "status_id":"96","status":"Open"}]}
+         "status_id":"96","status":"Open"}}]}
         """
         for response in [text, text.replacingOccurrences(of: "\"96\"", with: "96")] {
-            let result = try AccountTicketLookup.tickets(from: Data(response.utf8))
+            let page = try AccountTicketHistory.decodePage(Data(response.utf8), vehicle: id)
+            #expect(page.hasMore)
+            #expect(page.count == 51)
+            let result = page.tickets
             let ticket = try #require(result.first)
             #expect(ticket.number == "CASE1")
             #expect(ticket.statusID == 96)
             #expect(ticket.balanceCents == 2500)
             #expect(ticket.issuedAt == VehicleTestSupport.utc("2024-11-04T14:30:00+00:00"))
         }
-        #expect(try AccountTicketLookup.tickets(from: Data(#"{"tickets":[]}"#.utf8)).isEmpty)
+        #expect(throws: PortalError.invalidTicketData) {
+            try AccountTicketHistory.decodePage(Data(text.utf8), vehicle: UUID())
+        }
+        let empty = Data(#"{"results":[],"count":0,"next":null}"#.utf8)
+        #expect(try AccountTicketHistory.decodePage(empty, vehicle: id).tickets.isEmpty)
         #expect(throws: DecodingError.self) {
-            try AccountTicketLookup.tickets(from: Data(#"{"tickets":[{}]}"#.utf8))
+            try AccountTicketHistory.decodePage(Data(#"{"results":[{}],"count":1}"#.utf8), vehicle: id)
         }
     }
 }

@@ -19,6 +19,8 @@ struct MonitoringView: View {
     @State private var error: String?
     @State private var adding: Enrollment?
     @State private var stopping: MonitoredVehicle?
+    @State private var countyPlate = ""
+    @State private var countyState = PlateState(code: "MD")!
     @State private var dcPlate = ""
     @State private var dcState = PlateState(code: "DC")!
     @State private var nyPlate = ""
@@ -29,6 +31,10 @@ struct MonitoringView: View {
         Form {
             AccountPushSettings()
             nycEnrollment
+            if available.contains(MontgomeryTicketServices.code) {
+                plateEnrollment(name: "Montgomery County", code: MontgomeryTicketServices.code,
+                                number: $countyPlate, state: $countyState)
+            }
             Section {
                 if available.contains(DCTicketServices.code) {
                     TextField("Plate number", text: $dcPlate)
@@ -112,6 +118,8 @@ struct MonitoringView: View {
         } message: { enrollment in
             if enrollment.city == NYCTicketServices.code {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate, state and license type to NYC Open Data and saves matching parking tickets to your account. New tickets are published weekly. Alerts can arrive after the ticket date.")
+            } else if enrollment.city == MontgomeryTicketServices.code {
+                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and state to Montgomery County and saves matching tickets to your account.")
             } else if enrollment.city == DCTicketServices.code {
                 Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch stores its plate, state and ticket details for alerts. DC DMV receives the plate and state; CapSolver receives only the CAPTCHA image.")
             } else {
@@ -122,6 +130,39 @@ struct MonitoringView: View {
             get: { stopping != nil }, set: { if !$0 { stopping = nil } }
         ), titleVisibility: .visible, presenting: stopping) { item in
             Button("Stop monitoring", role: .destructive) { Task { await refresh(remove: item.id) } }
+        }
+    }
+
+    private func plateEnrollment(
+        name: String, code: String, number: Binding<String>, state: Binding<PlateState>
+    ) -> some View {
+        let plate = PlateText.validated(number.wrappedValue)
+        let states = PlateState.byName.filter { !["AS", "GU", "MP", "PR", "VI"].contains($0.code) }
+        return Section {
+            TextField("\(name) plate number", text: number)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Picker("Registration state", selection: state) {
+                ForEach(states) { item in
+                    Text("\(item.name) (\(item.code))").tag(item)
+                }
+            }
+            Button("Monitor \(name) tickets") {
+                guard let plate else { return }
+                adding = Enrollment(plate: plate, state: state.wrappedValue.code, city: code)
+            }
+            .disabled(plate == nil || subscriptions.contains {
+                $0.city == code && $0.plate == plate && $0.state == state.wrappedValue.code
+            })
+            NavigationLink("\(name) ticket history") {
+                ScrollView { CitySubscriptions(code: code, name: name).padding() }
+                    .navigationTitle("\(name) parking tickets")
+                    .sentryReplayMask()
+            }
+        } header: {
+            Text(name)
+        } footer: {
+            Text("Montgomery County receives your plate and state. Tickets can take up to seven days to appear.")
         }
     }
 

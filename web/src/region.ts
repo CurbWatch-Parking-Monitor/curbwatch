@@ -1,4 +1,4 @@
-import { DC, NYC, places, SYR, type Point } from "./risk.ts";
+import { DC, MONTGOMERY, NYC, places, SYR, type Point } from "./risk.ts";
 
 export const streetZoom = 14;
 export const blockZoom = 16.25;
@@ -88,13 +88,15 @@ export function overview(width: number, height: number) {
 // The nearby endpoint remains authoritative for individual block coverage.
 export function cityAt([lng, lat]: Point) {
   if (lng >= -76.22 && lng <= -76.06 && lat >= 42.97 && lat <= 43.1) return SYR;
+  // Downtown Bethesda overlaps the broader DC bounds.
+  if (lng >= -77.103 && lng <= -77.085 && lat >= 38.975 && lat <= 38.995) return MONTGOMERY;
   if (lng >= -77.13 && lng <= -76.89 && lat >= 38.8 && lat <= 39.01) return DC;
   if (lng >= -74.27 && lng <= -73.69 && lat >= 40.48 && lat <= 40.93)
     return NYC;
   return undefined;
 }
 
-// At the widest scale always frame all three cities, even after zooming
+// At the widest scale always frame all supported cities, even after zooming
 // out around an off-center cursor. Allow panning again as we zoom in.
 export function constrain(
   p: Point,

@@ -86,6 +86,7 @@ export interface Enrolled {
   source_updated_at: string | null;
 }
 export type CityInfo = { code: string; name: string; ticket_checks: boolean };
+export type AccountTicket = { vehicle: string; number: string; details: Ticket };
 export type Page<T> = { results: T[]; next: string | null };
 export type Inbox = {
   id: number;
@@ -415,7 +416,7 @@ export class Store {
         this.http.request<T>(method, "/api/v1/web/" + path, {
           body,
           headers,
-          timeout: path === "lookup/" ? 60000 : 15000,
+          timeout: 15000,
         }),
       );
       if (privateAction && g !== this.generation)
@@ -435,6 +436,25 @@ export class Store {
   private<T>(path: string, method = "GET", body?: unknown) {
     if (!this.user) throw Error("Sign in to continue.");
     return this.request<T>(path, method, body, true);
+  }
+  async ticketPage(id: string, page: number, previous: string[]) {
+    const data = await this.private<Page<AccountTicket> & { count: number }>(
+      "tickets/?vehicle=" + encodeURIComponent(id) + "&page=" + page,
+    );
+    // The worker may change the ordering between pages. Never report a
+    // complete history if a row was repeated, omitted or belongs elsewhere.
+    const seen = new Set(previous);
+    const invalid = "Couldn’t verify the ticket history. Refresh and try again.";
+    for (const row of data.results) {
+      if (row.vehicle !== id || !row.number || seen.has(row.number) ||
+          (row.details.ticket_number && row.details.ticket_number !== row.number))
+        throw Error(invalid);
+      seen.add(row.number);
+    }
+    if (!Number.isSafeInteger(data.count) ||
+        (data.next ? !data.results.length || seen.size >= data.count : seen.size !== data.count))
+      throw Error(invalid);
+    return data;
   }
   async pages<T>(path: string) {
     const rows: T[] = [];
@@ -578,7 +598,7 @@ export class Store {
     if (!saved?.id || this.loadError)
       throw Error("Could not verify the saved vehicle. Reload your account.");
     this.channel?.postMessage("data");
-    return result[0];
+    return { saved, registrations: result };
   }
   async garage(plate: string, car: Car | undefined, expected: Car) {
     if (!expected.id || !expected.revision || !this.cars.includes(expected))

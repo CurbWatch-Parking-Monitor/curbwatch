@@ -6,6 +6,7 @@ export const settingsPages: Record<string, string> = {
   developer: "API & MCP",
   account: "Account",
   profile: "Profile",
+  report: "Report a bug",
   monitor: "Ticket monitoring",
   inbox: "Notifications",
   history: "Parking history",

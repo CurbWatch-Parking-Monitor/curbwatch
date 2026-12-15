@@ -10,19 +10,22 @@ async function startMonitoring() {
   if (!response.ok) return;
   const { dsn, environment, release } = await response.json();
   if (!dsn) return;
-  const { configure } = await import("./sentry");
-  return configure(dsn, environment, release);
+  const { configure, sendReport } = await import("./sentry");
+  return { errors: configure(dsn, environment, release), sendReport };
 }
 
 // Start in parallel with Angular. Report early errors when ready and keep
 // Angular's normal console behavior even offline or with monitoring disabled.
 const monitoring = startMonitoring().catch(() => undefined);
+export const bugReporter = monitoring.then(
+  (client) => client?.sendReport ?? null,
+);
 const local = new ErrorHandler();
 export const webErrors = {
   handleError(error: unknown) {
     local.handleError(error);
     void monitoring
-      .then((handler) => handler?.handleError(error))
+      .then((client) => client?.errors.handleError(error))
       .catch(() => {});
   },
 };

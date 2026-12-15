@@ -43,6 +43,8 @@ Open [localhost:4200](http://localhost:4200/). The Angular development server pr
 
 ## Web error reporting
 
+Open **Report a bug** from the bug icon on the map or from **Settings**. The signed-in web app also accepts `/#settings/report`. When you send a report, CurbWatch includes the description, account ID, first and last names, and sign-in email in Sentry Feedback. Support can use the contact email to follow up. The app omits the page URL and screenshots. It confirms delivery after Sentry accepts the report and keeps the description in the open form if delivery fails. If reporting is unavailable, the form links to the support email.
+
 Set `SENTRY_WEB_DSN` to the **curbwatch-web** public client DSN in the ignored root `.env` or the deployment environment. Leave it empty to disable reporting. Set `SENTRY_WEB_RELEASE` to a build identifier if desired. The API uses the shared `SENTRY_ENVIRONMENT`, which defaults to `development`. Set it to `production` only in production.
 
 Compose passes the web variables to the API. After changing them, recreate the API container and reload the PWA. No frontend rebuild is needed. The app reads the public settings from `/web-config.json` without cookies or caching. Anyone using the app can read its DSN. Never use a Sentry auth token or the backend or landing project key here. The API and [content security policy](nginx.conf) allow Sentry US ingest hosts.

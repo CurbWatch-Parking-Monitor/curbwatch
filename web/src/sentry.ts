@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/angular";
+import type { User } from "./store";
 import type {
   ErrorEvent,
   ExhaustiveDataCollection,
@@ -58,6 +59,30 @@ function filterError(event: ErrorEvent): ErrorEvent | null {
       ],
     },
   };
+}
+
+export function sendReport(message: string, account: User) {
+  const first = account.first_name.trim() || undefined;
+  const last = account.last_name.trim() || undefined;
+  const name = [first, last].filter(Boolean).join(" ") || undefined;
+  const email = account.email.trim() || undefined;
+  // Override the SDK's default page URL, which can contain a private consent link.
+  // Only this feedback event gets the account, never the shared error scope.
+  return Sentry.sendFeedback(
+    { message, name, email, url: undefined },
+    {
+      includeReplay: false,
+      captureContext: {
+        user: {
+          id: String(account.id),
+          name,
+          email,
+          first_name: first,
+          last_name: last,
+        },
+      },
+    },
+  );
 }
 
 export function configure(dsn: string, environment: string, release?: string) {

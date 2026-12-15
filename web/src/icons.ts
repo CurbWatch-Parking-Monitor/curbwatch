@@ -13,6 +13,7 @@ const icons: Record<string, string> = {
   locate: "M21 3 3 11l7.4 2.5L13 21Z",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
   profile: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21q0-8 8-8t8 8Z",
+  bug: "M8 8V7a4 4 0 0 1 8 0v1M9 4 7 2m8 2 2-2M6 11a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v4a6 6 0 0 1-12 0zM12 13v8M6 10 3 7m3 7H2m5 4-3 3m14-11 3-3m-3 7h4m-5 4 3 3",
   back: "M15 5l-7 7 7 7",
   right: "M9 5l7 7-7 7",
   up: "m5 15 7-7 7 7",

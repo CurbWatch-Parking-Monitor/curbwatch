@@ -306,8 +306,11 @@ and a Compose `Canvas` with `Path.addPath`, `PathMeasure` for the trimmed reveal
 ## Sentry monitoring
 
 Tap the bug icon below the profile icon on the map, or choose **Report a bug**
-in Settings, to send a description through Sentry Feedback. The form skips name, email and screenshots. Builds without
-Sentry show the support email instead.
+in Settings, to send a description through Sentry Feedback. Sending a report includes
+the signed-in account’s ID, first and last names and sign-in email when available.
+The feedback name and contact email let support follow up without asking for those
+details again. The app attaches these fields only to the report and skips screenshots.
+Builds without Sentry show the support email instead.
 
 Use only the **curbwatch-ios** client DSN. For Run and Archive from Xcode, create
 the ignored file `ios/Support/Monitoring.local.xcconfig` with a single line like this

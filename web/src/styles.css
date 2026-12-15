@@ -145,6 +145,12 @@ cw-map {
 .map-base {
   cursor: grab;
 }
+/* The camera buffer is downsampled. Keep the gesture target pixel-aligned
+   with the street layer even when the buffer dimensions round up or down. */
+.map-base .maplibregl-canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
 .map-base:active {
   cursor: grabbing;
 }

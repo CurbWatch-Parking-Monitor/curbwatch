@@ -25,8 +25,8 @@ Open [localhost:4200](http://localhost:4200/). The Angular development server pr
 
 ## Data and device behavior
 
-- Zoom out from a block to choose a city. The map uses the same available cities as Search. Select a city on the map or in the panel to return to street level. **Show all** brings the region into view. The [regional map](../THIRD_PARTY_NOTICES.md) is cached with the app and does not request external tiles. Its simplified streets are for orientation. Buffalo, DC and NYC block activity requires a connection.
-- At street level, panning or zooming out keeps your selected block. In a connected area the app sends the visible map bounds rounded outward to three decimal places to [the web API](../backend/API.md#browser-sessions) as needed. The cached street grid provides context while detailed activity loads. The bundled Syracuse map works without these requests.
+- Pan or zoom to see activity across the visible street grid. Click a street in the city overview to open its block details, or select a city to visit its center. **Show all** fits all supported cities on the [regional map](../THIRD_PARTY_NOTICES.md). At that scale the street grid and activity colors are hidden.
+- The app keeps the selected block while loading the visible area. It sends [the web API](../backend/API.md#browser-sessions) padded map bounds rounded outward to three decimal places. The city overview requests street lines grouped by activity for the selected hours. Small pans reuse a canvas with a 96 px margin. Longer overlapping pans request exposed strips, with a full refresh after three extensions or when the selected hours change. Dense city views use one backing pixel per CSS pixel. Street-level views retain high-DPI detail within a five-megapixel canvas budget. Street level loads full block details. The cached map provides context while requests finish and uses no external tiles. The bundled Syracuse map works offline.
 - Each launch or reload requires a connection to verify the browser session. Once verified, the app can keep using its local Syracuse map and timer offline until the session expires. The app offers an update when a new worker finishes installing. Close other tabs before accepting an update. The worker never saves API responses. Local storage may be evicted by the browser.
 - The initial selection is the 100 block of Marshall St in Syracuse. Use the locate control to share a fix with the app. Use Settings → Nearby streets for location-based server queries. Search always includes Syracuse. It also offers Buffalo, Washington, DC and New York City when the server lists their snapshots. A remote area needs a connection. The offline map draws streets from the same snapshots and includes additional [OpenStreetMap](../THIRD_PARTY_NOTICES.md) context around University Hill. Other areas show the streets in the loaded data.
 - PostgreSQL stores the garage, parking history and current timer, profile, photo and preferences. The app restores these on sign-in and foreground. Private saves require connectivity. In Settings, review earlier browser data and choose **Import and monitor**. Only the signed-in account’s previous database is read. Import removes a record from browser storage after a successful server response.
@@ -62,5 +62,26 @@ WEBKIT=1 npm run e2e
 ```
 
 The browser test starts a temporary static server, uses synthetic tickets and a generated plate image, and exercises signup, login, deep links, cross-tab logout, the installed worker, map, panel, offline stay, profile, chart and garage. Set `CW_SHOTS` to a temporary directory to capture screenshots. For Chromium integration checks only, set `PWA_URL` to a **disposable** local Compose web service with mail, push and external providers disabled. This creates a test account and a parking record. Run `sh backend/test.sh` from the repository root for the separate API and migration checks.
+
+## NYC map performance tests
+
+See [database and Redis results](tests/performance/backend.md) for the cross-account HTTP test and measurements.
+
+Use a disposable local API with the NYC seed and the web dependencies and Chromium installed as above. Run from the repository root. These tests are opt-in because they read the full city repeatedly. They keep the generated data, timings and optional screenshots in a temporary directory.
+
+```sh
+out=$(mktemp -d)
+docker compose exec -T api python manage.py shell --no-imports < web/tests/performance/profile.py > "$out/nyc.jsonl"
+cd web
+SHOTS=1 node tests/performance/run.mjs "$out/nyc.jsonl" "$out/main"
+SHOTS=1 node tests/performance/summary.mjs "$out/main"
+EXTRA=1 SHOTS=1 CPU=1 FRAMES=10 node tests/performance/run.mjs "$out/nyc.jsonl" "$out/extra"
+node tests/performance/summary.mjs "$out/extra"
+```
+
+- `profile.py` times the overview handler through JSON rendering for a Tuesday morning. It compares the PostGIS path with Redis bypassed, the previous per-block Python method with and without scoring, and a prototype that counts blocks within projected grid cells. It verifies the complete set of paths in each activity group. The Python and grid input queries also have separate `EXPLAIN ANALYZE` timings. Gzip size estimates exclude headers. This stage excludes HTTP, authentication, network latency and compression time.
+- `run.mjs` replays those responses through the map canvas at two zooms. It compares the base map alone, the current street renderer, CSS blur, a cached activity overlay, the area grid and translating a single padded canvas. `EXTRA=1` compares the original uncapped strokes with the current dense-layer settings, flat line ends and area colors with high-activity markers. Blur and area colors exist only in the test. The camera pans within the 96 px margin. The test isolates drawing from MapLibre, DOM markers, Angular change detection, fetching, zooming and cache replacement.
+- The default is three runs of 30 measured frame intervals per case after warmup. Set `RUNS`, `FRAMES`, `CPU=1,4` or `CHROMIUM_PATH` to override the replay defaults. Chromium CPU throttling and viewport dimensions simulate part of the load on slower devices. Check real devices before setting a release threshold.
+- `summary.mjs` pools animation frame intervals and reports mean and p95. Main time comes from Chromium task duration. CPU time sums browser processes and can exceed wall time across cores. Build time includes JSON parsing and constructing paths or buffers. Time to two subsequent animation frames includes that setup and the first draw. Neither measures physical display latency. With `SHOTS=1` on both commands the summary also checks that the two caches look closer to normal streets than to a blank activity layer.
 
 [Design and feature plan](../docs/web-pwa-plan.md) · [Data and license notices](../THIRD_PARTY_NOTICES.md)

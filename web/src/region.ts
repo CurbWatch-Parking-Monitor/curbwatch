@@ -1,7 +1,18 @@
-import { BUFFALO, DC, NYC, places, SYR, type Point } from "./risk.ts";
+import {
+  BUFFALO,
+  colors,
+  DC,
+  NYC,
+  places,
+  SYR,
+  type Point,
+  type windowAt,
+} from "./risk.ts";
 
+export const gridZoom = 10;
 export const streetZoom = 14;
 export const blockZoom = 16.25;
+export const mapPadding = 96;
 const rad = Math.PI / 180;
 
 // Match MapLibre's Web Mercator projection for the canvas, pins and hit tests.
@@ -45,6 +56,25 @@ export function contains(outer: Bounds, inner: Bounds) {
   );
 }
 
+// A single backing surface includes the pan margin. Limit memory use on
+// large, high-DPI displays to about 20 MB of RGBA pixels.
+export function canvasRatio(width: number, height: number, dpr: number) {
+  return Math.min(
+    2,
+    dpr,
+    Math.sqrt(5_000_000 / (width * height)),
+    8192 / Math.max(width, height),
+  );
+}
+
+export function panOffset(from: Point, to: Point, zoom: number) {
+  const scale = scaleAt(zoom);
+  const dx = (from[0] - to[0]) * scale;
+  const dy = (north(to[1]) - north(from[1])) * scale;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) <= mapPadding)
+    return [dx, dy] as Point;
+}
+
 // Each request stays below the API's 0.08 degree span in both directions.
 export function splitView(bounds: Bounds) {
   const parts: Bounds[] = [];
@@ -84,17 +114,145 @@ export function overview(width: number, height: number) {
   return { center, zoom: Math.log2(scale / scaleAt(0)) };
 }
 
-// Bounds of the street snapshots, with a margin for panning at their edges.
-// The nearby endpoint remains authoritative for individual block coverage.
+// Include a city even when only the edge of its street grid is on screen.
+const coverage: Record<string, Bounds> = {
+  [SYR]: { west: -76.22, east: -76.06, south: 42.97, north: 43.1 },
+  [BUFFALO]: { west: -78.93, east: -78.78, south: 42.81, north: 42.98 },
+  [DC]: { west: -77.13, east: -76.89, south: 38.8, north: 39.01 },
+  [NYC]: { west: -74.27, east: -73.69, south: 40.48, north: 40.93 },
+};
+
 export function cityAt([lng, lat]: Point) {
-  if (lng >= -76.22 && lng <= -76.06 && lat >= 42.97 && lat <= 43.1) return SYR;
-  if (lng >= -78.93 && lng <= -78.78 && lat >= 42.81 && lat <= 42.98)
-    return BUFFALO;
-  if (lng >= -77.13 && lng <= -76.89 && lat >= 38.8 && lat <= 39.01) return DC;
-  if (lng >= -74.27 && lng <= -73.69 && lat >= 40.48 && lat <= 40.93)
-    return NYC;
-  return undefined;
+  return Object.keys(coverage).find((code) =>
+    contains(coverage[code], { west: lng, east: lng, south: lat, north: lat }),
+  );
 }
+
+export function cityView(code: string, view: Bounds) {
+  const b = coverage[code];
+  if (!b) return;
+  const west = Math.max(b.west, view.west);
+  const east = Math.min(b.east, view.east);
+  const south = Math.max(b.south, view.south);
+  const north = Math.min(b.north, view.north);
+  if (west < east && south < north) return { code, west, east, south, north };
+}
+
+type ActivityWindow = ReturnType<typeof windowAt>;
+export type MapView = {
+  visible: Bounds;
+  padded: Bounds;
+  window?: ActivityWindow;
+};
+
+export function sameWindow(a?: ActivityWindow, b?: ActivityWindow) {
+  return a?.day === b?.day && a?.start === b?.start && a?.count === b?.count;
+}
+
+const strokes = ["unrated", "low", "moderate", "high", "weekday"] as const;
+export const activityColors = [...colors, "#4783d6"];
+export type ActivityPaths = Record<(typeof strokes)[number], string>;
+
+// Keep most of the previous rectangle during same-scale pans. A zoom, new
+// time window, or long jump gets a fresh set of paths. Periodically rebuild
+// even on short pans so offscreen geometry can't accumulate indefinitely.
+export function activityUpdate(
+  bounds: Bounds,
+  window: ActivityWindow,
+  previous?: ActivityLayer,
+) {
+  const fresh = { areas: [bounds], reuse: undefined };
+  if (
+    !previous ||
+    previous.extensions >= 3 ||
+    !sameWindow(previous.window, window)
+  )
+    return fresh;
+  const old = previous.bounds;
+  const { west, east, south, north } = bounds;
+  const left = Math.max(west, old.west),
+    right = Math.min(east, old.east);
+  const bottom = Math.max(south, old.south),
+    top = Math.min(north, old.north);
+  if (
+    Math.abs(east - west - (old.east - old.west)) > 0.00101 ||
+    Math.abs(north - south - (old.north - old.south)) > 0.00201 ||
+    left >= right ||
+    bottom >= top ||
+    (right - left) * (top - bottom) < ((east - west) * (north - south)) / 2
+  )
+    return fresh;
+  const areas: Bounds[] = [];
+  if (west < left) areas.push({ ...bounds, east: left });
+  if (right < east) areas.push({ ...bounds, west: right });
+  if (south < bottom)
+    areas.push({ west: left, east: right, south, north: bottom });
+  if (top < north) areas.push({ west: left, east: right, south: top, north });
+  return { areas, reuse: previous };
+}
+
+export class ActivityLayer {
+  readonly paths: Path2D[];
+  readonly bounds: Bounds;
+  readonly window: ActivityWindow;
+  readonly extensions: number;
+  private readonly geometrySize: number;
+  // The encoded length estimates drawing cost without walking every point.
+  // In the NYC seed, 200 kB represents roughly 4,000 blocks.
+  get dense() {
+    return this.geometrySize > 200_000;
+  }
+  constructor(
+    bounds: Bounds,
+    window: ActivityWindow,
+    results: ActivityPaths[],
+    previous?: ActivityLayer,
+  ) {
+    this.bounds = bounds;
+    this.window = window;
+    this.extensions = previous ? previous.extensions + 1 : 0;
+    let size = previous?.geometrySize ?? 0;
+    this.paths = strokes.map((level, i) => {
+      const svg = results.map((r) => r[level]).join("");
+      size += svg.length;
+      const path = new Path2D(svg);
+      if (previous) path.addPath(previous.paths[i]);
+      return path;
+    });
+    this.geometrySize = size;
+  }
+  draw(
+    g: CanvasRenderingContext2D,
+    center: Point,
+    zoom: number,
+    dark: boolean,
+  ) {
+    // The overview API returns Web Mercator meters with Y increasing south.
+    const scale = scaleAt(zoom);
+    const px = scale / (6378137 * rad);
+    // Keep dense strokes below one pixel to avoid costly wide round joins.
+    const limit = this.dense ? 0.95 : Infinity;
+    g.save();
+    g.translate(
+      g.canvas.clientWidth / 2 - center[0] * scale,
+      g.canvas.clientHeight / 2 + north(center[1]) * scale,
+    );
+    g.scale(px, px);
+    g.lineJoin = g.lineCap = "round";
+    g.globalAlpha = 0.85;
+    this.paths.forEach((path, i) => {
+      g.strokeStyle = i ? activityColors[i - 1] : dark ? "#545e6b" : "#cfcbbf";
+      g.lineWidth = Math.min(limit, activityWidth(zoom) * (i ? 1 : 0.7)) / px;
+      g.stroke(path);
+    });
+    g.restore();
+  }
+}
+
+export const activityWidth = (zoom: number) =>
+  zoom < streetZoom
+    ? Math.max(0.65, 1.45 * 2 ** ((zoom - 13) / 2))
+    : Math.max(2, Math.min(5, 3.8 * 2 ** (zoom - 16)));
 
 // At the widest scale always frame all cities, even after zooming
 // out around an off-center cursor. Allow panning again as we zoom in.
@@ -144,6 +302,7 @@ export class Region {
     y: (lat: number) => number,
     zoom: number,
     dark: boolean,
+    showGrid: boolean,
   ) {
     const px = scaleAt(zoom) / 1000;
     const water = dark ? "#153448" : "#addafa";
@@ -173,7 +332,7 @@ export class Region {
     if (zoom < 10) g.setLineDash([5 / px, 3 / px]);
     stroke("border", dark ? "#868797" : "#9a999f", 1.15);
     g.restore();
-    if (zoom >= 10) this.drawStreets(g, x, y, zoom, dark);
+    if (showGrid && zoom >= gridZoom) this.drawStreets(g, x, y, zoom, dark);
   }
 
   drawStreets(

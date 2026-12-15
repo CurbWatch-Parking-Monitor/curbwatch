@@ -97,6 +97,7 @@ class BrowserTests(APITestCase):
             self.assertEqual(self.client.get(WEB + "cities/").status_code, 401)
             self.assertEqual(self.write("streets/nearby/").status_code, 401)
             self.assertEqual(self.write("streets/viewport/").status_code, 401)
+            self.assertEqual(self.write("streets/overview/").status_code, 401)
             self.assertEqual(self.write("lookup/").status_code, 401)
             self.assertEqual(self.write("vehicles/").status_code, 401)
             self.assertEqual(self.write("vehicles/garage/").status_code, 401)
@@ -180,6 +181,31 @@ class BrowserTests(APITestCase):
         self.assertIsNone(other.json()["snapshot"])
         for invalid in [{"east": -76.11}, {"north": 44}, {"west": -180.1}, {"south": "nan"}]:
             self.assertEqual(self.write("streets/viewport/", bounds | invalid).status_code, 400)
+
+    def test_overview_draws_the_whole_view_for_the_selected_time_window(self):
+        self.write("auth/signup/", PROFILE)
+        data = fixture()
+        blocks = data["streets"][0]["blocks"]
+        blocks.extend(dict(blocks[0], block=i) for i in range(300, 550))
+        blocks.append(dict(blocks[0], block=600, lines=[[-76.25, 43, -76.25, 43.01]]))
+        publish(CODE, prepare(CODE, data))
+        bounds = dict(code=CODE, west=-76.2, east=-76.005, south=43.005, north=43.019)
+        body = dict(**bounds, day=6, start=23, count=2)
+        response = self.write("streets/overview/", body)
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        paths = response.json()
+        # Sunday night and Monday morning overlap on the same comparable date.
+        self.assertEqual(paths["moderate"].count("M"), 251)
+        self.assertEqual(paths["unrated"].count("M"), 1)
+        self.assertEqual(paths["low"] + paths["high"], "")
+        self.assertRegex(paths["moderate"], r"^M -\d+ -\d+ L -\d+ -\d+")
+        quiet = self.write("streets/overview/", body | {"start": 10}).json()
+        self.assertEqual(quiet["low"], paths["moderate"])
+        empty = self.write("streets/overview/", body | {"code": "us-dc-washington"})
+        self.assertFalse(any(empty.json().values()))
+        for invalid in [{"east": -75}, {"day": 7}, {"start": -1}, {"count": 26}]:
+            self.assertEqual(self.write("streets/overview/", body | invalid).status_code, 400)
 
     @override_settings(ENABLE_CHECKS=True)
     @patch("core.private.syracuse_portal.check", return_value=[])

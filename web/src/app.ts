@@ -10,7 +10,19 @@ import { FormsModule } from "@angular/forms";
 import { NgTemplateOutlet } from "@angular/common";
 import { StreetMap } from "./map";
 import { HourlyChart } from "./hourly-chart";
-import { Bounds, cityAt, contains, splitView, streetZoom } from "./region.ts";
+import {
+  ActivityLayer,
+  ActivityPaths,
+  activityUpdate,
+  Bounds,
+  cityAt,
+  cityView,
+  contains,
+  MapView,
+  sameWindow,
+  splitView,
+  streetZoom,
+} from "./region.ts";
 import { Icon } from "./icons";
 import { Settings } from "./settings";
 import { Garage } from "./garage";
@@ -85,10 +97,12 @@ export class App {
   neighborhood?: {
     base: City;
     revision: string;
-    loaded: Bounds;
-    pending?: Bounds;
+    loaded?: Bounds;
   };
+  activityLayer?: ActivityLayer;
+  private pendingView?: MapView & { base?: City };
   private viewTimer?: number;
+  private viewFrame = 0;
   failed = false;
   options: ReturnType<typeof nearest> = [];
   now = Date.now();
@@ -277,7 +291,7 @@ export class App {
   }
   ngOnDestroy() {
     this.lifetime.abort();
-    window.clearTimeout(this.viewTimer);
+    this.cancelView();
     this.neighborhood = undefined;
     window.clearInterval(this.timer);
     if (this.watch !== undefined) navigator.geolocation.clearWatch(this.watch);
@@ -515,7 +529,7 @@ export class App {
     if (!automatic && this.city && this.tab !== "risk") this.go("risk");
     this.map?.fly(b.center);
   }
-  showSyracuse() {
+  showSyracuse(block?: Block) {
     this.neighborhood = undefined;
     this.lastFix = undefined;
     this.nearby = false;
@@ -523,7 +537,8 @@ export class App {
     this.truncated = false;
     this.city = this.offline;
     this.pick(
-      this.offline.streets.get("Marshall St")?.find((b) => b.block === 100) ??
+      block ??
+        this.offline.streets.get("Marshall St")?.find((b) => b.block === 100) ??
         this.offline.blocks[0],
     );
   }
@@ -560,22 +575,10 @@ export class App {
       }
       this.nearby = true;
       this.city = new City(data.snapshot, data.code);
-      // The initial 1 km search already covers smaller screens. A capped
-      // result only guarantees streets up to its last (most distant) hit.
-      const radius = data.truncated
-        ? (nearest([longitude, latitude], this.city.blocks, 1100).at(-1)?.d ??
-          0)
-        : 1000;
-      const span = radius / (112000 * Math.SQRT2);
+      // Nearby chooses a block. Only a viewport response establishes coverage.
       this.neighborhood = {
         base: this.city,
         revision: data.revision,
-        loaded: {
-          west: longitude - span,
-          east: longitude + span,
-          south: latitude - span,
-          north: latitude + span,
-        },
       };
       this.truncated = data.truncated;
       this.lastFix = point;
@@ -600,30 +603,68 @@ export class App {
       if (id === this.request) this.waiting = false;
     }
   }
+  private cancelView() {
+    cancelAnimationFrame(this.viewFrame);
+    window.clearTimeout(this.viewTimer);
+    this.pendingView = undefined;
+  }
   // Updating the visible streets is independent of choosing a nearby block.
   // A response must never move the camera or replace a newer selection.
-  viewport(view?: { visible: Bounds; padded: Bounds }) {
+  viewport(view?: MapView) {
     const area = this.neighborhood;
-    if (!area) return;
-    if (!view) {
-      window.clearTimeout(this.viewTimer);
-      this.viewTimer = undefined;
-      area.pending = undefined;
+    if (!view || (!view.window && !area)) {
+      this.cancelView();
       return;
     }
-    // Wait for the camera to settle. Only reuse an already running request.
-    if (!this.viewTimer && area.pending && contains(area.pending, view.visible))
+    const pending = this.pendingView;
+    if (
+      pending &&
+      pending.base === area?.base &&
+      sameWindow(pending.window, view.window) &&
+      contains(pending.padded, view.visible)
+    )
       return;
-    window.clearTimeout(this.viewTimer);
+    this.cancelView();
     const bounds = view.padded;
-    area.pending = bounds;
-    this.viewTimer = window.setTimeout(async () => {
-      this.viewTimer = undefined;
+    const request = { ...view, base: area?.base };
+    this.pendingView = request;
+    const load = async () => {
       const current = () =>
-        this.neighborhood === area && area.pending === bounds;
+        this.neighborhood === area && this.pendingView === request;
       if (!current()) return;
-      const code = area.base.code;
       try {
+        if (view.window) {
+          const { areas, reuse } = activityUpdate(
+            bounds,
+            view.window,
+            this.activityLayer,
+          );
+          const parts = areas
+            .flatMap((part) =>
+              this.places.map(([code]) =>
+                code === SYR ? undefined : cityView(code, part),
+              ),
+            )
+            .filter((part) => part !== undefined);
+          const results = await Promise.all(
+            parts.map((part) =>
+              this.store.private<ActivityPaths>("streets/overview/", "POST", {
+                ...part,
+                ...view.window,
+              }),
+            ),
+          );
+          if (current())
+            this.activityLayer = new ActivityLayer(
+              bounds,
+              view.window,
+              results,
+              reuse,
+            );
+          return;
+        }
+        if (!area) return;
+        const code = area.base.code;
         const results = await Promise.all(
           splitView(bounds).map((part) =>
             this.store.private<AreaResult>("streets/viewport/", "POST", {
@@ -656,17 +697,28 @@ export class App {
             "Couldn’t load more streets. Move the map to retry.",
           );
       } finally {
-        if (current()) area.pending = undefined;
+        if (current()) this.pendingView = undefined;
       }
-    }, 180);
+    };
+    // Do not count time spent painting a slow frame as settled camera time.
+    this.viewFrame = requestAnimationFrame(() => {
+      this.viewTimer = window.setTimeout(load, 180);
+    });
+  }
+  explore(p: Point) {
+    const code = cityAt(p);
+    if (!code || !this.places.some(([id]) => id === code)) return;
+    if (code === SYR) {
+      const hit = nearest(p, this.offline.blocks, 100)[0];
+      if (hit) this.showSyracuse(hit.b);
+    } else if (this.online) void this.area(p);
+    else
+      this.coverage = "Connect to load streets in " + places[code].name + ".";
   }
   moved(p: Point) {
     if (this.tab !== "risk" || this.waiting) return;
     const code = cityAt(p);
-    if (!code || !this.places.some(([id]) => id === code)) return;
-    // Within this city the viewport refreshes without recentering. Only a
-    // different city needs a new nearby search at its public center.
-    if (code !== this.city.code) this.startCity(code);
+    if (code && code !== this.city.code) this.explore(p);
   }
   setOverview(wide: boolean) {
     this.overview = wide;

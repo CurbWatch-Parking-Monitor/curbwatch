@@ -39,9 +39,14 @@ def _browser_only(route, method):
     string = {"type": "string"}
     number = {"type": "number"}
     subscription = _object(endpoint=string, keys=_object(auth=string, p256dh=string))
+    bounds = dict(code=string, west=number, east=number, north=number, south=number)
     payloads = {
-        "streets/viewport/": _object(
-            code=string, west=number, east=number, north=number, south=number
+        "streets/viewport/": _object(**bounds),
+        "streets/overview/": _object(
+            **bounds,
+            day={"type": "integer", "minimum": 0, "maximum": 6, "description": "Monday is 0."},
+            start={"type": "integer", "minimum": 0, "maximum": 23},
+            count={"type": "integer", "minimum": 1, "maximum": 25},
         ),
         "push/": subscription,
         "reminders/": _object(
@@ -69,6 +74,9 @@ def _browser_only(route, method):
                 "ticket_push": {"type": "boolean"},
             },
         },
+        "streets/overview/": _object(
+            unrated=string, low=string, moderate=string, high=string, weekday=string
+        ),
         "streets/viewport/": {"$ref": "#/components/schemas/NearbyResult"},
         "lookup/": _object(tickets={"type": "array", "items": {"type": "object"}}),
     }

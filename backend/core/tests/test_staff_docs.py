@@ -65,6 +65,17 @@ class StaffReferenceTests(TestCase):
                 paths["/api/v1/web/tickets/"]["get"]["security"], [{"browserSession": []}]
             )
             self.assertEqual(paths["/api/v1/tickets/"]["get"]["security"], [{"bearerAuth": []}])
+            overview = paths["/api/v1/web/streets/overview/"]["post"]
+            self.assertEqual(overview["security"], [{"browserSession": []}])
+            request = overview["requestBody"]["content"]["application/json"]["schema"]
+            self.assertCountEqual(
+                request["required"],
+                ["code", "west", "east", "north", "south", "day", "start", "count"],
+            )
+            response = overview["responses"]["200"]["content"]["application/json"]["schema"]
+            self.assertCountEqual(
+                response["required"], ["unrated", "low", "moderate", "high", "weekday"]
+            )
             login = paths["/api/v1/web/auth/login/"]["post"]
             self.assertIn("X-CSRFToken", [p["name"] for p in login["parameters"]])
             self.assertNotIn("LoginResult", str(login))

@@ -16,8 +16,6 @@ import UserNotifications
 
     @MainActor
     private final class Phone {
-        let suite = "TicketPushTests.\(UUID())"
-        lazy var defaults = UserDefaults(suiteName: suite)!
         var allowed = true
         var prompts: [Bool] = []
         var registrations = 0
@@ -26,7 +24,7 @@ import UserNotifications
         var body: Data?
 
         func client() -> TicketPush {
-            TicketPush(defaults: defaults, permission: { prompt in
+            TicketPush(permission: { prompt in
                 self.prompts.append(prompt)
                 return self.allowed
             }, requestToken: { self.registrations += 1 }, send: { path, method, token, data in
@@ -39,7 +37,6 @@ import UserNotifications
 
     @Test func optInTokenRotationTestAndRemoval() async throws {
         let phone = Phone()
-        defer { phone.defaults.removePersistentDomain(forName: phone.suite) }
         let push = phone.client()
         push.restore(grant)
         await push.refresh()
@@ -69,8 +66,6 @@ import UserNotifications
 
     @Test func returningDriverRegistersOnSignInWithoutPrompting() async {
         let phone = Phone()
-        defer { phone.defaults.removePersistentDomain(forName: phone.suite) }
-        phone.defaults.set(true, forKey: "ticketPush.42")
         let push = phone.client()
         let api = AccountAPI { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -80,6 +75,8 @@ import UserNotifications
         let account = AccountSession(api: api, vault: Vault(), push: push)
         await account.authenticate(AccountForm(email: grant.user.email, password: "password",
                                                acceptedPrivacy: true, acceptedTerms: true))
+        #expect(phone.prompts.isEmpty)
+        await push.restoreRegistration(true)
         #expect(phone.prompts == [false])
         #expect(phone.registrations == 1)
         await push.register(Data(repeating: 0xff, count: 32))
@@ -91,7 +88,6 @@ import UserNotifications
 
     @Test func deniedAccessAndUnavailableServerNeverReportSuccess() async {
         let phone = Phone()
-        defer { phone.defaults.removePersistentDomain(forName: phone.suite) }
         phone.allowed = false
         let push = phone.client()
         push.restore(grant)
@@ -111,16 +107,17 @@ import UserNotifications
         #expect(phone.requests.count == 3)
         await push.update(false)
         phone.failure = nil
+        await push.refresh()
+        #expect(phone.requests.suffix(2) == ["DELETE devices/current/ first", "DELETE devices/current/ first"])
         let reopened = phone.client()
         reopened.restore(grant)
         await reopened.refresh()
-        #expect(phone.requests.suffix(2) == ["DELETE devices/current/ first", "DELETE devices/current/ first"])
+        #expect(phone.requests.count == 5)
         #expect(!reopened.enabled && reopened.state == .off)
     }
 
     @Test func registrationRecoversWhenServerEnablesApplePush() async {
         let phone = Phone()
-        defer { phone.defaults.removePersistentDomain(forName: phone.suite) }
         let push = phone.client()
         push.restore(grant)
         phone.failure = 503

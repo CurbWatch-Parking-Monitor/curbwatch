@@ -56,17 +56,13 @@ struct SettingsView: View {
                         Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
                     }
                 } footer: {
-                    Text("Turn on Nearby streets for New York City and Washington, DC. This sends your approximate location to CurbWatch to load streets within 1 km. Turn it off to use the offline Syracuse map.")
+                    Text("Browse Syracuse, New York City and Washington, DC on the map. Nearby streets sends your approximate location to CurbWatch to refresh blocks within 1 km. Panning the map doesn’t send coordinates to CurbWatch.")
                 }
                 AccountPushSettings()
 
                 if AccountSession.shared.user != nil {
                     Section {
                         Button("Reload account") { Task { await model.reloadAccount() } }
-                        Button("Review data from earlier versions") {
-                            if let owner = model.readyOwner { model.reviewLegacy(owner: owner) }
-                        }
-                        .disabled(model.parking.writing)
                         if let error = model.accountError { Text(error).foregroundStyle(.red) }
                     } footer: {
                         Text("Your account stores your vehicles, profile, settings and parking history. Saving requires a connection.")
@@ -95,8 +91,17 @@ struct SettingsView: View {
                         }
                         .padding(.vertical, 2)
                     }
-                    Button("Report a bug", systemImage: "ladybug") {
+                    Button {
                         showingBugReport = true
+                    } label: {
+                        Label {
+                            Text("Report a bug")
+                        } icon: {
+                            Image(systemName: "ladybug.fill")
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(.gray.gradient, in: .rect(cornerRadius: 7))
+                        }
                     }
                 }
 

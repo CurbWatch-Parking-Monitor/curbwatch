@@ -363,7 +363,7 @@ private struct ParkedDetails: View {
                     }
                 }
                 RemindersRow(model: model)
-                Text("Historical activity comes from \(model.city?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
+                Text("Historical activity comes from \(model.parkingMap?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)

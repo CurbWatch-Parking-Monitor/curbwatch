@@ -8,13 +8,12 @@ struct StreetSearchPage: View {
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
-        PanelPage(obstruction: obstruction) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             HStack(spacing: 8) {
                 SearchField(text: $panel.query, isFocused: $isSearchFocused) {
                     if streets.count == 1, let only = streets.first { panel.open(only) }
                 }
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.returnHome() }
-                    .padding(.trailing, -4)
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
@@ -101,10 +100,9 @@ struct StreetBlocksPage: View {
     let obstruction: PanelObstruction
 
     var body: some View {
-        PanelPage(obstruction: obstruction) {
-            HStack(spacing: 6) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
+            HStack(spacing: 10) {
                 CircleIconButton(symbol: "chevron.left", label: "Back") { panel.goBack() }
-                    .padding(.leading, -4)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(street.name)
                         .font(.title3.weight(.bold))
@@ -116,7 +114,6 @@ struct StreetBlocksPage: View {
                 }
                 Spacer(minLength: 8)
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.returnHome() }
-                    .padding(.trailing, -4)
             }
         } content: {
             RowGroup(title: title, items: blocks) { block in

@@ -57,9 +57,9 @@ The signed-in app loads vehicles, tickets, settings, profile and current parking
 
 Parking changes require database confirmation. A failed request can retry with the original stay ID on account reload or foregrounding the app. Pending changes stay in memory for that sign-in and clear on app termination or sign-out. The app shows only the confirmed pin. Check the account after any interrupted save.
 
-To move older data, update in place, sign in on the original phone, review the plates and select **Import and monitor**. Review the state and NYC license type for each plate. The profile, preferences and parking history are optional because old versions could share one phone across accounts. Skipped or unconfirmed records remain available under **Settings → Review data from earlier versions**.
+After sign-in, the app opens the map as soon as the account loads. Earlier device records may have been shared across accounts. The app leaves those files untouched and never reads or uploads them. Only debug demos and tests can open explicit vehicle fixture files.
 
-Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Settings can switch back to bundled Syracuse data. Saved server blocks use stable keys across map changes.
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Turning Nearby off returns GPS matching and search to the bundled Syracuse data. The map can still display all three covered cities. Panning and zooming never send viewport coordinates to CurbWatch. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
 ### New York City
 
@@ -69,9 +69,9 @@ Vehicles displays account history for NYC registrations. Settings → Ticket mon
 
 ### Washington, DC
 
-With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, search limit, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off restores the bundled Syracuse map.
+With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, search limit, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off restores Syracuse search.
 
-In DC, **Vehicles** includes Add and DC DMV services. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. The two DMV links also appear in the regular garage and in account monitoring. They never include a saved plate. On-device Syracuse checks are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
+In DC, **Vehicles** includes Add and DC DMV services. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. The two DMV links also appear in account monitoring. They never include a saved plate. On-device Syracuse checks are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
 
 Signed-in drivers use **Save and Monitor** with or without a vehicle name. The registration state defaults to NY and the NYC license type to PAS (passenger). The save enrolls the plate in all enabled cities and leaves the checked draft available for retry on failure. Demo data stays local. Settings → Ticket monitoring manages individual enrollments. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
 
@@ -94,7 +94,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   explicit confirmation. Deploy `POST /api/v1/auth/delete-account/` before releasing
   the client. Only HTTP 204 confirms deletion. A rejected password or unavailable
   endpoint leaves the session intact. HTTP 401 returns to sign-in without reporting
-  a successful deletion. Unclaimed legacy records remain available for import.
+  a successful deletion.
 - The app uses `signup/`, `login/`, `me/` and `logout/` under
   `https://api.curbwatch.io/api/v1/auth/`. It stores the returned session and its expiry
   in this device's Keychain. Opening the account requires a connection. A revoked or
@@ -119,9 +119,9 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   perforated parking ticket; on Parked, the historical rate sits under a meter's domed head. They
   share one height in a row, and stack when a card would be too narrow (small phones, larger
   text sizes).
-- Tap any street on the map, or search every Syracuse street. Pan or zoom and the streets around
-  the middle of the view are drawn from the data (up to 200 blocks at a time; none when zoomed out
-  past the city).
+- Pan or zoom anywhere in Syracuse, New York City or Washington, DC to see activity for the
+  streets in view. Tap a street to check a block. Gray streets lack sufficient history.
+  Outside coverage, only the base map appears.
 - Everything lives in one panel with collapsed, summary and full heights. When collapsed,
   the block stays in the header and its risk dial appears in the map's top-left corner.
   Street search and a street's blocks open inside that
@@ -149,8 +149,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 - The server keeps each manually saved stay. Extending
   updates the planned duration. Restarting creates a new stay. Only **I've Left** records a
   reported departure. An old pin is dismissed on launch or return a day after the timer ends.
-  Locations distinguish GPS fixes from block midpoints. Existing timers migrate from
-  `UserDefaults` with an unknown location source. Existing records can be imported after review.
+  Locations distinguish GPS fixes from block midpoints.
 - Returning from Settings restarts permitted location updates and restores future reminders for
   a running stay when notifications are re-enabled. Returning alone never asks for permission.
 
@@ -166,7 +165,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   character before checking it. The camera never guesses the state.
 - A plate is looked up on the City of Syracuse's public ticket site before it's saved. A plate
   with no tickets needs a tick to confirm the text.
-- Turn on **Push alerts for monitored vehicles** in Settings or when saving a plate. Allow notifications, then use **Send test push** in Settings to check delivery to this iPhone. The server checks monitored plates while the app is closed. A ticket push opens Vehicles. The test creates no tickets. Follow the [server setup and TestFlight checklist](../backend/README.md#apple-push-on-apollo-labs) before distributing a build.
+- Turn on **Push alerts for monitored vehicles** in Settings or when saving a plate. After you allow notifications and this iPhone registers, **Send test push** appears in Settings only on TestFlight installs. The server checks monitored plates while the app is closed. A ticket push opens Vehicles. The test creates no tickets. Follow the [server setup and TestFlight checklist](../backend/README.md#apple-push-on-apollo-labs) before distributing a build.
 - Turn on **Settings → Notifications → On-device ticket alerts** to watch saved Syracuse plates locally. Allow
   notifications when prompted. **Preview local alert** previews a banner without adding a ticket. Enabling both local and server checks may generate two alerts for the same change. This switch is independent of parking reminders. Tickets already
   present when a plate is saved form the baseline. Each newly found ticket or change of status
@@ -176,7 +175,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   background checks run. A change is reported when observed, so a status that starts and ends
   between checks can be missed. Check Now requests an earlier check (once per minute per plate).
 - All checks share the same queue. Tickets are merged by number and never deleted by a check.
-  Pending alerts are stored with the vehicle archive until iOS accepts them. Turning alerts off
+  Pending on-device alerts wait in memory until iOS accepts them or the session ends. Turning alerts off
   clears unsent alerts. Removing a vehicle removes its pending alerts.
 - Tap a ticket to see where it was written: CurbWatch matches the ticket's location text to the
   currently loaded Syracuse street data (`TicketLocator`) and draws the corner, block or street on the map. A pin
@@ -281,9 +280,15 @@ switching pages never resizes the panel. MapKit keeps the Apple Maps logo and Le
 corner of the exposed map. Insets use the panel’s resting sizes, so collapsing the panel frees
 the space above it without updating the camera on every drag frame.
 
-Each map line is its own MapKit overlay. Past a few hundred of them MapKit's renderer keeps
-evicting and rebuilding its buffers, and memory climbs into gigabytes, so `RiskModel.maxMapBlocks`
-caps the map at the 200 blocks nearest the middle of the view.
+Xcode runs `Tools/build_street_index.py` using Python 3 from the project checkout. It reads
+the Syracuse snapshot and the compressed NYC and DC snapshots under `../backend/seeds`.
+Keep those files in the checkout. The build creates a read-only SQLite spatial index in the
+app bundle (about 43 MB uncompressed). Rebuild after updating the snapshots.
+
+`StreetRenderer` draws a single MapKit overlay. For each requested tile, `StreetIndex` looks up
+intersecting block bounds and reads geometry and hourly activity masks. Drawing is batched by
+risk level, with no fixed block limit or zoom cutoff. The maps reflect the bundled reporting
+periods. When Nearby is enabled, matching blocks use the refreshed data from the server.
 
 ## Notes for the Android port
 

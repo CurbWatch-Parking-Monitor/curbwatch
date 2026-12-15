@@ -56,7 +56,7 @@ struct TicketAlert: Codable, Equatable, Sendable {
     static func sendTest() async throws {
         let content = UNMutableNotificationContent()
         content.title = String(localized: "On-device ticket alert")
-        content.body = String(localized: "This preview was created on your iPhone. Use Send test push to check server delivery.")
+        content.body = String(localized: "This preview was created on your iPhone. It only tests local alerts.")
         content.sound = .default
         let request = UNNotificationRequest(identifier: "ticket-preview", content: content, trigger: nil)
         try await UNUserNotificationCenter.current().add(request)

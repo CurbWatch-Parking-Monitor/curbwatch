@@ -16,21 +16,18 @@ final class TicketPush {
     private static let unavailable = "The server isn’t accepting ticket alerts right now. Try again later."
 
     private var session: String?
-    private var preference = ""
-    private let defaults: UserDefaults?
+    private var removalPending = false
     private let permission: (Bool) async throws -> Bool
     private let requestToken: () -> Void
     private let send: (String, String, String, Data?) async throws -> Void
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var timeout: Task<Void, Never>?
 
-    init(defaults: UserDefaults? = nil,
-         permission: @escaping (Bool) async throws -> Bool = TicketPush.authorize,
+    init(permission: @escaping (Bool) async throws -> Bool = TicketPush.authorize,
          requestToken: @escaping () -> Void = { UIApplication.shared.registerForRemoteNotifications() },
          send: @escaping (String, String, String, Data?) async throws -> Void = { path, method, token, body in
              try await MobileAPI.shared.send(path, method: method, token: token, body: body)
          }) {
-        self.defaults = defaults
         self.permission = permission
         self.requestToken = requestToken
         self.send = send
@@ -49,8 +46,8 @@ final class TicketPush {
     func restore(_ grant: AccountGrant?) {
         timeout?.cancel()
         session = grant?.token
-        preference = grant.map { "ticketPush.\($0.user.id)" } ?? ""
-        enabled = grant != nil && defaults?.bool(forKey: preference) == true
+        removalPending = false
+        enabled = false
         state = .off
         testing = false
         testMessage = nil
@@ -63,7 +60,7 @@ final class TicketPush {
 
     func refresh() async {
         guard session != nil, state != .registering else { return }
-        if enabled || defaults?.bool(forKey: preference + ".removing") == true {
+        if enabled || removalPending {
             await update(enabled, prompt: false)
         }
     }
@@ -72,8 +69,7 @@ final class TicketPush {
         guard let session else { return }
         timeout?.cancel()
         enabled = enable
-        defaults?.set(enable, forKey: preference)
-        defaults?.set(!enable, forKey: preference + ".removing")
+        removalPending = !enable
         testMessage = nil
         state = enable ? .registering : .off
         if !enable {
@@ -127,7 +123,7 @@ final class TicketPush {
                     if self.session == session, enabled, state != .denied { state = .registered }
                 } else {
                     try await send("devices/current/", "DELETE", session, nil)
-                    if self.session == session { defaults?.removeObject(forKey: preference + ".removing") }
+                    if self.session == session { removalPending = false }
                 }
             } catch {
                 guard self.session == session else { return }

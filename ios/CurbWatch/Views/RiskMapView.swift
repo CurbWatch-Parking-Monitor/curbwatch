@@ -1,224 +1,261 @@
 import MapKit
 import SwiftUI
 
-enum MapAppearance: String {
-    case curbWatch, classic
+enum MapAppearance: String { case curbWatch, classic }
 
-    // Keep the underlying map configurations stable through layout changes.
-    @MainActor private static let classicStyle = MapStyle.standard(
-        elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll)
-    @MainActor private static let streetStyle = MapStyle.standard(
-        elevation: .flat, pointsOfInterest: .including([.park, .library, .museum, .stadium]))
-
-    @MainActor var base: MapStyle { self == .classic ? Self.classicStyle : Self.streetStyle }
-}
-
-/// The city map: every block in view coloured by risk, your block outlined. Pan
-/// or zoom and the streets you move to fill in. Tap any street to check it.
-struct RiskMapView: View {
+/// Only explicit camera requests drive the map. Updating the street layer must never
+/// undo a gesture, even if a GPS response or a change of hour arrives during a pan.
+struct RiskMapView: UIViewRepresentable {
     let model: RiskModel
-    @Binding var camera: MapCameraPosition
+    struct CameraRequest {
+        let id = UUID()
+        let position: MapCameraPosition
+    }
+    let camera: CameraRequest
+    var insets = EdgeInsets()
     let appearance: MapAppearance
-    /// The street open in the panel, drawn bolder.
     var street: StreetEntry?
-    /// Where the ticket open in the panel was written: drawn bold, pinned at a corner.
     var ticket: TicketPlace?
-    /// Where you parked, if you have.
     var car: CLLocationCoordinate2D?
     var onCarTap: () -> Void = {}
-    /// Live camera, so a gesture can stop a move at its current position.
     var onCameraChange: (MapCamera) -> Void = { _ in }
-    /// Called with the map coordinate under a tap.
     let onTap: (CLLocationCoordinate2D) -> Void
 
-    /// Buffered street coverage, independent of sheet layout and camera animation frames.
-    @State private var area: MapArea?
-    @State private var ink = StreetInk()
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    var body: some View {
-        let custom = appearance == .curbWatch
-        let lines = ink.lines(for: model, area: area, street: street, ticket: ticket)
-        // Thinner lines as you zoom out over more streets.
-        let span = area?.longitudeSpan ?? 0
-        let lineWidth: CGFloat = span > 0.09 ? 2 : span > 0.03 ? 3.5 : 5
-        let casing = Color(red: 0.04, green: 0.16, blue: 0.21)
-        MapReader { proxy in
-            Map(position: $camera) {
-                UserAnnotation()
-                if let car {
-                    Annotation("Your car", coordinate: car) {
-                        Button(action: onCarTap) { CarMarker() }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Your car")
-                    }
-                    .annotationTitles(.hidden)
-                }
-                if custom, span < 0.035, street == nil, ticket == nil,
-                   let block = model.focusedBlock, block.id != model.parkedBlock?.id {
-                    Annotation(block.streetName, coordinate: block.center, anchor: .bottom) {
-                        BlockSign(name: block.streetName, number: block.number)
-                            .allowsHitTesting(false)
-                    }
-                    .annotationTitles(.hidden)
-                }
-                ForEach(lines.others) { segment in
-                    let width = lineWidth * (segment.level == .low ? 1.12 : 1)
-                    if custom {
-                        // Faint dotted blocks have no recorded tickets. Keep street
-                        // labels above the ink and the selected block above both.
-                        segment.polyline
-                            .stroke(segment.color.opacity(segment.hasHistory ? 0.68 : 0.46),
-                                    style: StrokeStyle(lineWidth: width * (segment.hasHistory ? 0.68 : 0.42), lineCap: .round,
-                                                       lineJoin: .round, dash: segment.hasHistory ? [] : [0.5, 5]))
-                            .mapOverlayLevel(level: .aboveRoads)
-                    } else {
-                        segment.polyline
-                            .stroke(segment.color.opacity(segment.hasHistory ? 0.85 : 0.35),
-                                    style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-                    }
-                }
-                ForEach(lines.onStreet) { segment in
-                    segment.polyline
-                        .stroke(segment.color, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
-                }
-                ForEach(lines.focused) { segment in
-                    segment.polyline
-                        .stroke(.white, style: StrokeStyle(lineWidth: 15, lineCap: .round, lineJoin: .round))
-                }
-                if custom {
-                    ForEach(lines.focused) { segment in
-                        segment.polyline
-                            .stroke(casing, style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
-                    }
-                }
-                ForEach(lines.focused) { segment in
-                    segment.polyline
-                        .stroke(segment.color, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
-                }
-                if custom, span < 0.035 {
-                    ForEach(lines.focused) { segment in
-                        segment.polyline
-                            .stroke(.white.opacity(0.94), style: StrokeStyle(lineWidth: 1.4, lineCap: .butt, dash: [4, 6]))
-                    }
-                }
-                // The ticket's place, above everything: in the tint, on a white halo.
-                ForEach(lines.ticketPlace) { segment in
-                    segment.polyline
-                        .stroke(.white, style: StrokeStyle(lineWidth: 13, lineCap: .round, lineJoin: .round))
-                }
-                ForEach(lines.ticketPlace) { segment in
-                    segment.polyline
-                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
-                }
-                if let pin = ticket?.pin {
-                    Annotation("Ticket location", coordinate: pin) {
-                        TicketMarker()
-                    }
-                    .annotationTitles(.hidden)
-                }
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView()
+        map.delegate = context.coordinator
+        map.insetsLayoutMarginsFromSafeArea = false
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
+        tap.delegate = context.coordinator
+        tap.cancelsTouchesInView = false
+        for other in map.gestureRecognizers ?? [] {
+            if let double = other as? UITapGestureRecognizer, double.numberOfTapsRequired == 2 {
+                tap.require(toFail: double)
             }
-            // Flat, so 3D buildings never hide the coloured streets.
-            .mapStyle(appearance.base)
-            .onMapCameraChange(frequency: .continuous) { context in
-                onCameraChange(context.camera)
-                // A display resize can expose new streets long before the camera stops.
-                updateCoverage(context.region, settled: false)
-            }
-            .onMapCameraChange(frequency: .onEnd) { context in
-                updateCoverage(context.region, settled: true)
-            }
-            .onTapGesture { point in
-                if let coordinate = proxy.convert(point, from: .local) {
-                    onTap(coordinate)
-                }
+        }
+        map.addGestureRecognizer(tap)
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.view = self
+        let margins = UIEdgeInsets(top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing)
+        if map.layoutMargins != margins { map.layoutMargins = margins }
+        map.showsUserLocation = model.location.authorization == .allowed
+        coordinator.updateStreets(map)
+        coordinator.updateSelection(map)
+        if coordinator.request != camera.id {
+            let animated = coordinator.request != nil && context.transaction.animation != nil
+            coordinator.request = camera.id
+            let camera = camera.position
+            if let target = camera.camera {
+                map.setCamera(MKMapCamera(lookingAtCenter: target.centerCoordinate,
+                                          fromDistance: target.distance, pitch: target.pitch,
+                                          heading: target.heading), animated: animated)
+            } else if let region = camera.region {
+                map.setRegion(region, animated: animated)
+            } else if let rect = camera.rect {
+                map.setVisibleMapRect(rect, animated: animated)
             }
         }
     }
 
-    private func updateCoverage(_ region: MKCoordinateRegion, settled: Bool) {
-        let visible = MapArea(center: region.center, latitudeSpan: region.span.latitudeDelta,
-                              longitudeSpan: region.span.longitudeDelta)
-        guard visible.latitudeSpan > 0, visible.longitudeSpan > 0,
-              CLLocationCoordinate2DIsValid(visible.center) else { return }
-        let next = visible.buffered
-        if !settled {
-            guard next.longitudeSpan <= RiskModel.maxStreetMapSpan,
-                  area?.covers(visible) != true else { return }
+    static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
+        map.delegate = nil
+    }
+
+    @MainActor final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
+        var view: RiskMapView
+        var request: UUID?
+        private var streets: StreetLayer?
+        private var revision: Int?
+        private var highlights: [Highlight] = []
+        private var pins: [Pin] = []
+        private var selection: Selection?
+
+        init(_ view: RiskMapView) { self.view = view }
+
+        func updateStreets(_ map: MKMapView) {
+            let custom = view.appearance == .curbWatch
+            if streets?.custom != custom {
+                let configuration = MKStandardMapConfiguration(
+                    elevationStyle: .flat, emphasisStyle: custom ? .default : .muted)
+                configuration.pointOfInterestFilter = custom
+                    ? MKPointOfInterestFilter(including: [.park, .library, .museum, .stadium])
+                    : .excludingAll
+                map.preferredConfiguration = configuration
+            }
+            let model = view.model
+            let window = model.stayWindow ?? CityClock(timeZone: TimeZone(identifier: "America/New_York")!)
+                .window(startingAt: model.now, hours: model.stayHours)
+            guard streets?.window != window || streets?.custom != custom || revision != model.mapRevision else { return }
+            revision = model.mapRevision
+            if let streets { map.removeOverlay(streets) }
+            var overrides: [String: Int] = [:]
+            if model.online, let city = model.locationMap {
+                for block in city.blocks {
+                    if let key = block.key {
+                        overrides[key] = city.activity(for: block, in: window)?.level.rawValue ?? -1
+                    }
+                }
+            }
+            let layer = StreetLayer(window: window, custom: custom, overrides: overrides)
+            streets = layer
+            map.insertOverlay(layer, at: 0, level: .aboveRoads)
         }
-        if area != next { area = next }
+
+        private struct Selection: Equatable {
+            let revision: Int
+            let focused: StreetBlock?
+            let level: RiskLevel?
+            let street: StreetEntry?
+            let ticket: TicketPlace?
+            let car: CGPoint?
+            let parked: StreetBlock?
+            let window: HourWindow?
+            let custom: Bool
+            let close: Bool
+        }
+
+        func updateSelection(_ map: MKMapView) {
+            let model = view.model
+            let block = model.focusedBlock
+            let custom = view.appearance == .curbWatch
+            let close = map.region.span.longitudeDelta < 0.024
+            let next = Selection(revision: model.mapRevision, focused: block, level: block.flatMap { model.risk(for: $0)?.level },
+                                 street: view.street, ticket: view.ticket, car: view.car.map { CGPoint(x: $0.longitude, y: $0.latitude) },
+                                 parked: model.parkedBlock, window: model.stayWindow, custom: custom, close: close)
+            guard selection != next else { return }
+            selection = next
+            map.removeAnnotations(pins)
+            map.removeOverlays(highlights.map(\.shape))
+            pins = []
+            highlights = []
+            if let car = view.car { pins.append(Pin(car, .car)) }
+            if let pin = view.ticket?.pin { pins.append(Pin(pin, .ticket)) }
+            if custom, close, view.street == nil, view.ticket == nil, let block, block != next.parked {
+                // Keep the borough in the panel and the street name on the small sign.
+                let label = block.streetName.components(separatedBy: " · ")[0]
+                pins.append(Pin(block.center, .sign(label, block.number)))
+            }
+            map.addAnnotations(pins)
+            guard let city = model.city else { return }
+            func draw(_ ids: [Int], width: CGFloat, color: UIColor? = nil, dashed: Bool = false, source: CityRiskMap? = nil) {
+                let city = source ?? city
+                let blocks = ids.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil }
+                let groups = Dictionary(grouping: blocks) { color ?? UIColor(model.risk(for: $0)?.level.color ?? .gray) }
+                for (tint, group) in groups {
+                    let lines = group.flatMap(\.lines).map { MKPolyline(coordinates: $0, count: $0.count) }
+                    highlights.append(Highlight(lines, color: tint, width: width, dashed: dashed))
+                }
+            }
+            if let street = view.street { draw(street.blockIDs, width: 7) }
+            if let block {
+                draw([block.id], width: 15, color: .white)
+                if custom { draw([block.id], width: 12, color: UIColor(red: 0.04, green: 0.16, blue: 0.21, alpha: 1)) }
+                draw([block.id], width: 9)
+                if custom && close { draw([block.id], width: 1.4, color: .white, dashed: true) }
+            }
+            if let ticket = view.ticket, let source = model.locationMap {
+                draw(ticket.highlightedBlockIDs, width: 13, color: .white, source: source)
+                draw(ticket.highlightedBlockIDs, width: 7, color: UIColor(Color.accentColor), source: source)
+            }
+            map.addOverlays(highlights.map(\.shape), level: .aboveLabels)
+        }
+
+        func mapView(_ map: MKMapView, rendererFor overlay: any MKOverlay) -> MKOverlayRenderer {
+            if let streets = overlay as? StreetLayer { return StreetRenderer(streets) }
+            guard let line = highlights.first(where: { $0.shape === overlay }) else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKMultiPolylineRenderer(multiPolyline: line.shape)
+            renderer.strokeColor = line.color
+            renderer.lineWidth = line.width
+            renderer.lineCap = line.dashed ? .butt : .round
+            renderer.lineJoin = .round
+            if line.dashed { renderer.lineDashPattern = [4, 6] }
+            return renderer
+        }
+
+        func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
+            let current = map.camera
+            let camera = MapCamera(centerCoordinate: current.centerCoordinate, distance: current.centerCoordinateDistance,
+                                   heading: current.heading, pitch: current.pitch)
+            Task { @MainActor [weak self] in self?.view.onCameraChange(camera) }
+        }
+
+        func mapView(_ map: MKMapView, regionDidChangeAnimated animated: Bool) {
+            updateSelection(map)
+            mapViewDidChangeVisibleRegion(map)
+        }
+
+        func mapView(_ map: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
+            guard let pin = annotation as? Pin else { return nil }
+            let marker = MKAnnotationView(annotation: pin, reuseIdentifier: nil)
+            let content = UIHostingConfiguration {
+                switch pin.kind {
+                case .car: CarMarker().accessibilityLabel("Your car")
+                case .ticket: TicketMarker()
+                case let .sign(name, number): BlockSign(name: name, number: number).fixedSize()
+                }
+            }.margins(.all, 0).makeContentView()
+            let size = content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            marker.frame.size = size
+            content.frame = marker.bounds
+            content.isUserInteractionEnabled = false
+            marker.addSubview(content)
+            marker.displayPriority = .required
+            if case .sign = pin.kind { marker.centerOffset.y = -size.height / 2 }
+            if case .car = pin.kind {
+                marker.accessibilityLabel = String(localized: "Your car")
+                marker.accessibilityTraits = .button
+            } else { marker.isUserInteractionEnabled = false }
+            return marker
+        }
+
+        func mapView(_ map: MKMapView, didSelect view: MKAnnotationView) {
+            guard let pin = view.annotation as? Pin, case .car = pin.kind else { return }
+            map.deselectAnnotation(pin, animated: false)
+            self.view.onCarTap()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var target = touch.view
+            while let current = target {
+                if current is MKAnnotationView || current is UIControl { return false }
+                target = current.superview
+            }
+            return true
+        }
+
+        @objc func tap(_ sender: UITapGestureRecognizer) {
+            guard let map = sender.view as? MKMapView else { return }
+            view.onTap(map.convert(sender.location(in: map), toCoordinateFrom: map))
+        }
     }
 }
 
-extension MapArea {
-    var buffered: MapArea {
-        MapArea(center: center, latitudeSpan: latitudeSpan * 1.5, longitudeSpan: longitudeSpan * 1.5)
-    }
-
-    /// Refresh just before running out of the margin, or when zooming in far
-    /// enough that the 200 closest blocks may describe the wrong part of town.
-    func covers(_ visible: MapArea) -> Bool {
-        func fits(_ offset: Double, _ span: Double, _ available: Double) -> Bool {
-            available <= span * 2 && abs(offset) + span * 0.55 <= available / 2
-        }
-        return fits(center.latitude - visible.center.latitude, visible.latitudeSpan, latitudeSpan)
-            && fits(center.longitude - visible.center.longitude, visible.longitudeSpan, longitudeSpan)
+private final class Pin: NSObject, MKAnnotation {
+    enum Kind { case car, ticket, sign(String, Int) }
+    let coordinate: CLLocationCoordinate2D
+    let kind: Kind
+    init(_ coordinate: CLLocationCoordinate2D, _ kind: Kind) {
+        self.coordinate = coordinate
+        self.kind = kind
     }
 }
 
-/// Cache just the current drawing. Folding changes the safe area and panel several
-/// times, but those layout passes don't change the ticket history or street shapes.
-@MainActor
-private final class StreetInk {
-    struct Line: Identifiable {
-        let id: String
-        let polyline: MapPolyline
-        let level: RiskLevel
-        let hasHistory: Bool
-        var color: Color { hasHistory ? level.color : .gray }
-    }
-
-    struct Lines {
-        var others: [Line] = []
-        var onStreet: [Line] = []
-        var focused: [Line] = []
-        var ticketPlace: [Line] = []
-    }
-
-    private struct Key: Equatable {
-        let revision: Int
-        let area: MapArea
-        let window: HourWindow
-        let block: Int?
-        let street: StreetEntry?
-        let ticket: TicketPlace?
-    }
-
-    private var key: Key?
-    private var drawing = Lines()
-    private var shapes: [String: MapPolyline] = [:]
-
-    func lines(for model: RiskModel, area: MapArea?, street: StreetEntry?, ticket: TicketPlace?) -> Lines {
-        let next = area.flatMap { area in
-            model.stayWindow.map { Key(revision: model.mapRevision, area: area, window: $0, block: model.focusedBlock?.id, street: street, ticket: ticket) }
-        }
-        // Until MapKit reports its region, the fallback follows the GPS location.
-        if let next, key == next { return drawing }
-
-        var result = Lines()
-        var visible: [String: MapPolyline] = [:]
-        for segment in model.mapSegments(in: area, street: street, ticket: ticket) {
-            let shape = shapes[segment.id] ?? MapPolyline(coordinates: segment.coordinates)
-            visible[segment.id] = shape
-            let line = Line(id: segment.id, polyline: shape, level: segment.level, hasHistory: segment.hasHistory)
-            if segment.isFocused { result.focused.append(line) }
-            if segment.isTicketPlace { result.ticketPlace.append(line) }
-            if segment.isFocused || segment.isTicketPlace { continue }
-            if segment.isOnStreet { result.onStreet.append(line) } else { result.others.append(line) }
-        }
-        shapes = visible
-        drawing = result
-        key = next
-        return result
+private struct Highlight {
+    let shape: MKMultiPolyline
+    let color: UIColor
+    let width: CGFloat
+    let dashed: Bool
+    init(_ lines: [MKPolyline], color: UIColor, width: CGFloat, dashed: Bool) {
+        shape = MKMultiPolyline(lines)
+        self.color = color
+        self.width = width
+        self.dashed = dashed
     }
 }
 

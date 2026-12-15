@@ -75,6 +75,7 @@ struct PanelObstruction: Equatable {
 /// so dragging it always moves the panel; scrolled content fades out under it.
 struct PanelPage<Header: View, Content: View>: View {
     let obstruction: PanelObstruction
+    var headerVerticalInset: CGFloat = 18
     var onHeaderHeight: (CGFloat) -> Void = { _ in }
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
@@ -114,8 +115,7 @@ struct PanelPage<Header: View, Content: View>: View {
                 .padding(.leading, PanelMetrics.inset + collapsedInset)
                 .padding(.trailing, max(PanelMetrics.inset + trailingInset, obstruction.width + 10,
                                         isFull && railWidth > 0 ? contentTrailing : 0))
-                .padding(.top, 18)
-                .padding(.bottom, 18)
+                .padding(.vertical, headerVerticalInset)
                 .animation(.smooth(duration: 0.25), value: obstruction.width)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     headerHeight = height
@@ -277,7 +277,21 @@ struct PanelTitle<Trailing: View>: View {
     }
 }
 
-/// A small round button for close, back and search inside the panel.
+/// One glass surface and hit target for both header buttons and menus.
+struct PanelIcon: View {
+    let symbol: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 44, height: 44)
+            .contentShape(.circle)
+            .glassEffect(.regular.interactive(isEnabled), in: .circle)
+    }
+}
+
 struct CircleIconButton: View {
     let symbol: String
     let label: LocalizedStringKey
@@ -285,13 +299,7 @@ struct CircleIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.secondary)
-                .frame(width: 38, height: 38)
-                .background(Color(uiColor: .tertiarySystemFill), in: .circle)
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
+            PanelIcon(symbol: symbol)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -308,7 +316,8 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Search streets", text: $text)
+            TextField("Search streets", text: $text,
+                      prompt: Text("Search streets").foregroundStyle(Color.primary.opacity(0.65)))
                 .focused(isFocused)
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()
@@ -327,7 +336,7 @@ struct SearchField: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(.fill.tertiary, in: .capsule)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 

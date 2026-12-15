@@ -93,6 +93,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = CF38EDB3012323CA62403870 /* Build configuration list for PBXNativeTarget "CurbWatch" */;
 			buildPhases = (
+				5AE9E214FD2737470DCAE538 /* Index street activity */,
 				A24ECF217735E16B06CCD7F2 /* Verify archive monitoring */,
 				88E54B8E9651483181A33BDA /* Sources */,
 				327839FB470472D9139AC598 /* Resources */,
@@ -195,6 +196,30 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		5AE9E214FD2737470DCAE538 /* Index street activity */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Tools/build_street_index.py",
+				"$(SRCROOT)/CurbWatch/Resources/syracuse-risk.json",
+				"$(SRCROOT)/../backend/seeds/new-york-city.json.gz",
+				"$(SRCROOT)/../backend/seeds/washington-dc.json.gz",
+			);
+			name = "Index street activity";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/streets.sqlite",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/usr/bin/python3 \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+			showEnvVarsInLog = 0;
+		};
 		A24ECF217735E16B06CCD7F2 /* Verify archive monitoring */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

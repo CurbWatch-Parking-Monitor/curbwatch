@@ -77,7 +77,7 @@ import Testing
         #expect(text.hasPrefix(#"{"entries":[{"tickets":[{"#))
         #expect(text.hasSuffix(#""version":1}"#))
         #expect(file.deletingLastPathComponent().lastPathComponent == "Vehicles")
-        #expect(VehicleStore.defaultFileURL.path(percentEncoded: false).hasSuffix("Application Support/Vehicles/vehicles.json"))
+        #expect(!store.accountBacked)
     }
 
     @Test func startsEmptyWithoutAFile() {

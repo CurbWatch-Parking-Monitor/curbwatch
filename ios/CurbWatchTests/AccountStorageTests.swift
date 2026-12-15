@@ -42,17 +42,20 @@ import Testing
         #expect(DriverPreferences.contact(profile).contact == profile)
     }
 
-    @Test func reviewRequiresStateAndDoesNotAlterLegacyData() throws {
-        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let car = Vehicle(id: UUID(), plate: "TEST1", state: nil, nickname: nil, kind: .car, addedAt: .now)
-        let data = try JSONEncoder().encode(VehicleArchive(entries: [.init(vehicle: car, tickets: [])]))
-        try data.write(to: url)
-        let review = LegacyImport(owner: 37, garageURL: url)
-        #expect(review.cars.count == 1)
-        #expect(!review.canImport)
-        review.cars[0].state = .newYork
-        #expect(review.canImport)
-        #expect(try Data(contentsOf: url) == data)
+    @Test func newAccountModelStartsWithoutEarlierDriverData() {
+        let model = RiskModel()
+        #expect(model.readyOwner == nil)
+        #expect(model.garage.accountBacked)
+        #expect(model.garage.vehicles.isEmpty)
+        #expect(model.parking.session == nil)
+        #expect(model.profile.current == DriverProfile())
+        model.profile.restore(DriverProfile(name: "First driver"))
+        model.parking.restore(AccountStay(ParkingSession(blockID: 1, start: .now, hours: 1,
+                                                        latitude: 43, longitude: -76), city: "us-ny-syracuse"),
+                              preferences: DriverPreferences(remind: false))
+        model.clearAccount()
+        #expect(model.profile.current == DriverProfile())
+        #expect(model.parking.session == nil)
+        #expect(model.parking.remindersOn)
     }
 }

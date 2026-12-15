@@ -18,14 +18,13 @@ struct TicketPage: View {
     var body: some View {
         let garage = model.garage
         let vehicle = garage.vehicle(ref.vehicleID)
-        PanelPage(obstruction: obstruction) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             VehicleSubpageHeader(
                 title: Text("Ticket \(ref.number)"),
                 subtitle: vehicle.map { Text(verbatim: "\($0.displayName) · \($0.plate)") },
                 onBack: { panel.showVehicles(.vehicle(ref.vehicleID)) }
             ) {
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.showVehicles(.list) }
-                    .padding(.trailing, -4)
             }
         } content: {
             if let ticket = garage.ticket(ref) {

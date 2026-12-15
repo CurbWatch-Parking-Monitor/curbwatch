@@ -60,7 +60,6 @@ struct GarageRegistration: Encodable, Sendable {
     let license_type: String
     let confirmed = true
     var car: AccountCar?
-    var importing = false
 }
 
 extension AccountSession {

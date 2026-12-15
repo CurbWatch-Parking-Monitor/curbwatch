@@ -18,6 +18,8 @@ from .developer import checks as manual
 from .developer import hooks
 from .developer.models import RequestedCheck
 from .developer.queries import ticket_data
+from .friends import buddy, feed, stats
+from .friends import service as friends
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
@@ -61,6 +63,8 @@ def dispatch(self):
     plate_limits.expire(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
+    friends.expire(now)
+    buddy.expire(now)
     manual.maintain(now)
     imports = checks = 0
     if settings.SYNC_PUBLIC:
@@ -113,6 +117,7 @@ def reconcile(vehicle, rows):
         if vehicle.last_success:
             if created:
                 hooks.emit(vehicle, "ticket.created", ticket.public_id)
+                feed.new_ticket(vehicle, ticket)
             else:
                 if status_event:
                     hooks.emit(vehicle, "ticket.status_changed", ticket.public_id)
@@ -196,6 +201,7 @@ def save_check(query, rows, release, requested, now):
     if rows is None:
         raise ValueError("Missing lookup result")
     result = reconcile(current, rows)
+    stats.record_check(current, now)
     query.update(**updates, last_success=now, source_updated_at=release)
     if requested:
         from .developer.contracts import TicketInfo
@@ -261,6 +267,10 @@ def refresh_group(task, lookup, matches, claim, requested):
                 continue
             except Exception as exc:
                 error = exc
+        with transaction.atomic():
+            active = query.select_for_update(of=("self",)).first()
+            if active:
+                stats.record_check(active, now, success=False)
         if requested:
             manual.finish(target.lease, "failed")
             task.outcome(State.FAILED, "On-demand check failed", error)
@@ -309,3 +319,8 @@ def deliver(self):
         State.FAILED if counts["failed"] else State.RETRY if counts["pending"] else State.SUCCESS
     )
     self.outcome(state, summary or "No deliveries due")
+
+
+@shared_task
+def social_activity():
+    feed.publish()

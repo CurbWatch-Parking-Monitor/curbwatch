@@ -675,7 +675,8 @@ final class VehicleStore {
         var updated = 0
         for record in records {
             let previous = positions[record.number].map { tickets[$0].record }
-            if ticketAlertsEnabled, let alert = TicketAlert(vehicleID: id, previous: previous, current: record) {
+            if ticketAlertsEnabled, vehicles[index].lastSuccess != nil,
+               let alert = TicketAlert(vehicleID: id, previous: previous, current: record) {
                 pendingAlerts.append(alert)
             }
             if let position = positions[record.number] {

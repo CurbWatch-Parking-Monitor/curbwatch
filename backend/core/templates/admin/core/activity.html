@@ -1,0 +1,70 @@
+<section class="cw-panel cw-activity" aria-labelledby="activity-title" data-days="{{ activity.days }}" style="--days: {{ activity.days }}">
+  <div class="cw-heading">
+    <h2 id="activity-title">Activity</h2>
+    {% include "admin/core/period.html" with chart=activity label="Activity period" only %}
+  </div>
+  <div class="cw-legend">
+    {% for line in activity.series %}<span class="cw-dot cw-{{ line.key }}">{{ line.name }}</span>{% endfor %}
+  </div>
+  {% if activity.peak %}
+    <div class="cw-chart" aria-hidden="true">
+      <div class="cw-axis">
+        {% for tick in activity.ticks %}<span>{{ tick|floatformat:"0g" }}</span>{% endfor %}
+      </div>
+      <div class="cw-plot">
+        <div class="cw-grid">{% for tick in activity.ticks %}<span></span>{% endfor %}</div>
+        {% with last=activity.days|add:"-1" %}
+          {% for line in activity.series %}
+            <div class="cw-line cw-{{ line.key }}">
+              <svg viewBox="0 0 {{ last }} 100" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="fill-{{ line.key }}" x2="0" y2="1">
+                    <stop stop-color="currentColor" stop-opacity=".22"/>
+                    <stop offset="1" stop-color="currentColor" stop-opacity=".015"/>
+                  </linearGradient>
+                </defs>
+                <polygon points="0,100 {{ line.points }} {{ last }},100" fill="url(#fill-{{ line.key }})"/>
+                <polyline points="{{ line.points }}" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" vector-effect="non-scaling-stroke" fill="none"/>
+              </svg>
+              {% for height in line.heights %}<i style="top:{{ height }}%"></i>{% endfor %}
+            </div>
+          {% endfor %}
+        {% endwith %}
+        <div class="cw-days">
+          {% for row in activity.rows %}
+            <div style="--index: {{ forloop.counter0 }}">
+              <span>{{ row.0|date:"M j" }}</span>
+              <div class="cw-tooltip">
+                <b>{{ row.0|date:"M j, Y" }}</b>
+                {{ activity.series.0.name }} · {{ row.1|floatformat:"0g" }}
+                {% if activity.series.1 %}<br>{{ activity.series.1.name }} · {{ row.2|floatformat:"0g" }}{% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <p class="cw-empty">No activity in the last {{ activity.days }} days.</p>
+  {% endif %}
+  <details class="cw-data">
+    <summary>
+      <span>UTC</span>
+      <span>View data {% include "admin/core/icon.html" with icon="chevron" %}</span>
+    </summary>
+    <table>
+      <caption class="visually-hidden">Daily activity in UTC</caption>
+      <thead>
+        <tr><th scope="col">Date</th>{% for line in activity.series %}<th scope="col">{{ line.name }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in activity.rows %}
+          <tr>
+            <th scope="row">{{ row.0|date:"M j, Y" }}</th>
+            {% for count in row|slice:"1:" %}<td>{{ count|floatformat:"0g" }}</td>{% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</section>

@@ -49,7 +49,7 @@ class AnalyticsEvent(models.Model):
     event_key = models.CharField(max_length=64)
     session_key = models.CharField(max_length=64)
     sequence = models.PositiveIntegerField()
-    occurred_at = models.DateTimeField()
+    occurred_at = models.DateTimeField(db_index=True)
     received_at = models.DateTimeField(auto_now_add=True, db_index=True)
     surface = models.CharField(max_length=8)
     name = models.CharField(max_length=40)
@@ -67,6 +67,14 @@ class AnalyticsEvent(models.Model):
             models.Index(fields=["subject", "occurred_at"], name="analytics_subject_time"),
             models.Index(fields=["name", "occurred_at"], name="analytics_event_time"),
         ]
+
+
+class AnalyticsReport(models.Model):
+    """Permission for aggregate reports. There are no stored report rows."""
+
+    class Meta:
+        managed = False
+        default_permissions = ("view",)
 
 
 class Session(models.Model):

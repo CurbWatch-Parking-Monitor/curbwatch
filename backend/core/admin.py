@@ -60,8 +60,6 @@ from .private import registration_rows, set_notifications
 from .providers import enabled_checkers
 from .providers.ticket_diagnostics import AWAITING_VERIFICATION, REVIEW_CITIES, review_key
 
-admin.site.index_template = "admin/core/index.html"
-
 
 class RelatedRecords:
     related_records = ()

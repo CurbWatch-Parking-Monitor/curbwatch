@@ -1,6 +1,6 @@
 # CurbWatch analytics backend
 
-**v1 · Django, PostgreSQL and Celery.** The [staff Scalar catalog](https://admin.curbwatch.io/admin/api-docs/analytics/) documents 21 backend events and 25 client observations. The apps emit client observations through the authenticated [ingestion routes](../backend/API.md). Migration 0022 adds the subject and event tables. The existing dispatcher prunes expired records. The internal producers, aggregate tables and reporting jobs described below remain a design for subsequent work. The backend owns metric definitions, permissions and reports. The admin agent owns presentation.
+**v1 · Django, PostgreSQL and Celery.** The [staff Scalar catalog](https://admin.curbwatch.io/admin/api-docs/analytics/) documents 21 backend events and 25 client observations. The apps emit client observations through the authenticated [ingestion routes](../backend/API.md). Migration 0022 adds the subject and event tables. Migration 0023 adds the report permission and an occurrence-time index. The existing dispatcher prunes expired records. The [admin overview](../backend/README.md#admin-overview) reports directly on retained client events. Internal producers, aggregate tables and reporting jobs remain planned work.
 
 | For | Start here |
 | --- | --- |
@@ -25,16 +25,15 @@ Use the same division elsewhere. A server response does not show whether a scree
 
 ## Admin handoff
 
-Proposed Python API in `backend/core/analytics/reports.py` for [CurbWatchAdminSite](../backend/core/admin_site.py).
+The [report service](../backend/core/analytics_reports.py) supplies [CurbWatchAdminSite](../backend/core/admin_site.py) with a permission-checked, JSON-serializable subset of the [example report](analytics/report-v1.example.json).
 
 ```python
-from core.analytics.reports import summary
+from core.analytics_reports import summary
 
-# The admin agent supplies request.user, the existing period and the same UTC clock.
 report = summary(staff=request.user, days=days, now=now)
 ```
 
-Return a JSON-serializable dictionary matching the [fixture](analytics/report-v1.example.json). Use the fixture for design and tests only. Integrate under a separate `analytics` context key. The existing `activity` chart measures account stays and inbox rows. Those totals have different definitions. No new dashboard HTTP API, raw-event admin, CSS, templates or chart code is needed from the backend.
+The `analytics` context contains `active_1d`, `active_7d`, `active_30d`, `active_by_surface`, `activity_by_city`, the parking funnel and `events_by_name`. Each event row includes its schema key, distinct accounts in `value` and occurrences in `events`. The live query uses request time for both `as_of` and `through`, excluding later receipts and future occurrence times. Windows beginning before the first retained observation are unavailable. The existing `activity` chart separately counts stays and inbox rows. No report data comes from the example fixture. The broader contract below includes future metrics.
 
 - Accept only 7, 14 or 30 days, default 14. Require active staff with `core.view_analyticsreport` on a new report model. Also check the source model view permissions before any query, following the existing admin. Missing overall access raises `PermissionDenied`. Omit an entire series, breakdown or funnel lacking any required permission. Never reveal hidden totals in another calculation. Avoid caching rendered results across staff.
 - `as_of` is request time. `through` is the last completed aggregation watermark. `dates` runs oldest first through today UTC. Include an aligned value and state for each date. The reporting period sets chart width. A 7-day chart still needs 30 days of history for each MAU point.

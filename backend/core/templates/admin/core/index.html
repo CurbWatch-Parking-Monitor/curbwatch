@@ -1,5 +1,107 @@
-{% extends "admin/index.html" %}
-{% block content %}
-  <p><a href="{% url 'staff-api-docs' %}">Private API reference</a></p>
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block responsive %}
   {{ block.super }}
+  <link rel="stylesheet" href="{% static 'admin/curbwatch/overview.css' %}">
+{% endblock %}
+{% block bodyclass %}cw-dashboard{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+
+{% block content %}
+  {% if not navigation %}
+    <p>You don’t have permission to view or edit any records.</p>
+  {% endif %}
+  {% if totals %}
+    <section class="cw-panel cw-totals" aria-label="Current totals">
+      {% for item in totals %}
+        <a href="{{ item.admin_url }}" class="cw-total cw-{{ item.object_name|lower }}">
+          <span class="cw-tile">
+            {% if item.object_name == "User" %}{% include "admin/core/icon.html" with icon="group" %}
+            {% else %}{% include "admin/core/icon.html" with icon=item.object_name|lower %}{% endif %}
+          </span>
+          <span>{{ item.name }}<strong>{{ item.count|floatformat:"0g" }}</strong></span>
+          {% include "admin/core/icon.html" with icon="arrow" %}
+        </a>
+      {% endfor %}
+    </section>
+  {% endif %}
+
+  {% if activity or runs %}
+    <div class="cw-panels">
+      {% if activity %}{% include "admin/core/activity.html" %}{% endif %}
+      {% if runs %}
+        <section class="cw-panel cw-runs" aria-labelledby="runs-title">
+          <div class="cw-heading">
+            <h2 id="runs-title">Celery runs</h2>
+            <a href="{{ runs.url }}">View all {% include "admin/core/icon.html" with icon="chevron" %}</a>
+          </div>
+          <p>Last 24 hours</p>
+          {% if runs.total %}
+            <div class="cw-distribution">
+              <div class="cw-ring">
+                <svg viewBox="0 0 100 100" fill="none" stroke-width="14" aria-hidden="true">
+                  {% for segment in runs.segments %}
+                    <circle cx="50" cy="50" r="43" pathLength="100" class="cw-{{ segment.state }}"
+                            stroke="var(--series)" stroke-dasharray="{{ segment.length }} 100"
+                            stroke-dashoffset="{{ segment.offset }}"/>
+                  {% endfor %}
+                </svg>
+                <strong>{{ runs.total|floatformat:"0g" }}</strong>Total runs
+              </div>
+              <div class="cw-states">
+                {% for segment in runs.segments %}
+                  <a href="{{ segment.url }}" class="cw-dot cw-{{ segment.state }}">
+                    {{ segment.label }} <strong>{{ segment.count|floatformat:"0g" }}</strong>
+                  </a>
+                {% endfor %}
+              </div>
+            </div>
+          {% else %}
+            <p class="cw-empty">No runs started in the last 24 hours.</p>
+          {% endif %}
+        </section>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <div class="cw-panels cw-lists">
+    {% if queues %}
+      <section class="cw-panel" aria-labelledby="review-title">
+        <h2 id="review-title">Review queues</h2>
+        {% for queue in queues %}
+          <a class="cw-row" href="{{ queue.url }}">
+            {% include "admin/core/icon.html" with icon=queue.icon %}
+            <span>{{ queue.name }}</span>
+            <strong>{{ queue.count|floatformat:"0g" }}</strong>
+            {% include "admin/core/icon.html" with icon="chevron" %}
+          </a>
+        {% endfor %}
+      </section>
+    {% endif %}
+    <section class="cw-panel" aria-labelledby="actions-title">
+      <h2 id="actions-title">My recent actions</h2>
+      <div class="cw-actions">
+        {% for entry in recent_actions %}
+          {% if entry.is_deletion or not entry.get_admin_url %}<div class="cw-row">
+          {% else %}<a class="cw-row" href="{{ entry.get_admin_url }}">{% endif %}
+            {% if entry.is_addition and entry.content_type.model == "user" %}
+              {% include "admin/core/icon.html" with icon="user-add" %}
+            {% else %}
+              {% include "admin/core/icon.html" with icon=entry.content_type.model %}
+            {% endif %}
+            <span>
+              {% if entry.is_deletion %}Deleted{% elif entry.is_addition %}Added{% else %}Changed{% endif %}
+              {{ entry.content_type.name }}
+              <time datetime="{{ entry.action_time|date:'c' }}">{{ entry.action_time|date:"M j, Y" }} at {{ entry.action_time|date:"H:i" }} UTC</time>
+            </span>
+          {% if entry.is_deletion or not entry.get_admin_url %}</div>
+          {% else %}{% include "admin/core/icon.html" with icon="chevron" %}</a>{% endif %}
+        {% empty %}
+          <p class="cw-empty">No recent actions.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+  {% if analytics %}{% include "admin/core/analytics.html" with chart=event_chart %}{% endif %}
 {% endblock %}

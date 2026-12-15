@@ -1,0 +1,5 @@
+<nav class="cw-period" aria-label="{{ label }}">
+  {% for days in chart.periods %}
+    <a href="?days={{ days }}{{ anchor }}" {% if days == chart.days %}aria-current="true"{% endif %}>{{ days }} days</a>
+  {% endfor %}
+</nav>

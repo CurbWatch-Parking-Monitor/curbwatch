@@ -896,10 +896,16 @@ try {
           () => document.querySelector("cw-map>canvas").width === innerWidth,
         );
         await map.focus();
-        for (let n = 0; n < 2; n++) {
-          await page.keyboard.press("-");
-          await page.evaluate(() => new Promise(requestAnimationFrame));
-        }
+        // WebKit may coalesce consecutive key events before MapLibre finishes
+        // the first zoom. Wait for that wider viewport before zooming again.
+        const firstZoom = page.waitForResponse((response) => {
+          if (!response.url().endsWith("/web/streets/viewport/")) return false;
+          const { code, west, east } = response.request().postDataJSON();
+          return code === DC && east - west > 0.04;
+        });
+        await page.keyboard.press("-");
+        await firstZoom;
+        await page.keyboard.press("-");
         await page.waitForFunction(() => {
           const canvas = document.querySelector("cw-map>canvas");
           const g = canvas.getContext("2d");

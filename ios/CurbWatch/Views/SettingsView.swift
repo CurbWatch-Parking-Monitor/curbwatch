@@ -56,7 +56,7 @@ struct SettingsView: View {
                         Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
                     }
                 } footer: {
-                    Text("Browse Syracuse, New York City and Washington, DC on the map. Nearby streets sends your approximate location to CurbWatch to refresh blocks within 1 km. Panning the map doesn’t send coordinates to CurbWatch.")
+                    Text("Browse Bethesda, Syracuse, New York City and Washington, DC on the map. Nearby streets sends your approximate location to CurbWatch to refresh blocks within 1 km. Panning the map doesn’t send coordinates to CurbWatch.")
                 }
                 AccountPushSettings()
 

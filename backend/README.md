@@ -12,7 +12,7 @@ curl -fsS http://127.0.0.1:8086/api/v1/cities/
 
 Bootstrap refuses to overwrite an existing .env. Protect this file and back it up separately. The PostgreSQL and RabbitMQ passwords initialize their volumes only once. Changing .env alone will not rotate an existing database or broker credential.
 
-The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
+The one-shot extensions service installs pg_partman into the database using the database owner. The init service applies migrations and loads bundled maps for Bethesda, Syracuse, Washington, DC and New York City. It skips each city already in the database, preserving existing maps during upgrades. Startup needs no municipal network access. Both services exit with code 0 on success. The API uses Gunicorn and Django REST Framework. PostgreSQL with PostGIS stores accounts, history, street geometry, snapshots, scheduled work and notifications. RabbitMQ delivers jobs and Redis holds temporary rate-limit counters. The API and workers use a separate non-superuser database role.
 
 The [public API and MCP guide](DEVELOPERS.md) covers web-only access management, the developer OpenAPI contract, plan limits, reverse proxy routes and webhooks.
 
@@ -333,7 +333,7 @@ docker compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api pytho
 
 ## Development
 
-Run `sh backend/test.sh` with .env present. It builds a random isolated Compose project, checks migrations and OpenAPI, verifies that all three cities advertise ticket monitoring by default and return nearby activity with downloads disabled, runs Django tests on a temporary database and removes the test project's volumes. Its test override uses the database administrator only to provision the disposable test database. Never use the test override to serve the API. Public downloads are disabled during tests. Plate searches use synthetic fixtures.
+Run `sh backend/test.sh` with .env present. It builds a random isolated Compose project, checks migrations and OpenAPI, verifies that all four jurisdictions advertise ticket monitoring by default and return nearby activity with downloads disabled, runs Django tests on a temporary database and removes the test project's volumes. Its test override uses the database administrator only to provision the disposable test database. Never use the test override to serve the API. Public downloads are disabled during tests. Plate searches use synthetic fixtures.
 
 Python dependencies are locked in requirements.txt. Change requirements.in and run the uv compile command in the lockfile header to refresh it. Lint and format with `ruff check backend` and `ruff format --check backend`. Keep Rust optional until profiling identifies a CPU bottleneck.
 

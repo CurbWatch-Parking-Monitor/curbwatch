@@ -59,7 +59,7 @@ Parking changes require database confirmation. A failed request can retry with t
 
 After sign-in, the app opens the map as soon as the account loads. Earlier device records may have been shared across accounts. The app leaves those files untouched and never reads or uploads them. Only debug demos and tests can open explicit vehicle fixture files.
 
-Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Turning Nearby off returns GPS matching and search to the bundled Syracuse data. The map can still display all three covered cities. Panning and zooming never send viewport coordinates to CurbWatch. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Turning Nearby off returns GPS matching and search to the bundled Syracuse data. The map can still display all four covered areas. Panning and zooming never send viewport coordinates to CurbWatch. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
 ### New York City
 
@@ -123,7 +123,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   perforated parking ticket; on Parked, the historical rate sits under a meter's domed head. They
   share one height in a row, and stack when a card would be too narrow (small phones, larger
   text sizes).
-- Pan or zoom anywhere in Syracuse, New York City or Washington, DC to see activity for the
+- Pan or zoom anywhere in Bethesda, Syracuse, New York City or Washington, DC to see activity for the
   streets in view. Tap a street to check a block. Gray streets lack sufficient history.
   Outside coverage, only the base map appears.
 - Everything lives in one panel with collapsed, summary and full heights. When collapsed,
@@ -281,7 +281,7 @@ corner of the exposed map. Insets use the panel’s resting sizes, so collapsing
 the space above it without updating the camera on every drag frame.
 
 Xcode runs `Tools/build_street_index.py` using Python 3 from the project checkout. It reads
-the Syracuse snapshot and the compressed NYC and DC snapshots under `../backend/seeds`.
+the Syracuse snapshot and the compressed NYC, DC and Montgomery County snapshots under `../backend/seeds`.
 Keep those files in the checkout. The build creates a read-only SQLite spatial index in the
 app bundle (about 43 MB uncompressed). Rebuild after updating the snapshots.
 

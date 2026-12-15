@@ -12,11 +12,11 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 from django.views.decorators.http import require_http_methods
 
 from .models import City, User, Vehicle
-from .providers import CHECKERS, IMPORTERS, washington_dc
+from .providers import CHECKERS, IMPORTERS, STREET_MAPS, denver, washington_dc
 
 
 class RunActions:
@@ -39,24 +39,21 @@ class RunActions:
         choices = {}
         if (
             self.model is City
-            and obj.pk in IMPORTERS
             and self.can_replace(request)
             and request.user.has_perms(("core.add_publicviolation", "core.change_publicviolation"))
         ):
             choices["full"] = "Run full import"
-        code = obj.pk if self.model is City else obj.city_id
-        if code in CHECKERS and request.user.has_perm("core.change_vehicle"):
+        if (self.model is City or obj.city_id in CHECKERS) and request.user.has_perm(
+            "core.change_vehicle"
+        ):
             choices["plates"] = "Check all plates" if self.model is City else "Check plate"
         return choices
 
     def run_links(self, request, obj):
         for operation, label in self.run_choices(request, obj).items():
             url = reverse(f"admin:core_{self.opts.model_name}_run", args=[obj.pk, operation])
-            if obj.admin_requested_at:
-                if operation == "full":
-                    label = "Full import pending"
-                elif self.model is Vehicle:
-                    label = "Check pending"
+            if obj.admin_requested_at and self.model is Vehicle:
+                label = "Check pending"
             yield url, label
 
     def get_list_display(self, request):
@@ -66,12 +63,12 @@ class RunActions:
 
         @admin.display(description="Run")
         def run_buttons(obj):
-            return (
-                format_html_join(
-                    " ", '<a class="button" href="{}">{}</a>', self.run_links(request, obj)
-                )
-                or "—"
+            links = format_html_join(
+                " ", '<a class="button" href="{}">{}</a>', self.run_links(request, obj)
             )
+            if self.model is City and obj.admin_requested_at:
+                return format_html("{}<br><small>Full import pending</small>", links)
+            return links or "—"
 
         position = columns.index("code" if self.model is City else "city_id") + 1
         return (*columns[:position], run_buttons, *columns[position:])
@@ -79,6 +76,7 @@ class RunActions:
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
         if change and obj:
             context["run_links"] = self.run_links(request, obj)
+            context["import_pending"] = self.model is City and obj.admin_requested_at is not None
         return super().render_change_form(request, context, add, change, form_url, obj)
 
     @method_decorator(require_http_methods(["GET", "POST"]))
@@ -95,9 +93,23 @@ class RunActions:
             if self.model is City
             else get_object_or_404(City.objects.only("name"), pk=obj.city_id)
         )
+        # All cities have the same action URLs. Only queue work a worker can consume.
+        reason = None
         if operation == "full":
+            if city.pk not in IMPORTERS and city.pk not in STREET_MAPS:
+                reason = (
+                    "This issuer supports checks for enrolled plates only. "
+                    "There is no public archive importer for this issuer."
+                    if city.pk in CHECKERS
+                    else "This city has no automatic import source. Upload a public map on the city page."
+                )
             targets = City.objects.filter(pk=city.pk)
         else:
+            if city.pk not in CHECKERS:
+                reason = (
+                    "This city has no recurring plate lookup provider. "
+                    "Only confirmed city monitors can be checked."
+                )
             # Keep lease and registration predicates on the UPDATE itself so
             # concurrent worker claims or enrollment changes cannot be overwritten.
             targets = Vehicle.objects.filter(
@@ -107,7 +119,9 @@ class RunActions:
                 targets = targets.filter(pk=obj.pk, confirmed_at=obj.confirmed_at)
         targets = targets.filter(lease__isnull=True, admin_requested_at__isnull=True)
         if request.method == "POST":
-            if (
+            if reason:
+                self.message_user(request, reason, messages.INFO)
+            elif (
                 self.model is Vehicle
                 and request.POST.get("enrollment") != obj.confirmed_at.isoformat()
             ):
@@ -128,7 +142,10 @@ class RunActions:
                 "label": label,
                 "vehicle": obj if self.model is Vehicle else None,
                 "paid_provider": city.pk == washington_dc.CODE,
-                "count": targets.count(),
+                "reason": reason,
+                "streets_only": city.pk in STREET_MAPS,
+                "citywide": city.pk == denver.CODE,
+                "count": 0 if reason else targets.count(),
                 "cancel_url": url,
             },
         )

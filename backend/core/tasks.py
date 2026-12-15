@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from . import plate_limits
@@ -28,6 +28,7 @@ from .plate_checks import PlateLookup, claim_due
 from .providers import (
     CHECKERS,
     IMPORTERS,
+    STREET_MAPS,
     buffalo,
     montgomery,
     new_york_city,
@@ -77,7 +78,12 @@ def dispatch(self):
     prune_events(now)
     buddy.expire(now)
     manual.maintain(now)
-    imports = enqueue_imports(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now))
+    imports = enqueue_imports(
+        City.objects.filter(
+            Q(pk__in=IMPORTERS) | Q(pk__in=STREET_MAPS, admin_requested_at__isnull=False),
+            next_check__lte=now,
+        )
+    )
     extend_monitoring(monitoring_cities(), now)
     claims = claim_due(
         Vehicle.objects.filter(city_id__in=CHECKERS, next_check__lte=now, user__is_active=True),

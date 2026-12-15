@@ -1,0 +1,10 @@
+{% extends "admin/change_list.html" %}
+{% block search %}
+  {{ block.super }}
+  {% if pending_imports %}
+    <p><strong>Imports pending</strong> · {{ pending_imports|join:" · " }}</p>
+    <p>Records appear after each batch finishes. <a href="{{ request.get_full_path }}">Refresh results</a></p>
+  {% elif not cl.result_count and not cl.query and not cl.has_active_filters %}
+    <p>The bundled maps contain street blocks. Individual violations appear after the first public ticket batch finishes. Nightly imports start at 3 a.m. in each city’s local time.</p>
+  {% endif %}
+{% endblock %}

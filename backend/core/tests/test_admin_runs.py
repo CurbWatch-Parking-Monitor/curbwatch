@@ -1,16 +1,19 @@
+import io
+import json
 import uuid
 from datetime import timedelta
 from unittest.mock import Mock, patch
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
+from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from core.archive import synchronize
-from core.models import City, Notification, TaskRun, Ticket, User, Vehicle
-from core.providers import dc_source, syracuse
+from core.models import Block, City, Notification, PublicViolation, TaskRun, Ticket, User, Vehicle
+from core.providers import CHECKERS, IMPORTERS, STREET_MAPS, dc_source, denver, syracuse
 from core.providers import new_york_city as nyc
 from core.providers import washington_dc as dc
 from core.public_imports import dc_download
@@ -88,11 +91,92 @@ class AdminRuns(TestCase):
         self.assertEqual(self.client.post(self.single, self.confirm).status_code, 302)
         self.assertEqual(LogEntry.objects.get().user, self.owner)
 
-    def test_respects_provider_availability_and_supported_operations(self):
+    def test_both_city_actions_remain_visible_including_during_a_full_import(self):
+        call_command("install_ticket_agencies", verbosity=0)
+        codes = CHECKERS.keys() | IMPORTERS.keys() | STREET_MAPS.keys()
+        for code in codes - set(City.objects.values_list("pk", flat=True)):
+            publish(
+                code, prepare(code, fixture() | {"city": "Example, " + code.split("-")[1].upper()})
+            )
+        self.client.post(city_run("full"))
+        listing = self.client.get(reverse("admin:core_city_changelist"))
+        self.assertContains(listing, ">Run full import</a>", count=len(codes))
+        self.assertContains(listing, ">Check all plates</a>", count=len(codes))
+        self.assertContains(listing, "Full import pending", count=1)
+        for code in codes:
+            with self.subTest(code=code):
+                detail = self.client.get(reverse("admin:core_city_change", args=[code]))
+                for action in ["full", "plates"]:
+                    self.assertContains(listing, city_run(action, code))
+                    self.assertContains(detail, city_run(action, code))
+        self.assertContains(self.client.get(city_run("full")), "already queued or running")
+        self.assertEqual(LogEntry.objects.count(), 1)
+
+    def test_explain_missing_sources_without_stranding_work(self):
+        call_command("install_ticket_agencies", verbosity=0)
         publish("us-ny-example", prepare("us-ny-example", fixture()))
-        for action in ("full", "plates", "unknown"):
-            self.assertEqual(self.client.post(city_run(action, "us-ny-example")).status_code, 403)
+        publish(denver.CODE, prepare(denver.CODE, fixture() | {"city": "Denver, CO"}))
+        self.assertContains(
+            self.client.get(city_run("full", denver.CODE)), "citywide ticket totals"
+        )
+        for code, action, reason in [
+            ("us-ny-example", "full", "no automatic import source"),
+            ("us-md-frederick", "full", "no public archive importer"),
+            (denver.CODE, "plates", "no recurring plate lookup provider"),
+        ]:
+            with self.subTest(code=code):
+                url = city_run(action, code)
+                response = self.client.get(url)
+                self.assertContains(response, reason)
+                self.assertNotContains(response, 'class="default" type="submit"')
+                self.assertContains(self.client.post(url, follow=True), reason)
+        self.assertEqual(self.client.post(city_run("unknown")).status_code, 403)
         self.assertFalse(LogEntry.objects.exists())
+        self.assertFalse(City.objects.filter(admin_requested_at__isnull=False).exists())
+        self.assertFalse(Vehicle.objects.filter(admin_requested_at__isnull=False).exists())
+
+    def test_public_archive_explains_first_batch_and_shows_pending_city(self):
+        url = reverse("admin:core_publicviolation_changelist")
+        self.assertContains(self.client.get(url), "first public ticket batch")
+        self.assertNotContains(self.client.get(url, {"q": "unknown"}), "first public ticket batch")
+        self.client.post(city_run("full"))
+        pending = self.client.get(url)
+        self.assertContains(pending, "Imports pending")
+        self.assertContains(pending, "Refresh results")
+        self.assertEqual(list(pending.context["pending_imports"]), ["Syracuse, NY"])
+        other = self.client.get(url, {"city__code__exact": nyc.CODE})
+        self.assertNotContains(other, "Imports pending")
+        self.assertNotContains(other, "first public ticket batch")
+
+    def test_bundled_street_maps_reimport_only_on_request(self):
+        for code in STREET_MAPS:
+            data = fixture() | dict(
+                version=4, weeks=0, categories=[], city="Example, CO", timeZone="America/Denver"
+            )
+            data["streets"][0]["blocks"].pop(0)
+            publish(code, prepare(code, data))
+            self.assertEqual(queued(), [])
+            url = city_run("full", code)
+            self.assertContains(self.client.get(url), "street map bundled")
+            self.client.post(url)
+            self.client.post(url)
+            (job,) = queued()
+            self.assertEqual(job[:2], ["imports", code])
+            data["streets"][0]["name"] = "New St"
+            with patch(
+                "core.archive.gzip.open", return_value=io.BytesIO(json.dumps(data).encode())
+            ) as source:
+                refresh(*job)
+                refresh(*job)
+            self.assertEqual(source.call_count, 1)
+            self.assertEqual(source.call_args.args[0].name, STREET_MAPS[code])
+            self.assertEqual(Block.objects.get(city_id=code).street, "New St")
+            city = City.objects.get(pk=code)
+            self.assertIsNone(city.lease)
+            self.assertIsNone(city.admin_requested_at)
+            self.assertIsNotNone(city.last_success)
+            self.assertEqual(queued(), [])
+        self.assertFalse(PublicViolation.objects.exists())
 
     def test_full_rechecks_unchanged_release_through_batches_outside_window(self):
         with mock_feed():

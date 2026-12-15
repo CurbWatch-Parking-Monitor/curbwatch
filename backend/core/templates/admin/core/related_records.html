@@ -34,6 +34,7 @@
 {% endblock %}
 {% block form_top %}
   {{ block.super }}
+  {% if import_pending %}<p>Full import pending. Refresh to check its status.</p>{% endif %}
   {% if can_view_vehicle or can_add_vehicle %}
     <div class="module" id="monitored-vehicles">
       <h2>Monitored vehicles</h2>

@@ -59,6 +59,95 @@ const fixture = {
     },
   ],
 };
+const registration = {
+  id: "00000000-0000-4000-8000-000000000123",
+  city: DC,
+  plate: "TEST482",
+  state: "NY",
+  license_type: "",
+  notifications_enabled: false,
+  failures: 0,
+};
+let rejectChange = false;
+let lookupFailure;
+const subscriptions = [];
+
+// Requests from a service-worker-controlled WebKit page can bypass page.route.
+// Return the same records and failures from the HTTP server and Playwright.
+function garageResponse(path, method, data) {
+  if (path === "/api/v1/web/vehicles/") {
+    assert.equal(method, "GET");
+    return { json: { results: subscriptions, next: null } };
+  }
+  if (path === "/api/v1/web/tickets/") {
+    assert.equal(method, "GET");
+    return { json: { results: [], next: null } };
+  }
+  if (path === "/api/v1/web/vehicles/" + registration.id + "/") {
+    assert.equal(method, "PATCH");
+    assert.deepEqual(data, {
+      notifications_enabled: !registration.notifications_enabled,
+    });
+    if (rejectChange) return { status: 503, json: {} };
+    registration.notifications_enabled = data.notifications_enabled;
+    return { json: data };
+  }
+  if (path === "/api/v1/web/garage-cars/" + database.cars[0]?.id + "/") {
+    assert.equal(method, "PUT");
+    assert.equal(data.revision, database.cars[0].revision);
+    database.cars[0] = { ...data, revision: data.revision + 1 };
+    return { json: database.cars[0] };
+  }
+  assert.equal(method, "POST");
+  if (path === "/api/v1/web/vehicles/garage/") {
+    const { car, importing, ...fields } = data;
+    assert.equal(importing, false);
+    if (data.plate === "TEST482") {
+      assert.deepEqual(fields, {
+        plate: "TEST482",
+        state: "NY",
+        license_type: "PAS",
+        notifications_enabled: false,
+        confirmed: true,
+      });
+      assert.equal(car.tickets[0].ticket_number, "0001");
+    } else {
+      assert.deepEqual(fields, {
+        plate: "NEW731",
+        state: "PA",
+        license_type: "COM",
+        notifications_enabled: true,
+        confirmed: true,
+      });
+      enrollments++;
+      if (enrollments === 1) {
+        return { status: 503, json: { detail: "Retry enrollment" } };
+      }
+    }
+    const saved = data.plate === "TEST482"
+      ? registration
+      : { ...fields, id: crypto.randomUUID(), city: SYR };
+    database.cars.push({ ...car, id: crypto.randomUUID(), revision: 1 });
+    subscriptions.push(saved);
+    return { json: [saved] };
+  }
+  assert.equal(path, "/api/v1/web/lookup/");
+  assert.deepEqual(data, {
+    plate: lookupFailure || lookups < 2 ? "TEST482" : "NEW731",
+    confirmed: true,
+  });
+  if (lookupFailure) {
+    const status = lookupFailure;
+    lookupFailure = undefined;
+    return {
+      status,
+      headers: status === 429 ? { "Retry-After": "37" } : {},
+      json: {},
+    };
+  }
+  lookups++;
+  return { json: lookups <= 2 ? fixture : { tickets: [] } };
+}
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/web-config.json") {
@@ -148,8 +237,6 @@ const server = createServer(async (req, res) => {
           hooks: [],
         }),
       );
-    if (path === "/api/v1/web/vehicles/")
-      return res.end(JSON.stringify({ results: [], next: null }));
     const viewport = path === "/api/v1/web/streets/viewport/";
     if (viewport || path === "/api/v1/web/streets/nearby/") {
       assert.equal(req.method, "POST");
@@ -218,47 +305,11 @@ const server = createServer(async (req, res) => {
       return res.end(
         JSON.stringify({ results: cityCodes.map((code) => ({ code, ticket_checks: true })) }),
       );
-    if (path === "/api/v1/web/vehicles/garage/") {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      const data = JSON.parse(body);
-      const { car, importing, ...registration } = data;
-      assert.equal(importing, false);
-      if (data.plate === "TEST482") {
-        assert.deepEqual(registration, {
-          plate: "TEST482",
-          state: "NY",
-          license_type: "PAS",
-          notifications_enabled: false,
-          confirmed: true,
-        });
-        assert.equal(car.tickets[0].ticket_number, "0001");
-      } else {
-        assert.deepEqual(registration, {
-          plate: "NEW731",
-          state: "PA",
-          license_type: "COM",
-          notifications_enabled: true,
-          confirmed: true,
-        });
-        enrollments++;
-        if (enrollments === 1) {
-          res.statusCode = 503;
-          return res.end(JSON.stringify({ detail: "Retry enrollment" }));
-        }
-      }
-      database.cars.push({ ...car, id: crypto.randomUUID(), revision: 1 });
-      return res.end(JSON.stringify([{ ...registration, city: SYR }]));
-    }
-    assert.equal(path, "/api/v1/web/lookup/");
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    assert.deepEqual(JSON.parse(body), {
-      plate: lookups < 2 ? "TEST482" : "NEW731",
-      confirmed: true,
-    });
-    lookups++;
-    return res.end(JSON.stringify(lookups <= 2 ? fixture : { tickets: [] }));
+    const response = garageResponse(
+      path, req.method, req.method === "GET" ? null : await read(req),
+    );
+    res.writeHead(response.status ?? 200, response.headers ?? {});
+    return res.end(JSON.stringify(response.json));
   }
   try {
     const bytes = await readFile(
@@ -807,66 +858,20 @@ try {
   );
   await suggestion.first().click();
   assert.equal(await alerts.isChecked(), false);
-  // Keep all synthetic vehicle writes local, even when testing against a running API.
-  const registration = {
-    id: "00000000-0000-4000-8000-000000000123",
-    city: DC,
-    plate: "TEST482",
-    state: "NY",
-    license_type: "",
-    notifications_enabled: false,
-    failures: 0,
-  };
-  let rejectChange = false;
-  await page.route("**/api/v1/web/vehicles/**", (route) => {
-    const req = route.request();
-    const path = new URL(req.url()).pathname;
-    assert.ok(req.headers()["x-curbwatch-owner"]);
-    if (req.method() === "GET") {
-      assert.equal(path, "/api/v1/web/vehicles/");
-      return route.fulfill({ json: { results: [registration], next: null } });
-    }
-    if (req.method() === "POST") {
-      assert.equal(path, "/api/v1/web/vehicles/garage/");
-      const {car, importing, ...body} = req.postDataJSON();
-      if (body.plate !== "TEST482") return route.continue();
-      assert.equal(importing, false);
-      assert.equal(car.tickets[0].ticket_number, "0001");
-      database.cars = [{...car, id: crypto.randomUUID(),revision:1}];
-      assert.deepEqual(body, {
-        plate: "TEST482",
-        state: "NY",
-        license_type: "PAS",
-        notifications_enabled: false,
-        confirmed: true,
-      });
-      return route.fulfill({ json: [registration] });
-    }
-    assert.equal(req.method(), "PATCH");
-    assert.equal(path, "/api/v1/web/vehicles/" + registration.id + "/");
-    assert.deepEqual(req.postDataJSON(), {
-      notifications_enabled: !registration.notifications_enabled,
-    });
-    if (rejectChange) return route.fulfill({ status: 503, json: {} });
-    registration.notifications_enabled =
-      req.postDataJSON().notifications_enabled;
-    return route.fulfill({ json: req.postDataJSON() });
-  });
-  await page.route("**/api/v1/web/garage-cars/**", async route => {
-    const car = route.request().postDataJSON();
-    database.cars = [{...car, revision: car.revision + 1}];
-    return route.fulfill({json:database.cars[0]});
-  });
+  // In the optional Compose run, keep synthetic plate traffic on the same fixtures.
   if (process.env.PWA_URL) {
-    await page.route("**/api/v1/web/account-data/", route => route.fulfill({json:database}));
-    await page.route("**/api/v1/web/lookup/", (route) => {
-      assert.deepEqual(route.request().postDataJSON(), {
-        plate: "TEST482",
-        confirmed: true,
+    await page.route("**/api/v1/web/account-data/", (route) =>
+      route.fulfill({ json: database }),
+    );
+    for (const endpoint of ["vehicles/**", "garage-cars/**", "lookup/", "tickets/**"]) {
+      await page.route("**/api/v1/web/" + endpoint, (route) => {
+        const req = route.request();
+        assert.ok(req.headers()["x-curbwatch-owner"]);
+        return route.fulfill(
+          garageResponse(new URL(req.url()).pathname, req.method(), req.postDataJSON()),
+        );
       });
-      lookups++;
-      return route.fulfill({ json: fixture });
-    });
+    }
   }
   await page.getByLabel("Plate number").fill("test-482");
   await click("Check, save and monitor");
@@ -926,9 +931,6 @@ try {
   await page.locator(".cardrow").first().waitFor();
   assert.equal(await vehicleLinks.count(), 0);
   await shot("vehicles-saved");
-  await page.route("**/api/v1/web/tickets/**", (route) =>
-    route.fulfill({ json: { results: [], next: null } }),
-  );
   await click("Ticket monitoring");
   await page
     .locator("cw-settings")
@@ -961,29 +963,12 @@ try {
   await page.locator(".cardrow").first().click();
   await checkCooldown("2:00");
   // The same plate was just checked in another browser.
-  await page.route(
-    "**/api/v1/web/lookup/",
-    (route) =>
-      route.fulfill({
-        status: 429,
-        headers: { "Retry-After": "37" },
-        json: {},
-      }),
-    { times: 1 },
-  );
+  lookupFailure = 429;
   await advanceChecks(240);
   await click("Check Now");
   await checkCooldown("0:37");
   await advanceChecks(277);
-  await page.route(
-    "**/api/v1/web/lookup/",
-    (route) =>
-      route.fulfill({
-        status: 503,
-        json: {},
-      }),
-    { times: 1 },
-  );
+  lookupFailure = 503;
   await click("Check Now");
   await checkCooldown("2:00");
   await click("Back");

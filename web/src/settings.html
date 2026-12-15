@@ -266,6 +266,12 @@
             type are sent to NYC Open Data.
           </p>
         }
+        @if (code === buffalo) {
+          <p class="fine">
+            BuffaloNYBillPay receives your plate and registration state.
+            A missing ticket does not confirm payment.
+          </p>
+        }
         @if (code === dc) {
           <p class="fine">
             DC DMV receives plate and state, and CapSolver receives only the
@@ -274,7 +280,7 @@
         }
         <p class="fine">
           Enroll only vehicles you are authorized to monitor. The first check
-          establishes a baseline. DC and Syracuse checks run about hourly.
+          establishes a baseline. Buffalo, DC and Syracuse checks run about hourly.
         </p>
         <button
           class="primary"

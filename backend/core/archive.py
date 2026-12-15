@@ -15,10 +15,18 @@ from psycopg.types.json import Jsonb
 from . import leaderboards
 from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
-from .providers import IMPORTERS, dc_source, new_york_city, nyc_source, syracuse, washington_dc
+from .providers import (
+    IMPORTERS,
+    buffalo,
+    dc_source,
+    new_york_city,
+    nyc_source,
+    syracuse,
+    washington_dc,
+)
 from .providers.issuers import identifier, officer_fields, ticket_details
 from .providers.rollups import Activity
-from .public_imports import DAY, dc_download, nyc_download, syracuse_download
+from .public_imports import DAY, buffalo_download, dc_download, nyc_download, syracuse_download
 from .schedule import next_night
 from .snapshots import prepare, publish
 
@@ -65,7 +73,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                             feature["attributes"] = ticket_details(feature["attributes"])
                     copy.write_row((number, day, status, Jsonb(feature), badge, officer))
         except IntegrityError as exc:
-            if provider in (washington_dc, new_york_city):
+            if provider in (washington_dc, new_york_city, buffalo):
                 raise ValueError("Duplicate ticket in municipal download") from exc
             raise
         cursor.execute("ANALYZE incoming")
@@ -236,7 +244,11 @@ def rebuild(city, provider, batch, moved, counts):
         end = latest - DAY
         if latest - date.fromisoformat(counts["first_issued"]) < timedelta(weeks=52):
             raise ValueError("Source does not span the required history")
-    start = end - timedelta(days=363)
+    start = (
+        date.fromisoformat(batch.state["map_start"])
+        if provider is buffalo
+        else end - timedelta(days=363)
+    )
     if (
         city.coverage_end == end
         and city.coverage_start == start
@@ -263,6 +275,13 @@ def rebuild(city, provider, batch, moved, counts):
                 if str(start) <= day <= str(end)
             )
             report["methods"]["excluded_code"] = report["rows"] - report["eligible"]
+    elif provider is buffalo:
+        # Uniqueness within one download cannot detect a summons repeated in
+        # another year. Compare all active records with the city inventory.
+        if counts["published"] != batch.state["expected_rows"]:
+            raise ValueError("Buffalo archive disagrees with the source inventory")
+        snapshot, report = buffalo.build(batch.streets, totals, start, end, batch.state["versions"])
+        report.pop("daily")
     elif provider is washington_dc:
         report = {}
         snapshot = provider.build(batch.streets, totals, start, end, report)
@@ -272,7 +291,7 @@ def rebuild(city, provider, batch, moved, counts):
         snapshot = provider.build(batch.streets, totals, start, end)
     values, blocks = prepare(city.pk, snapshot)
     summary = values["summary"]
-    if provider is new_york_city:
+    if provider in (new_york_city, buffalo):
         summary["placement"] = report
     summary["history"] = counts | dict(
         window_total=totals.rows, window_unmapped=totals.rows - summary["tickets"]
@@ -312,6 +331,8 @@ def sync_batch(code, claim, full, since):
             return {"pending": True}
     if provider is new_york_city:
         batch = nyc_download(current, full, since)
+    elif provider is buffalo:
+        batch = buffalo_download(current, full)
     elif provider is washington_dc:
         batch = dc_download(current, full, since)
     else:

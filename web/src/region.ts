@@ -1,4 +1,4 @@
-import { DC, NYC, places, SYR, type Point } from "./risk.ts";
+import { BUFFALO, DC, NYC, places, SYR, type Point } from "./risk.ts";
 
 export const streetZoom = 14;
 export const blockZoom = 16.25;
@@ -69,13 +69,13 @@ const top = Math.max(...cities.map(([, y]) => north(y)));
 export function overview(width: number, height: number) {
   // Keep the pins clear of the city picker, navigation rail and profile.
   const landscape = height <= 470;
-  const left = width < 730 ? 90 : 150;
-  const right = width < 730 && height < 830 ? 150 : 90;
+  const left = width < 730 ? 80 : 150;
+  const right = width < 730 && height < 830 ? 141 : 90;
   const bottom = landscape ? 95 : 180;
   const paddingTop = landscape ? 70 : 110;
   const scale = Math.min(
-    Math.max(28, (width - left - right) / (east - west)),
-    Math.max(28, (height - bottom - paddingTop) / (top - south)),
+    Math.max(20, (width - left - right) / (east - west)),
+    Math.max(22, (height - bottom - paddingTop) / (top - south)),
   );
   const center: Point = [
     (west + east) / 2 + (right - left) / (2 * scale),
@@ -88,13 +88,15 @@ export function overview(width: number, height: number) {
 // The nearby endpoint remains authoritative for individual block coverage.
 export function cityAt([lng, lat]: Point) {
   if (lng >= -76.22 && lng <= -76.06 && lat >= 42.97 && lat <= 43.1) return SYR;
+  if (lng >= -78.93 && lng <= -78.78 && lat >= 42.81 && lat <= 42.98)
+    return BUFFALO;
   if (lng >= -77.13 && lng <= -76.89 && lat >= 38.8 && lat <= 39.01) return DC;
   if (lng >= -74.27 && lng <= -73.69 && lat >= 40.48 && lat <= 40.93)
     return NYC;
   return undefined;
 }
 
-// At the widest scale always frame all three cities, even after zooming
+// At the widest scale always frame all cities, even after zooming
 // out around an off-center cursor. Allow panning again as we zoom in.
 export function constrain(
   p: Point,

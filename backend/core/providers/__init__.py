@@ -2,14 +2,25 @@
 
 from django.conf import settings
 
-from . import dc_portal, new_york_city, nyc_finance, syracuse, syracuse_portal, washington_dc
+from . import (
+    buffalo,
+    buffalo_portal,
+    dc_portal,
+    new_york_city,
+    nyc_finance,
+    syracuse,
+    syracuse_portal,
+    washington_dc,
+)
 
 IMPORTERS = {
+    buffalo.CODE: buffalo,
     "us-ny-syracuse": syracuse,
     washington_dc.CODE: washington_dc,
     new_york_city.CODE: new_york_city,
 }
 CHECKERS = {
+    buffalo.CODE: buffalo_portal.check,
     "us-ny-syracuse": syracuse_portal.check,
     washington_dc.CODE: dc_portal.check,
     new_york_city.CODE: nyc_finance.check,

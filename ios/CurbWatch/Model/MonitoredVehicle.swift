@@ -16,12 +16,17 @@ struct MonitoredVehicle: Decodable, Identifiable {
     var label: String {
         let place = switch city {
         case NYCTicketServices.code: "NYC"
+        case BuffaloTicketServices.code: "Buffalo"
         case DCTicketServices.code: "DC"
         case "us-ny-syracuse": "Syracuse"
         default: city
         }
         return [place, state, plate, license_type ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
+}
+
+enum BuffaloTicketServices {
+    static let code = "us-ny-buffalo"
 }
 
 enum NYCTicketServices {
@@ -38,10 +43,11 @@ enum NYCTicketServices {
     }
 }
 
-struct NYCAccountTicket: Decodable, Identifiable {
+struct MonitoredTicket: Decodable, Identifiable {
     struct Details: Decodable {
         let description: String
         let issue_day: String?
+        let issued_on: String?
         let status: String
         let balance_cents: Int?
         let fine_cents: Int?
@@ -101,12 +107,12 @@ extension AccountSession {
         }
     }
 
-    func nycTickets(vehicle: UUID, page: Int) async throws -> (tickets: [NYCAccountTicket], hasMore: Bool) {
+    func monitoredTickets(vehicle: UUID, page: Int) async throws -> (tickets: [MonitoredTicket], hasMore: Bool) {
         let data = try await privateRequest("tickets/", query: [
             URLQueryItem(name: "vehicle", value: vehicle.uuidString.lowercased()),
             URLQueryItem(name: "page", value: String(page))
         ])
-        let result = try JSONDecoder().decode(AccountPage<NYCAccountTicket>.self, from: data)
+        let result = try JSONDecoder().decode(AccountPage<MonitoredTicket>.self, from: data)
         guard result.results.allSatisfy({ $0.vehicle == vehicle }) else { throw URLError(.badServerResponse) }
         return (result.results, result.next != nil)
     }

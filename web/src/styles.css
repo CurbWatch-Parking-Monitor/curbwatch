@@ -153,7 +153,7 @@ cw-map {
   z-index: 1;
   font-family: system-ui, sans-serif;
   line-height: 1.32;
-  transform: translate(-50%, calc(-100% - 12px));
+  transform: translate(calc(-1 * var(--anchor, 50%)), calc(-100% - 12px));
   display: flex;
   align-items: center;
   gap: 5px;
@@ -165,6 +165,19 @@ cw-map {
   font-weight: 650;
   box-shadow: var(--shadow);
 }
+/* Keep nearby city labels apart while their dots stay on the map coordinates. */
+@media (max-width: 480px), (max-height: 570px) {
+  .city-pin {
+    font-size: 13px;
+    padding: 10px;
+  }
+  .city-pin.buffalo {
+    --anchor: 74%;
+  }
+  .city-pin.syracuse {
+    --anchor: 26%;
+  }
+}
 .city-pin.current {
   background: #225edb;
   color: white;
@@ -175,7 +188,7 @@ cw-map {
 .city-pin::after {
   content: "";
   position: absolute;
-  left: 50%;
+  left: var(--anchor, 50%);
   top: calc(100% + 12px);
   transform: translate(-50%, -50%);
   width: 10px;
@@ -966,6 +979,12 @@ input[role="switch"]:disabled {
 }
 .city-picker .cities {
   flex-wrap: nowrap;
+}
+@media (max-width: 400px) and (min-height: 471px) {
+  .city-picker .cities {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 .city-picker .soft {
   flex: 1 1 auto;

@@ -61,6 +61,10 @@ After sign-in, the app opens the map as soon as the account loads. Earlier devic
 
 Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Search covers the returned blocks. Turning Nearby off returns GPS matching and search to the bundled Syracuse data. The map can still display all three covered cities. Panning and zooming never send viewport coordinates to CurbWatch. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
+### Buffalo
+
+Use Nearby streets in Buffalo for municipal street activity. When monitoring is available, a garage save enrolls the plate and state with BuffaloNYBillPay. Use Ticket monitoring to review enrollments and reported balances. The first successful check establishes a baseline. A missing ticket does not establish payment.
+
 ### New York City
 
 With Nearby streets on, simulate Manhattan (40.754, -73.986), Brooklyn (40.687, -73.978), the Bronx (40.861, -73.891), Queens (40.749, -73.883) and Staten Island (40.641, -74.077). Check street labels, Queens address ranges, reporting dates, planned activity and saved spots. Switch to DC and back to offline Syracuse and verify that the correct Vehicles page opens.
@@ -119,7 +123,7 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   perforated parking ticket; on Parked, the historical rate sits under a meter's domed head. They
   share one height in a row, and stack when a card would be too narrow (small phones, larger
   text sizes).
-- Pan or zoom anywhere in Syracuse, New York City or Washington, DC to see activity for the
+- Pan or zoom anywhere in Buffalo, Syracuse, New York City or Washington, DC to see activity for the
   streets in view. Tap a street to check a block. Gray streets lack sufficient history.
   Outside coverage, only the base map appears.
 - Everything lives in one panel with collapsed, summary and full heights. When collapsed,
@@ -278,7 +282,7 @@ corner of the exposed map. Insets use the panel’s resting sizes, so collapsing
 the space above it without updating the camera on every drag frame.
 
 Xcode runs `Tools/build_street_index.py` using Python 3 from the project checkout. It reads
-the Syracuse snapshot and the compressed NYC and DC snapshots under `../backend/seeds`.
+the Syracuse snapshot and the compressed Buffalo, NYC and DC snapshots under `../backend/seeds`.
 Keep those files in the checkout. The build creates a read-only SQLite spatial index in the
 app bundle (about 43 MB uncompressed). Rebuild after updating the snapshots.
 

@@ -125,7 +125,7 @@ def summary(access, args, *_):
     vehicle = access.vehicle(args.id)
     totals = dict(outstanding=0, paid=0, known_balance_cents=0, tickets=0)
     details = freshness(vehicle)
-    complete = not details["stale"] and vehicle.city_id != "us-dc-washington"
+    complete = not details["stale"] and vehicle.city_id not in ("us-dc-washington", "us-ny-buffalo")
     for record in (
         Ticket.objects.filter(vehicle=vehicle).values_list("details", flat=True).iterator()
     ):

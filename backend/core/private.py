@@ -29,7 +29,14 @@ from .models import (
     Vehicle,
 )
 from .plate_checks import SYRACUSE, PlateLookup
-from .providers import enabled_checkers, new_york_city, nyc_finance, syracuse_portal, washington_dc
+from .providers import (
+    buffalo,
+    enabled_checkers,
+    new_york_city,
+    nyc_finance,
+    syracuse_portal,
+    washington_dc,
+)
 from .providers.issuers import ticket_details
 from .public import Coordinates, Timestamp
 
@@ -273,6 +280,10 @@ class VehicleData(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"plate": "Check the registration state and plate."}
                 )
+        elif data["city"].pk == buffalo.CODE and (
+            data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(data["plate"])
+        ):
+            raise serializers.ValidationError({"plate": "Check the registration state and plate."})
         elif kind:
             raise serializers.ValidationError(
                 {"license_type": "This city doesn’t use a license type."}
@@ -472,7 +483,7 @@ class GarageMonitoring(APIView):
         snapshot = fields.pop("car", None)
         importing = fields.pop("importing")
         # Do not silently enroll drivers in future cities outside the save disclosure.
-        supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE}
+        supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE, buffalo.CODE}
         enabled = supported.intersection(enabled_checkers()) if settings.ENABLE_CHECKS else set()
         cities = City.objects.filter(pk__in=enabled).order_by("pk").values_list("pk", flat=True)
         vehicles = []

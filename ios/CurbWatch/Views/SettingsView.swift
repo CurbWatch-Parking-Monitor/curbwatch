@@ -56,7 +56,7 @@ struct SettingsView: View {
                         Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
                     }
                 } footer: {
-                    Text("Browse Syracuse, New York City and Washington, DC on the map. Nearby streets sends your approximate location to CurbWatch to refresh blocks within 1 km. Panning the map doesn’t send coordinates to CurbWatch.")
+                    Text("Browse Buffalo, Syracuse, New York City and Washington, DC on the map. Nearby streets sends your approximate location to CurbWatch to refresh blocks within 1 km. Panning the map doesn’t send coordinates to CurbWatch.")
                 }
                 AccountPushSettings()
 
@@ -305,7 +305,7 @@ private struct DataDetails: View {
                 Text("CurbWatch saves the GPS pin or block midpoint, start time and planned duration to your account. I’ve Left records your departure and clears the pin. If a connection drops, CurbWatch can retry while the app stays open. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
-                Text("Saving a vehicle starts account monitoring in Syracuse, NYC and Washington, DC. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
+                Text("Saving a vehicle starts account monitoring in Buffalo, Syracuse, NYC and Washington, DC. BuffaloNYBillPay receives your plate and state. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
             }
             LegalLinks()
         }

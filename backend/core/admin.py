@@ -56,6 +56,7 @@ from .models import (
 )
 from .monitoring import inspect_workers
 from .private import registration_rows, set_notifications
+from .providers import enabled_checkers
 from .providers.ticket_diagnostics import AWAITING_VERIFICATION, REVIEW_CITIES, review_key
 
 
@@ -416,8 +417,9 @@ class TicketParserReview(admin.SimpleListFilter):
         ):
             return []
         choices = []
-        for city in REVIEW_CITIES:
-            if city in AWAITING_VERIFICATION and getattr(settings, f"ENABLE_{city}_CHECKS", False):
+        enabled = enabled_checkers()
+        for city, code in REVIEW_CITIES.items():
+            if city in AWAITING_VERIFICATION and code in enabled:
                 choices.append((f"{city}_TICKET_PARSE_SUCCESS", f"{city} · First parsed result"))
                 choices.append((f"{city}_TICKET_PARSE_FAILED", f"{city} · Unverified result"))
                 if city == "NYC":

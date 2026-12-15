@@ -35,6 +35,21 @@ struct VehiclesPage: View {
                     Button("View Syracuse vehicles") { showingSyracuse = true }
                 }
             }
+        } else if model.isBuffalo && !showingSyracuse {
+            PanelPage(obstruction: obstruction) {
+                PanelTitle(symbol: "licenseplate.fill", caption: "Buffalo", title: "Parking tickets") {
+                    Button("Add") { panel.openAddForm() }
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let user = AccountSession.shared.user {
+                        CitySubscriptions(code: BuffaloTicketServices.code, name: "Buffalo").id(user.id)
+                    } else {
+                        Text("Sign in before adding a vehicle for automatic ticket monitoring.")
+                    }
+                    Button("View Syracuse vehicles") { showingSyracuse = true }
+                }
+            }
         } else if model.isWashingtonDC && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "Washington, DC", title: "Parking tickets") {
@@ -69,6 +84,8 @@ struct VehiclesPage: View {
             VStack(alignment: .leading, spacing: 22) {
                 if model.isWashingtonDC {
                     Button("Back to DC tickets") { showingSyracuse = false }
+                } else if model.isBuffalo {
+                    Button("Back to Buffalo tickets") { showingSyracuse = false }
                 } else if model.isNewYorkCity {
                     Button("Back to NYC tickets") { showingSyracuse = false }
                 }

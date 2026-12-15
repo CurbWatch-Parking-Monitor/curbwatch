@@ -187,7 +187,11 @@ export class Analytics {
         ),
       });
     this.id = "";
-    void this.flush();
+    // WebKit blocks fetch during page teardown. The end event is already
+    // persisted, so let an ordinary tab switch flush on a later task.
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.schedule(1000);
   }
   record(name: string, data: Fields = {}) {
     if (!this.owner || document.hidden) return;

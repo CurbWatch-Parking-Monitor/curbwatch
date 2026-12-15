@@ -123,8 +123,13 @@ test("foreground time, retries and session identifiers respect visibility", asyn
   const events = client(t, (_, batch) => sent.push(...batch));
   events.account(4);
   document.hidden = true;
-  navigator.onLine = false;
   events.background();
+  assert.equal(sent.length, 0, "page teardown must not start a fetch");
+  assert.equal(
+    JSON.parse(storage.get("cw-events-v1-4")).at(-1).event_name,
+    "session_ended",
+  );
+  navigator.onLine = false;
   events.record("pwa_installed");
   document.hidden = false;
   events.foreground();

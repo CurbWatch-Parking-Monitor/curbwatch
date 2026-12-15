@@ -14,6 +14,7 @@ final class RiskModel {
         case locating
         /// Location works, but no covered block is nearby.
         case outside
+        case address(SearchAddress)
         /// Several blocks are about equally close; ask which one.
         case choosing([BlockCandidate])
         case result(StreetBlock)
@@ -63,7 +64,11 @@ final class RiskModel {
     var accountError: String?
     @ObservationIgnored private var generation = UUID()
 
+    @ObservationIgnored private var snapshotTask: Task<AccountStorage, Error>?
+
     func clearAccount() {
+        snapshotTask?.cancel()
+        snapshotTask = nil
         generation = UUID()
         readyOwner = nil
         loadingAccount = false
@@ -71,6 +76,9 @@ final class RiskModel {
         accountError = nil
         location.stop()
         inspection = nil
+        searchedAddress = nil
+        blockMemory = nil
+        rememberedBlock = nil
         cachedStay = nil
         suspendNearby()
         manualBlockID = nil
@@ -97,9 +105,18 @@ final class RiskModel {
         let parkingRevision = parking.revision
         accountError = nil
         loadingAccount = true
-        defer { if generation == token { loadingAccount = false } }
+        // A scene becoming inactive cancels its SwiftUI task. Let the account
+        // own the read until it finishes or the driver signs out.
+        let request = Task { try await AccountSession.shared.snapshot(initial: initial) }
+        snapshotTask = request
+        defer {
+            if generation == token {
+                snapshotTask = nil
+                loadingAccount = false
+            }
+        }
         do {
-            let data = try await AccountStorage.load()
+            let data = try await request.value
             guard generation == token, AccountSession.shared.user?.id == owner else { return }
             let prefs = data.profile
             garage.restore(data.cars, alerts: prefs.ticketAlerts ?? false, reset: initial)
@@ -114,8 +131,13 @@ final class RiskModel {
             readyOwner = owner
             await AccountSession.shared.push.restoreRegistration(data.pushRegistered == true)
         } catch {
-            if generation == token {
-                accountError = "Couldn’t load your account. Check your connection and retry."
+            guard generation == token, AccountSession.shared.user?.id == owner else { return }
+            if error is DecodingError {
+                accountError = "CurbWatch couldn’t read the account update. Try again later."
+            } else if (error as? MobileAPI.Failure)?.status == 429 {
+                accountError = "Too many requests. Please wait a minute and try again."
+            } else {
+                accountError = "Couldn’t connect to CurbWatch. Check your connection and retry."
             }
         }
     }
@@ -170,9 +192,12 @@ final class RiskModel {
     /// Places ticket locations on the city's streets; built with the city.
     private(set) var ticketLocator: TicketLocator?
     private(set) var didFailToLoad = false
-    private var localCandidates: [BlockCandidate] = []
+    private(set) var localCandidates: [BlockCandidate] = []
     var nearby: [BlockCandidate] { inspectingMap ? [] : localCandidates }
     private(set) var manualBlockID: Int?
+    private(set) var searchedAddress: SearchAddress?
+    @ObservationIgnored private var blockMemory: BlockMemory?
+    private var rememberedBlock: StreetBlock?
     /// Where the person was when they picked a block by hand. Walking well away
     /// from it hands control back to GPS.
     @ObservationIgnored private var manualAnchor: CLLocation?
@@ -211,6 +236,7 @@ final class RiskModel {
             return
         }
         inspection = nil
+        searchedAddress = nil
         online = enabled
         download?.cancel()
         queryCenter = nil
@@ -220,7 +246,9 @@ final class RiskModel {
 
     private func replaceMap(_ map: CityRiskMap?, code: String? = nil) {
         mapRevision += 1
+        if map == nil || code != cityCode { blockMemory = nil }
         locationMap = map
+        rememberedBlock = map.flatMap { blockMemory?.match(in: $0) }
         cityCode = code
         ticketLocator = nil
         locationInsights = nil
@@ -246,8 +274,8 @@ final class RiskModel {
         queryCenter = fix
         queriedAt = .now
         download?.cancel()
-        // Keep the previous ticket jurisdiction while loading a new map.
-        if city != nil || noCoverage || didFailToLoad { replaceMap(nil, code: cityCode) }
+        // Keep the last snapshot usable during refresh. Replace and rematch
+        // atomically, so the panel never flashes a block prompt between responses.
         let point = MobileAPI.Radius(fix.coordinate.latitude, fix.coordinate.longitude)
         download = Task {
             do {
@@ -258,7 +286,7 @@ final class RiskModel {
                 truncated = clipped
                 if let map, code == "us-ny-syracuse" { ticketLocator = TicketLocator(city: map) }
                 if let current = location.location {
-                    localCandidates = map?.candidates(near: current.coordinate, within: 250) ?? []
+                    updateCandidates(current)
                 }
                 if parkedBlock != nil { await parking.refreshAlerts { self.parkingReminders() } }
             } catch {
@@ -313,6 +341,8 @@ final class RiskModel {
         location.resumeIfAuthorized()
         if location.authorization != .allowed {
             localCandidates = []
+            blockMemory = nil
+            rememberedBlock = nil
             if online {
                 download?.cancel()
                 queryCenter = nil
@@ -320,6 +350,12 @@ final class RiskModel {
             }
         } else if online, let fix = location.location {
             locationChanged(fix)
+        }
+        if let session = parking.session, let key = session.blockKey, parkedBlock == nil {
+            try? await StreetDownloads.shared.prepare(around: session.coordinate, radius: 150)
+            guard !Task.isCancelled, parking.session?.blockKey == key else { return }
+            cachedStay = nil
+            parkingDataRevision &+= 1
         }
         guard city != nil, parking.session == nil || parkedBlock != nil else { return }
         await refreshParkingAlerts()
@@ -332,6 +368,7 @@ final class RiskModel {
     // MARK: - What to show
 
     var phase: Phase {
+        if let searchedAddress, manualBlockID == nil { return .address(searchedAddress) }
         if !online && city == nil { return didFailToLoad ? .failed : .loading }
         if let city, let manualBlockID { return .result(city.blocks[manualBlockID]) }
         switch location.authorization {
@@ -341,6 +378,7 @@ final class RiskModel {
         }
         guard let current = location.location else { return .locating }
         if city == nil { return didFailToLoad ? .failed : (noCoverage ? .outside : .loading) }
+        if let rememberedBlock { return .result(rememberedBlock) }
         let radius = Self.matchRadius(for: current)
         let close = nearby.filter { $0.distance <= radius }
         guard let best = close.first else { return .outside }
@@ -348,7 +386,7 @@ final class RiskModel {
         return .choosing(Array(close.prefix(4)))
     }
 
-    var isFollowingLocation: Bool { manualBlockID == nil }
+    var isFollowingLocation: Bool { manualBlockID == nil && searchedAddress == nil }
 
     /// True when the block shown is where you are: found by GPS, or picked from
     /// the blocks right around you (rather than looked up somewhere else).
@@ -416,6 +454,7 @@ final class RiskModel {
 
     // MARK: - Parking
 
+    private var parkingDataRevision = 0
     @ObservationIgnored private var cachedStay: (key: String, map: CityRiskMap?)?
 
     /// Keep the timer and reminder calculations tied to the parked block while
@@ -423,6 +462,7 @@ final class RiskModel {
     var parkingMap: CityRiskMap? {
         guard let session = parking.session, let key = session.blockKey else { return locationMap }
         if locationMap?.blocks.contains(where: { $0.key == key }) == true { return locationMap }
+        _ = parkingDataRevision
         if cachedStay?.key != key {
             cachedStay = (key, try? StreetIndex().neighborhood(at: session.coordinate, radius: 150)?.1)
         }
@@ -520,10 +560,51 @@ final class RiskModel {
         location.start()
     }
 
+    func selectNearby(_ block: StreetBlock) {
+        guard locationMap?.blocks.indices.contains(block.id) == true,
+              locationMap?.blocks[block.id] == block else { return }
+        inspection = nil
+        select(block)
+    }
+
     func select(_ block: StreetBlock) {
         guard let city, city.blocks.indices.contains(block.id), city.blocks[block.id] == block else { return }
-        manualBlockID = block.id
-        manualAnchor = location.location
+        searchedAddress = nil
+        if !inspectingMap, localCandidates.contains(where: { $0.block == block && $0.distance <= 120 }) {
+            blockMemory = BlockMemory(block, confirmed: true)
+            rememberedBlock = block
+            manualBlockID = nil
+            manualAnchor = nil
+        } else {
+            manualBlockID = block.id
+            manualAnchor = location.location
+        }
+    }
+
+    func select(_ block: StreetBlock, from preview: StreetPreview) {
+        if preview.code == cityCode, let local = locationMap?.blocks.first(where: {
+            if let key = $0.key { return key == block.key }
+            return $0.streetName == block.streetName && $0.number == block.number
+        }) {
+            inspection = nil
+            select(local)
+        } else {
+            inspection = (preview.code, preview.map)
+            select(block)
+        }
+    }
+
+    func showAddress(_ address: SearchAddress) {
+        inspection = nil
+        manualAnchor = nil
+        manualBlockID = nil
+        searchedAddress = address
+        guard let (code, map) = try? StreetIndex().neighborhood(at: address.coordinate),
+              let candidate = map.candidates(near: address.coordinate, within: 60).first(where: {
+                  address.matches($0.block.streetName)
+              }) else { return }
+        inspection = (code, map)
+        manualBlockID = candidate.block.id
     }
 
     /// Tapping the map checks the block under your finger.
@@ -541,6 +622,7 @@ final class RiskModel {
     }
 
     func followLocation() {
+        searchedAddress = nil
         inspection = nil
         manualBlockID = nil
         manualAnchor = nil
@@ -549,18 +631,38 @@ final class RiskModel {
 
     func exploreBusiestBlock() {
         guard let block = city?.busiestBlock else { return }
+        searchedAddress = nil
         manualBlockID = block.id
         manualAnchor = nil
     }
 
     private func locationChanged(_ current: CLLocation) {
-        if online { fetchNearby(current) }
-        guard let city = locationMap else { return }
-        localCandidates = city.candidates(near: current.coordinate, within: 250)
-        if let manualAnchor, current.distance(from: manualAnchor) > 250 {
+        if online, locationMap == nil || current.horizontalAccuracy <= Self.maxTrustedAccuracy {
+            fetchNearby(current)
+        }
+        updateCandidates(current)
+        if let manualAnchor, (0...Self.maxTrustedAccuracy).contains(current.horizontalAccuracy),
+           current.distance(from: manualAnchor) > 250 + current.horizontalAccuracy {
             inspection = nil
             manualBlockID = nil
             self.manualAnchor = nil
+        }
+    }
+
+    private func updateCandidates(_ current: CLLocation) {
+        guard let city = locationMap else { return }
+        localCandidates = city.candidates(near: current.coordinate, within: 250)
+        if var memory = blockMemory {
+            let distance = localCandidates.first { $0.block == rememberedBlock }?.distance ?? .infinity
+            let left = memory.hasLeft(distance: distance, accuracy: current.horizontalAccuracy, at: current.timestamp)
+            blockMemory = left ? nil : memory
+            if left { rememberedBlock = nil }
+        }
+        guard blockMemory == nil else { return }
+        let close = localCandidates.filter { $0.distance <= Self.matchRadius(for: current) }
+        if let best = close.first, Self.isConfident(close, accuracy: current.horizontalAccuracy) {
+            rememberedBlock = best.block
+            blockMemory = BlockMemory(best.block, confirmed: false)
         }
     }
 

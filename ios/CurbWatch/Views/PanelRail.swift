@@ -1,101 +1,172 @@
 import SwiftUI
+import UIKit
 
-/// Switches the panel between Risk, Parked and Vehicles, and holds the map's locate and
-/// search buttons, in a Liquid Glass capsule. It lives in its own layer above the
-/// panel (see `RailLayer`): in the panel's bottom-trailing corner on a narrow screen,
-/// where it hides while the panel is collapsed, and in the map's bottom-trailing
-/// corner on a wide one.
+/// Search uses the existing street stack, including its back gesture.
+enum PanelTab: Int, CaseIterable {
+    case risk, parked, vehicles, discover, search
+
+    @MainActor init(panel: PanelModel) {
+        switch panel.section {
+        case .risk: self = panel.page == .home ? .risk : .search
+        case .parked: self = .parked
+        case .vehicles: self = .vehicles
+        case .discover: self = .discover
+        }
+    }
+
+    @MainActor func open(in panel: PanelModel, carCount: Int) {
+        if panel.size == .peek { panel.size = .summary }
+        switch self {
+        case .risk: panel.returnHome()
+        case .parked: panel.showSection(.parked)
+        case .vehicles:
+            panel.showSection(.vehicles)
+            if panel.vehiclePage == .list, carCount > 1 { panel.size = .full }
+        case .discover: panel.showSection(.discover)
+        case .search: panel.openSearch()
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .risk: String(localized: "Risk")
+        case .parked: String(localized: "Parked")
+        case .vehicles: String(localized: "Vehicles")
+        case .discover: String(localized: "Discover")
+        case .search: String(localized: "Search")
+        }
+    }
+
+    func symbol(parked: Bool, hasCars: Bool) -> String {
+        switch self {
+        case .risk: "gauge.with.dots.needle.33percent"
+        case .parked: parked ? "parkingsign.square.fill" : "parkingsign.square"
+        case .vehicles: hasCars ? "car.fill" : "car"
+        case .discover: "sparkles"
+        case .search: "magnifyingglass"
+        }
+    }
+}
+
+/// One tab bar for all five destinations. Only the Duo turns it on its side.
 struct PanelRail: View {
-    nonisolated static let width: CGFloat = 48
-    /// Five 46-point buttons, the divider and its margins, and the padding at the ends.
-    nonisolated static let height: CGFloat = 5 * 46 + 9 + 4
+    nonisolated static let width: CGFloat = 52
+    nonisolated static let height: CGFloat = 246
+    nonisolated static let bottomHeight: CGFloat = 62
+    nonisolated static let bottomGap: CGFloat = 16
 
     let model: RiskModel
     let panel: PanelModel
-    let onLocate: () -> Void
 
     var body: some View {
-        let isFollowing = model.isFollowingLocation && model.location.authorization == .allowed
-        let isParked = model.parking.session != nil
-        let hasVehicles = !model.garage.vehicles.isEmpty
-        let isOwed = model.garage.totals.balanceCents > 0
-        VStack(spacing: 0) {
-            sectionButton(.risk, symbol: "gauge.with.dots.needle.33percent", label: "Ticket risk")
-            sectionButton(.parked, symbol: isParked ? "car.fill" : "car", label: "Parked")
-                .overlay(alignment: .topTrailing) {
-                    // A running session shows on the rail from anywhere.
-                    if isParked, panel.section != .parked {
-                        Circle()
-                            .fill(.tint)
-                            .frame(width: 8, height: 8)
-                            .padding(.top, 9)
-                            .padding(.trailing, 9)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-            sectionButton(.vehicles, symbol: hasVehicles ? "licenseplate.fill" : "licenseplate", label: "Vehicles")
-                .overlay(alignment: .topTrailing) {
-                    // Money owed on a saved vehicle shows on the rail from anywhere.
-                    if isOwed, panel.section != .vehicles {
-                        Circle()
-                            .fill(RiskLevel.moderate.color)
-                            .frame(width: 8, height: 8)
-                            .padding(.top, 9)
-                            .padding(.trailing, 9)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .accessibilityValue(isOwed ? Text("Balance owed") : Text(verbatim: ""))
-            Divider()
-                .frame(width: Self.width - 22)
-                .padding(.vertical, 4)
-            iconButton(isFollowing ? "location.fill" : "location", label: "Use my location", tinted: isFollowing, action: onLocate)
-            iconButton("magnifyingglass", label: "Search streets", tinted: false) { panel.openSearch() }
+        let selection = PanelTab(panel: panel)
+        let count = model.garage.vehicles.count
+        SectionTabs(selection: selection, vertical: panel.verticalTabs,
+                    parked: model.parking.session != nil, hasCars: count > 0,
+                    balanceDue: model.garage.totals.balanceCents > 0) { tab in
+            tab.open(in: panel, carCount: count)
         }
-        .padding(.vertical, 2)
-        .frame(width: Self.width)
-        .animation(.smooth(duration: 0.3), value: isParked)
-        .animation(.smooth(duration: 0.3), value: isOwed)
-        // The chosen page's icon lights up; the pages themselves swap at once.
-        .animation(.smooth(duration: 0.25), value: panel.section)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .sensoryFeedback(.selection, trigger: panel.section)
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+private struct SectionTabs: UIViewRepresentable {
+    let selection: PanelTab
+    let vertical: Bool
+    let parked: Bool
+    let hasCars: Bool
+    let balanceDue: Bool
+    let select: (PanelTab) -> Void
+
+    func makeUIView(context: Context) -> NavigationTabBar { NavigationTabBar() }
+
+    func updateUIView(_ view: NavigationTabBar, context: Context) {
+        view.onSelection = select
+        view.update(selection: selection, vertical: vertical, parked: parked,
+                    hasCars: hasCars, balanceDue: balanceDue)
+    }
+}
+
+/// Leave the UITabBar horizontal in its own coordinate space. UIKit owns
+/// the glass, sliding lens, touch tracking and accessibility for both layouts.
+final class NavigationTabBar: UIView, UITabBarDelegate {
+    let bar = UITabBar()
+    var onSelection: ((PanelTab) -> Void)?
+    private let carrier = UIView()
+    private var vertical = false
+    private var parked = false
+    private var hasCars = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(carrier)
+        carrier.addSubview(bar)
+        bar.delegate = self
     }
 
-    private func sectionButton(_ section: PanelModel.Section, symbol: String, label: LocalizedStringKey) -> some View {
-        let isSelected = panel.section == section
-        return Button {
-            panel.showSection(section)
-            // Make room to compare saved vehicles as soon as the list opens.
-            if section == .vehicles, panel.vehiclePage == .list, model.garage.vehicles.count > 1 {
-                panel.size = .full
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // UIKit leaves 21 points of clear space on either end of the glass.
+        let scale = (vertical ? bounds.width : bounds.height) / PanelRail.bottomHeight
+        guard scale > 0, !bounds.isEmpty else { return }
+        let length = (vertical ? bounds.height : bounds.width) / scale + 42
+        carrier.bounds = CGRect(x: 0, y: 0, width: length, height: PanelRail.bottomHeight)
+        carrier.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        carrier.transform = vertical
+            ? CGAffineTransform(rotationAngle: .pi / 2).scaledBy(x: scale, y: scale)
+            : CGAffineTransform(scaleX: scale, y: scale)
+        bar.frame = CGRect(x: 0, y: 0, width: length, height: 83)
+    }
+
+    func update(selection: PanelTab, vertical: Bool, parked: Bool, hasCars: Bool, balanceDue: Bool) {
+        if bar.items?.count != PanelTab.allCases.count || self.vertical != vertical {
+            self.vertical = vertical
+            bar.semanticContentAttribute = vertical ? .forceLeftToRight : .unspecified
+            bar.items = PanelTab.allCases.map { tab in
+                let item = UITabBarItem(title: vertical ? nil : tab.label, image: icon(tab), tag: tab.rawValue)
+                item.accessibilityLabel = tab.label
+                return item
             }
-        } label: {
-            // The chosen page's icon lights up in the tint, with a soft glow of it.
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                .contentTransition(.symbolEffect(.replace))
-                .shadow(color: .accentColor.opacity(isSelected ? 0.55 : 0), radius: 3)
-                .shadow(color: .accentColor.opacity(isSelected ? 0.35 : 0), radius: 9)
-                .frame(width: Self.width, height: 46)
-                .contentShape(.rect)
+            setNeedsLayout()
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        guard let items = bar.items else { return }
+        let parking = items[PanelTab.parked.rawValue]
+        let cars = items[PanelTab.vehicles.rawValue]
+        if self.parked != parked {
+            self.parked = parked
+            parking.image = icon(.parked)
+        }
+        if self.hasCars != hasCars {
+            self.hasCars = hasCars
+            cars.image = icon(.vehicles)
+        }
+        parking.accessibilityValue = parked ? String(localized: "Parking in progress") : nil
+        cars.accessibilityValue = balanceDue ? String(localized: "Balance owed") : nil
+        parking.badgeColor = .systemBlue
+        cars.badgeColor = .systemOrange
+        parking.badgeValue = parked && selection != .parked ? "" : nil
+        cars.badgeValue = balanceDue && selection != .vehicles ? "" : nil
+        let selected = items[selection.rawValue]
+        if bar.selectedItem !== selected { bar.selectedItem = selected }
     }
 
-    private func iconButton(_ symbol: String, label: LocalizedStringKey, tinted: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(tinted ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: Self.width, height: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+    func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+        if let tab = PanelTab(rawValue: item.tag) { onSelection?(tab) }
+    }
+
+    private func icon(_ tab: PanelTab) -> UIImage? {
+        let symbol = tab.symbol(parked: parked, hasCars: hasCars)
+        guard vertical else { return UIImage(systemName: symbol) }
+        let config = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
+        guard let image = UIImage(systemName: symbol, withConfiguration: config) else { return nil }
+        let size = CGSize(width: 32, height: 32)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+            context.cgContext.rotate(by: -.pi / 2)
+            image.draw(at: CGPoint(x: -image.size.width / 2, y: -image.size.height / 2))
+        }.withRenderingMode(.alwaysTemplate)
     }
 }

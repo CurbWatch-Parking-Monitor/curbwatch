@@ -64,6 +64,7 @@ class TestFlightTests(unittest.TestCase):
                 self.assertIn("CURRENT_PROJECT_VERSION=17.2", args)
                 self.assertIn("SENTRY_IOS_DSN=" + dsn, args)
                 self.assertIn("SENTRY_ENVIRONMENT=testflight", args)
+                self.assertIn("CW_HOSTED_MAP_REVISION=" + "e" * 64, args)
                 self.assertNotIn("SENTRY_IOS_DSN", os.environ)
                 archive = args[args.index("-archivePath") + 1]
                 app = archive / "Products/Applications/CurbWatch.app"
@@ -94,6 +95,7 @@ class TestFlightTests(unittest.TestCase):
             patch.dict(os.environ, env),
             patch.object(Path, "home", return_value=home),
             patch.object(release, "run", fake_run),
+            patch.object(release, "hosted_map_revision", return_value="e" * 64),
         ):
             if wrong_dsn:
                 with self.assertRaisesRegex(SystemExit, "Unexpected Sentry configuration"):

@@ -323,10 +323,11 @@ private struct VehiclesDetails: View {
     @State private var failures = 0
 
     var body: some View {
-        let recent = recentTickets
+        let recent = VehicleTicket.recent(in: garage)
+        let expanded = panel.showsAllTickets
         VStack(alignment: .leading, spacing: 16) {
             if !recent.isEmpty {
-                RowGroup(title: "Recent tickets", items: recent) { item in
+                RowGroup(title: "Recent tickets", items: expanded ? recent : Array(recent.prefix(5))) { item in
                     Button {
                         panel.showVehicles(.ticket(item.id))
                     } label: {
@@ -334,6 +335,20 @@ private struct VehiclesDetails: View {
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityHint(Text("Shows this ticket and where it was written"))
+                }
+                if recent.count > 5 {
+                    Button {
+                        panel.showsAllTickets.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(expanded ? "Less" : "More")
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.soft(.small))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(expanded ? "Show five recent tickets" : "Show all tickets")
                 }
             }
             checkButton
@@ -377,14 +392,6 @@ private struct VehiclesDetails: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.soft(.large))
-    }
-
-    /// The newest five tickets across every vehicle.
-    private var recentTickets: [VehicleTicket] {
-        let all = garage.vehicles.flatMap { vehicle in
-            garage.tickets(for: vehicle.id).prefix(5).map { VehicleTicket(vehicle: vehicle, ticket: $0) }
-        }
-        return Array(all.sorted { SavedTicket.listOrder($0.ticket, $1.ticket) }.prefix(5))
     }
 
     /// Checks every vehicle in a task of its own, so leaving the page doesn't stop it.

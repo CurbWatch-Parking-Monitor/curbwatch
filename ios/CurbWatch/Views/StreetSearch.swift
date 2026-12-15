@@ -1,3 +1,4 @@
+import MapKit
 import SwiftUI
 
 /// Search every covered street, or pick from blocks near you, inside the panel.
@@ -6,18 +7,29 @@ struct StreetSearchPage: View {
     @Bindable var panel: PanelModel
     let obstruction: PanelObstruction
     @FocusState private var isSearchFocused: Bool
+    @State private var matches: [StreetIndex.Match] = []
+    @State private var addresses: [SearchAddress] = []
+    @State private var loading = false
+    @State private var selectionTask: Task<Void, Never>?
+    @State private var streetError = false
+    @State private var addressError = false
+
+    private var query: String { panel.query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var origin: CLLocationCoordinate2D? { model.location.location?.coordinate ?? model.focusedBlock?.center }
 
     var body: some View {
         PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             HStack(spacing: 8) {
                 SearchField(text: $panel.query, isFocused: $isSearchFocused) {
-                    if streets.count == 1, let only = streets.first { panel.open(only) }
+                    isSearchFocused = false
+                    if !loading, addresses.count == 1 && matches.isEmpty, let only = addresses.first { choose(only) }
+                    else if !loading, matches.count == 1 && addresses.isEmpty, let only = matches.first { open(only) }
                 }
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.returnHome() }
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                if panel.query.isEmpty {
+                if query.isEmpty {
                     if !panel.showsCityFirst { nearby }
                     if let insights = model.insights, let clock = model.clock {
                         CityInsightsSections(
@@ -29,24 +41,25 @@ struct StreetSearchPage: View {
                         }
                     }
                     if panel.showsCityFirst { nearby }
-                }
-                if model.truncated { Text("Showing the nearest 250 blocks.").font(.footnote) }
-                if streets.isEmpty {
-                    ContentUnavailableView.search(text: panel.query)
-                        .padding(.top, 24)
-                } else {
-                    RowGroup(title: model.online ? "Nearby streets" : "Streets", items: streets) { street in
-                        Button {
-                            isSearchFocused = false
-                            panel.open(street)
-                        } label: {
-                            StreetRow(street: street, peak: peakLevel(of: street))
+                    if let city = model.city, !city.streets.isEmpty {
+                        RowGroup(title: model.online ? "Nearby streets" : "Streets", items: city.streets) { street in
+                            Button {
+                                isSearchFocused = false
+                                panel.open(street)
+                            } label: {
+                                StreetRow(street: street, peak: peakLevel(of: street))
+                            }
+                            .buttonStyle(RowButtonStyle())
                         }
-                        .buttonStyle(RowButtonStyle())
                     }
+                } else {
+                    results
                 }
             }
         }
+        .task(id: query) { await search(query) }
+        .onChange(of: query) { cancelSelection() }
+        .onDisappear { cancelSelection() }
         // Typing needs the room: tapping the field takes the panel to full height,
         // and pulling the panel back down puts the keyboard away.
         .onChange(of: isSearchFocused) { _, focused in
@@ -63,22 +76,142 @@ struct StreetSearchPage: View {
 
     @ViewBuilder
     private var nearby: some View {
-        if !model.nearby.isEmpty {
-            RowGroup(title: "Near you", items: Array(model.nearby.prefix(5))) { candidate in
+        if !model.localCandidates.isEmpty {
+            RowGroup(title: "Near you", items: Array(model.localCandidates.prefix(5))) { candidate in
                 Button {
                     choose(candidate.block)
                 } label: {
-                    BlockRow(block: candidate.block, result: model.risk(for: candidate.block), distance: candidate.distance)
+                    BlockRow(block: candidate.block, result: nearbyRisk(candidate.block), distance: candidate.distance)
                 }
                 .buttonStyle(RowButtonStyle())
             }
         }
     }
 
-    private var streets: [StreetEntry] {
-        guard let city = model.city else { return [] }
-        let trimmed = panel.query.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? city.streets : city.streets.filter { $0.name.localizedStandardContains(trimmed) }
+    @ViewBuilder private var results: some View {
+        let local = nearbyMatches
+        if !local.isEmpty {
+            RowGroup(title: "Nearest blocks", items: local) { candidate in
+                Button { choose(candidate.block) } label: {
+                    BlockRow(block: candidate.block, result: nearbyRisk(candidate.block), distance: candidate.distance)
+                }
+                .buttonStyle(RowButtonStyle())
+            }
+        }
+        if !matches.isEmpty {
+            RowGroup(title: "Covered streets", items: matches) { match in
+                Button { open(match) } label: {
+                    searchRow(title: match.name, detail: match.city, symbol: "road.lanes")
+                }
+                .buttonStyle(RowButtonStyle())
+            }
+        }
+        if !addresses.isEmpty {
+            RowGroup(title: "Addresses · Apple Maps", items: addresses) { address in
+                Button { choose(address) } label: {
+                    searchRow(title: address.title, detail: address.detail, symbol: "mappin.circle.fill")
+                }
+                .buttonStyle(RowButtonStyle())
+            }
+        }
+        if loading || selectionTask != nil { ProgressView().frame(maxWidth: .infinity) }
+        else if matches.isEmpty && addresses.isEmpty && local.isEmpty {
+            ContentUnavailableView.search(text: query)
+        }
+        if streetError { Message("Couldn’t load street data. Check your connection and try again.") }
+        if addressError { Message("Apple Maps address search is unavailable. Street names are available offline.") }
+    }
+
+    private func searchRow(title: String, detail: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(.tint).frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: title).font(.body.weight(.semibold))
+                Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading)
+        }
+    }
+
+    private var nearbyMatches: [BlockCandidate] {
+        let key = StreetIndex.searchKey(query)
+        guard !key.isEmpty else { return [] }
+        return Array(model.localCandidates.lazy.filter {
+            let name = StreetIndex.searchKey($0.block.streetName)
+            return key.first?.isNumber == true ? (" " + name).contains(" " + key) : name.contains(key)
+        }.prefix(3))
+    }
+
+    private func search(_ text: String) async {
+        matches = []
+        addresses = []
+        streetError = false
+        addressError = false
+        loading = !text.isEmpty
+        guard !text.isEmpty else { return }
+        try? await Task.sleep(for: .milliseconds(280))
+        guard !Task.isCancelled else { return }
+        let point = origin ?? MKCoordinateRegion.syracuse.center
+        let streets = await Task.detached(priority: .userInitiated) {
+            try? StreetIndex().search(text, near: point)
+        }.value
+        guard !Task.isCancelled else { return }
+        matches = streets ?? []
+        streetError = streets == nil
+        if text.count >= 3 {
+            do {
+                let places = try await SearchAddress.lookup(text, near: origin)
+                guard !Task.isCancelled else { return }
+                addresses = Array(places.prefix(5))
+            } catch {
+                guard !Task.isCancelled else { return }
+                addressError = (error as? MKError)?.code != .placemarkNotFound
+            }
+        }
+        loading = false
+    }
+
+    private func cancelSelection() {
+        selectionTask?.cancel()
+        selectionTask = nil
+    }
+
+    private func open(_ match: StreetIndex.Match) {
+        isSearchFocused = false
+        cancelSelection()
+        streetError = false
+        let point = origin ?? MKCoordinateRegion.syracuse.center
+        selectionTask = Task {
+            do {
+                try await StreetDownloads.shared.prepare(code: match.code, street: match.name)
+                try Task.checkCancellation()
+                let preview = try await Task.detached(priority: .userInitiated) {
+                    try StreetPreview(match: match, near: point)
+                }.value
+                guard let preview else { throw CityRiskMap.LoadError.missing }
+                guard !Task.isCancelled, panel.section == .risk, panel.page == .search else { return }
+                selectionTask = nil
+                panel.open(preview.street, preview: preview)
+            } catch {
+                guard !Task.isCancelled else { return }
+                selectionTask = nil
+                streetError = true
+            }
+        }
+    }
+
+    private func choose(_ address: SearchAddress) {
+        isSearchFocused = false
+        cancelSelection()
+        selectionTask = Task {
+            // An Apple Maps address is still useful without a risk estimate.
+            try? await StreetDownloads.shared.prepare(around: address.coordinate)
+            guard !Task.isCancelled, panel.section == .risk, panel.page == .search else { return }
+            selectionTask = nil
+            model.showAddress(address)
+            panel.returnHome()
+            if panel.isBottomPanel { panel.size = .summary }
+        }
     }
 
     private func peakLevel(of street: StreetEntry) -> RiskLevel? {
@@ -86,8 +219,14 @@ struct StreetSearchPage: View {
         return street.blockIDs.compactMap { city.blocks.indices.contains($0) ? model.risk(for: city.blocks[$0])?.level : nil }.max()
     }
 
+    private func nearbyRisk(_ block: StreetBlock) -> RiskResult? {
+        guard let city = model.locationMap else { return nil }
+        let window = CityClock(timeZone: city.timeZone).window(startingAt: model.now, hours: model.stayHours)
+        return city.activity(for: block, in: window)
+    }
+
     private func choose(_ block: StreetBlock) {
-        model.select(block)
+        model.selectNearby(block)
         panel.returnHome()
     }
 }
@@ -118,7 +257,12 @@ struct StreetBlocksPage: View {
         } content: {
             RowGroup(title: title, items: blocks) { block in
                 Button {
-                    model.select(block)
+                    if let preview = panel.streetPreview {
+                        model.select(block, from: preview)
+                        if panel.isBottomPanel { panel.size = .summary }
+                    } else {
+                        model.select(block)
+                    }
                     panel.returnHome()
                 } label: {
                     BlockRow(block: block, result: result(for: block), showsStreetName: false)
@@ -129,14 +273,15 @@ struct StreetBlocksPage: View {
     }
 
     private var blocks: [StreetBlock] {
-        guard let city = model.city else { return [] }
+        guard let city = panel.streetPreview?.map ?? model.city else { return [] }
         return street.blockIDs.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil }
     }
 
     /// Opened from an hour picked in search's week grid, the street shows that
     /// hour, matching the busiest-streets list; otherwise your stay.
     private var pickedWindow: HourWindow? {
-        panel.insightSlot.map { HourWindow(weekday: $0 / 24, startHour: $0 % 24, hourCount: 1) }
+        guard panel.section == .risk else { return nil }
+        return panel.insightSlot.map { HourWindow(weekday: $0 / 24, startHour: $0 % 24, hourCount: 1) }
     }
 
     private var title: LocalizedStringKey {
@@ -145,6 +290,10 @@ struct StreetBlocksPage: View {
     }
 
     private func result(for block: StreetBlock) -> RiskResult? {
+        if let city = panel.streetPreview?.map {
+            let clock = CityClock(timeZone: city.timeZone)
+            return city.activity(for: block, in: clock.window(startingAt: model.now, hours: model.stayHours))
+        }
         guard let window = pickedWindow, let city = model.city else { return model.risk(for: block) }
         return city.activity(for: block, in: window)
     }

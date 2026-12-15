@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from core.archive import merge_feed, synchronize
 from core.leaderboards import missing_months, publish_leaderboards
@@ -16,7 +16,7 @@ from core.providers import syracuse
 from core.providers import washington_dc as dc
 from core.snapshots import prepare, publish
 
-from .test_api import CODE, PROFILE, fixture
+from .test_api import CACHE, CODE, PROFILE, fixture
 from .test_archive import feature, mock_feed, records
 from .test_dc import ticket
 from .test_nyc import ISSUE
@@ -103,6 +103,31 @@ class Leaderboards(TestCase):
         self.assertEqual(results("issuers"), [])
         self.load([source(1, 10)])
         self.assertEqual(results("least-ticketed"), [])
+
+    @override_settings(CACHES=CACHE)
+    def test_public_week_has_dates_ties_and_no_issuer_or_account_data(self):
+        city_snapshot(dc.CODE, "Washington, DC", ["Main St NW"])
+        self.load([source(1, 0, "SECRET"), source(2, 6), source(3, 7)])
+        response = self.client.get("/api/v1/streets/leaderboards/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"SECRET", response.content)
+        by_city = {row["code"]: row for row in response.json()}
+        city = by_city[CODE]
+        self.assertEqual(city["starts_on"], "2026-01-26")
+        self.assertEqual(city["ends_on"], "2026-02-01")
+        self.assertEqual(city["most"][0], dict(street="Example St", tickets=2, tied_streets=1))
+        self.assertEqual(city["fewest"][0], dict(street="E Water St", tickets=0, tied_streets=2))
+        self.assertEqual(by_city[dc.CODE]["most"], [])
+        self.assertIsNone(by_city[dc.CODE]["ends_on"])
+
+    @override_settings(CACHES=CACHE)
+    def test_public_week_limits_even_large_ties(self):
+        city_snapshot(CODE, "Syracuse, NY", ["Example St"] + [f"Quiet {s} Ave" for s in "ABCDE"])
+        self.load([source(1, 0)])
+        city = self.client.get("/api/v1/streets/leaderboards/").json()[0]
+        self.assertEqual(len(city["most"]), 3)
+        self.assertEqual(len(city["fewest"]), 3)
+        self.assertEqual(city["fewest"][0]["tied_streets"], 5)
 
     def test_moved_corrected_and_withdrawn_replays(self):
         self.load([source(1, 1, "A1"), source(2, 0, "B1"), source(3, 2, "A1")])

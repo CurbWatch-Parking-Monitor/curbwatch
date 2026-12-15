@@ -10,10 +10,18 @@ struct LegalLinks: View {
 }
 
 struct AccountPushSettings: View {
+    var vehicles: [Vehicle]? = nil
     @State private var isTestFlight = false
 
     var body: some View {
         Section {
+            if let vehicles {
+                NavigationLink {
+                    MonitoringView(vehicles: vehicles)
+                } label: {
+                    Label("Ticket monitoring", systemImage: "car")
+                }
+            }
             TicketPushControls(showTest: isTestFlight)
         } header: {
             Text("Monitored vehicles")

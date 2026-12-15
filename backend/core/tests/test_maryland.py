@@ -213,6 +213,7 @@ class MarylandMonitoring(APITestCase):
             {PG: "Passport", FREDERICK: "Passport", BALTIMORE: "Baltimore City Open Data"},
         )
         self.assertFalse(queries.cities()["results"])
+        self.assertEqual(self.client.get(API + "streets/leaderboards/").json(), [])
         self.assertFalse(BlockForm().fields["city"].queryset.exists())
         self.assertTrue(all(c["name"].endswith(", MD") for c in cities))
         self.assertEqual(self.client.get(API + f"cities/{PG}/snapshot/").status_code, 404)

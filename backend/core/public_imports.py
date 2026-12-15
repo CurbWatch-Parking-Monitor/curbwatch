@@ -130,7 +130,10 @@ def dc_download(city, full, since):
         changed = {}
         for day, (url, count) in layers.items():
             saved = old.get(str(day))
-            if full or not saved or saved[0] != url or (count is not None and saved[1] != count):
+            # On retry, force only outstanding months of this full run. A
+            # failure late in a long DC import must not restart the entire archive.
+            force = full and (not state.get("full") or str(day) in state["remaining"])
+            if force or not saved or saved[0] != url or (count is not None and saved[1] != count):
                 changed[day] = url, count
     if not changed:
         return None

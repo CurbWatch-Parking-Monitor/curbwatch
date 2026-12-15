@@ -91,7 +91,7 @@ def request_check(access, args, plan, usage):
         raise Problem(503, "checks_unavailable", "Checks are disabled for this city.")
     if job := jobs.filter(vehicle=vehicle, finished=None).first():
         return serialize(job, access)
-    if vehicle.lease:
+    if vehicle.lease or vehicle.admin_requested_at:
         raise Problem(409, "check_in_progress", "A scheduled check is in progress.", retry_after=60)
     if jobs.filter(vehicle=vehicle, created__gt=now - COOLDOWN).exists():
         raise Problem(429, "vehicle_cooldown", "Allow ten minutes between checks.", retry_after=600)

@@ -75,6 +75,8 @@ import Testing
     @Test func operationNamesExcludeIdentifiers() {
         let url = MobileAPI.base.appendingPathComponent("vehicles/private-id/")
         #expect(Monitoring.operation(for: url) == "Vehicles")
+        let rankings = MobileAPI.base.appendingPathComponent("streets/leaderboards/")
+        #expect(Monitoring.operation(for: rankings) == "Street rankings")
         #expect(Monitoring.operation(for: MobileAPI.base.appendingPathComponent("private-id")) == "API")
     }
 

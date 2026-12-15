@@ -4,13 +4,15 @@ import SwiftUI
 /// One overlay across all zoom levels. MapKit splits it into visible map rectangles,
 /// clips them and redraws only the newly exposed parts during a pan.
 final class StreetLayer: NSObject, MKOverlay {
-    let coordinate = CLLocationCoordinate2D(latitude: 41, longitude: -75)
-    let boundingMapRect = MKMapRect.world
+    let area: StreetIndex.Coverage
+    var coordinate: CLLocationCoordinate2D { MKMapPoint(x: area.bounds.midX, y: area.bounds.midY).coordinate }
+    var boundingMapRect: MKMapRect { area.bounds }
     let window: HourWindow
     let custom: Bool
     let overrides: [String: Int]
 
-    init(window: HourWindow, custom: Bool, overrides: [String: Int]) {
+    init(area: StreetIndex.Coverage, window: HourWindow, custom: Bool, overrides: [String: Int]) {
+        self.area = area
         self.window = window
         self.custom = custom
         self.overrides = overrides
@@ -56,10 +58,11 @@ final class StreetRenderer: MKOverlayRenderer {
         }
 
         // A small stroke bleed avoids seams at tile boundaries.
-        let rect = mapRect.insetBy(dx: -4 / scale, dy: -4 / scale)
+        let rect = mapRect.insetBy(dx: -4 / scale, dy: -4 / scale).intersection(layer.boundingMapRect)
+        guard !rect.isNull else { return }
         do {
             let index = try StreetIndex()
-            try index.draw(in: rect, window: layer.window, overrides: layer.overrides) { level, bytes in
+            try index.draw(in: rect, activeCity: layer.area.code, window: layer.window, overrides: layer.overrides) { level, bytes in
                 let i = level + 1
                 StreetIndex.readLines(bytes) { points in
                     let path = paths[i]

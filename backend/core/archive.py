@@ -360,6 +360,13 @@ def sync_batch(code, claim, full, since):
                 leaderboards.publish_leaderboards(code, provider)
             City.objects.filter(pk=code).update(lease=None, next_check=timezone.now(), failures=0)
             return {"pending": True}
+    # A partial nightly plan can omit unchanged ranges. Start a full plan from
+    # the beginning, then resume only its own checkpoints on subsequent leases.
+    previous_state = current.archive_state if current else {}
+    if full and previous_state.get("pending") and not previous_state.get("full"):
+        current.archive_state = previous_state.copy()
+        current.archive_state.pop("pending")
+        current.archive_state.pop("remaining", None)
     if provider is new_york_city:
         batch = nyc_download(current, full, since)
     elif provider is montgomery:
@@ -384,7 +391,8 @@ def sync_batch(code, claim, full, since):
             if city and (
                 not current
                 or city.revision != current.revision
-                or city.archive_state != current.archive_state
+                or city.archive_state != previous_state
+                or city.admin_requested_at != current.admin_requested_at
             ):
                 raise ValueError("City changed during download, retry")
             if not city:
@@ -413,6 +421,8 @@ def sync_batch(code, claim, full, since):
                     )
                 counts = history(city, batch, moved)
                 if batch.pending:
+                    if full:
+                        batch.state["full"] = True
                     # Resolve this month now. The final batch only combines
                     # completed summaries and validates the finished map.
                     if batch.end is not None:
@@ -430,11 +440,14 @@ def sync_batch(code, claim, full, since):
                 city.archive_state = batch.state
                 leaderboards.publish_leaderboards(code, provider)
             now = timezone.now()
+            # A concurrent incremental command cannot consume a requested full run.
+            outstanding = city.admin_requested_at if not full else None
             City.objects.filter(pk=code).update(
                 archive_state=city.archive_state,
                 lease=None,
                 failures=0,
                 last_success=now,
-                next_check=next_night(now, city.timezone),
+                admin_requested_at=outstanding,
+                next_check=now if outstanding else next_night(now, city.timezone),
             )
             return summary

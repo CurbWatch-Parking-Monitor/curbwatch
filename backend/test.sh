@@ -24,6 +24,7 @@ compose up --build -d --wait --wait-timeout 300
 compose exec -T api python manage.py makemigrations --check --dry-run
 compose exec -T api python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yaml
 compose exec -T api python manage.py shell <<'PY'
+import hashlib, json, urllib.request, zlib
 from django.test import Client
 from core.models import City, PublicViolation
 
@@ -36,6 +37,13 @@ monitoring = set(points) | {"us-md-baltimore-city"}
 assert set(City.objects.values_list("code", flat=True)) == monitoring
 assert not PublicViolation.objects.exists()
 client = Client(HTTP_HOST="127.0.0.1")
+host = "http://127.0.0.1:8000/maps/v1/"
+with urllib.request.urlopen(host + "catalog.json", timeout=5) as response:
+    catalog = json.load(response)
+assert catalog["files"]
+for digest in catalog["files"]:
+    with urllib.request.urlopen(host + digest + ".cwmap", timeout=5) as response:
+        assert hashlib.sha256(zlib.decompress(response.read(), -15)).hexdigest() == digest
 cities = client.get("/api/v1/cities/").json()["results"]
 assert {city["code"] for city in cities if city["ticket_checks"]} == monitoring, "Monitoring defaults"
 for code, (lat, lon) in points.items():

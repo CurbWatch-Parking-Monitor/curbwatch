@@ -105,6 +105,23 @@ import Testing
         #expect(doubled.totalPaidCents == 9000 && doubled.ticketCount == 6)
     }
 
+    @MainActor @Test func separatesPendingFromOwedUntilADecision() throws {
+        let old = #"{"number":"CASE1","statusID":13,"status":"Status 13","balanceCents":4000,"firstSeenAt":700000000}"#
+        var saved = try JSONDecoder().decode(SavedTicket.self, from: Data(old.utf8))
+        #expect(saved.status == "Adjudication pending")
+        #expect(TicketStanding(saved) == .pending)
+        let pending = VehicleSummary(tickets: [saved])
+        #expect(pending.balanceCents == 0 && pending.pendingCents == 4000)
+        #expect(pending.outstandingTicketCount == 0 && pending.paidTicketCount == 0)
+        let both = pending + VehicleSummary([ticket("OTHER", status: 96, balance: 2500)])
+        #expect(both.balanceCents == 2500 && both.pendingCents == 4000)
+        #expect(both.ticketCount == 2 && both.outstandingTicketCount == 1)
+        _ = saved.update(from: ticket("CASE1", status: 16, balance: 4000), seenAt: .now)
+        #expect(TicketStanding(saved) == .owed)
+        let after = VehicleSummary(tickets: [saved])
+        #expect(after.balanceCents == 4000 && after.pendingCents == 0)
+    }
+
     @Test func readsSavedTicketsThroughTheRecord() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var saved = SavedTicket(ticket("A1", status: 96, balance: 4500), seenAt: now)

@@ -83,7 +83,7 @@ struct VehicleDetailPage: View {
                 .padding(.vertical, 4)
             if vehicle.lastSuccess != nil {
                 FactRow {
-                    BalanceOwedFact(cents: summary.balanceCents, outstanding: summary.outstandingTicketCount)
+                    BalanceOwedFact(summary: summary)
                     TotalPaidFact(cents: summary.totalPaidCents)
                     TicketsOnRecordFact(count: summary.ticketCount)
                 }

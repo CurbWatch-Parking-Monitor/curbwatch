@@ -82,6 +82,10 @@ enum VehicleText {
     static func spokenMoney(_ summary: VehicleSummary, status: String) -> Text {
         let owed = VehicleFormat.money(cents: summary.balanceCents)
         let paid = VehicleFormat.money(cents: summary.totalPaidCents)
+        if summary.pendingCents > 0 {
+            let pending = VehicleFormat.money(cents: summary.pendingCents)
+            return Text("Balance owed \(owed), \(pending) pending, total paid \(paid). \(status)")
+        }
         return Text("Balance owed \(owed), total paid \(paid). \(status)", comment: "VoiceOver: a vehicle's money and its last check")
     }
 
@@ -96,16 +100,16 @@ func announceForVoiceOver(_ text: String) {
 
 // MARK: - Fact cards
 
-/// "Balance owed": every saved ticket's balance. Red, with a red edge, once anything is owed.
+/// Keep the contested amount separate from the red balance owed.
 /// Self-contained (see CHANGES-ui.md): it lays out in `FactRow` with the default weight of 1.
 struct BalanceOwedFact: View {
-    let cents: Int
-    /// Unpaid tickets, for the line under the amount.
-    var outstanding: Int?
+    let summary: VehicleSummary
 
     var body: some View {
+        let cents = summary.balanceCents
         let isOwed = cents > 0
         let money = VehicleFormat.money(cents: cents)
+        let pending = VehicleFormat.money(cents: summary.pendingCents)
         let shape = RoundedRectangle(cornerRadius: VehicleFact.corner, style: .continuous)
         VStack(alignment: .leading, spacing: 3) {
             VehicleFact.Title("Balance owed")
@@ -113,10 +117,12 @@ struct BalanceOwedFact: View {
                 .foregroundStyle(isOwed ? VehicleStyle.owedInk : .primary)
                 .contentTransition(.numericText(value: Double(cents)))
             Group {
-                if !isOwed {
+                if summary.pendingCents > 0 {
+                    Text("\(pending) pending")
+                } else if !isOwed {
                     Text("Nothing owed")
-                } else if let outstanding {
-                    Text("^[\(outstanding) unpaid ticket](inflect: true)")
+                } else {
+                    Text("^[\(summary.outstandingTicketCount) unpaid ticket](inflect: true)")
                 }
             }
             .font(.caption2)
@@ -130,7 +136,8 @@ struct BalanceOwedFact: View {
                 shape.strokeBorder(VehicleStyle.owed.opacity(0.45), lineWidth: 1)
             }
         }
-        .modifier(VehicleFact.Card(title: "Balance owed", value: Text(verbatim: money)))
+        .modifier(VehicleFact.Card(title: "Balance owed", value: summary.pendingCents > 0
+            ? Text("\(money), \(pending) pending") : Text(verbatim: money)))
     }
 }
 
@@ -270,6 +277,11 @@ struct VehicleCard: View {
                             .foregroundStyle(.secondary)
                         if showsAmounts && vehicle.lastSuccess != nil {
                             amounts
+                            if summary.pendingCents > 0 {
+                                Text("\(VehicleFormat.money(cents: summary.pendingCents)) pending")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         if isChecking || vehicle.lastError != nil || vehicle.lastSuccess == nil {
                             CheckLine(vehicle: vehicle, isChecking: isChecking, now: now)
@@ -383,11 +395,13 @@ struct VehicleTicket: Identifiable {
 
 /// Where a ticket stands, for its dot and chip.
 enum TicketStanding: Equatable {
-    case owed, paid, dismissed
+    case pending, owed, paid, dismissed
     case other(String)
 
     init(_ ticket: SavedTicket) {
-        if ticket.isOutstanding {
+        if ticket.isAdjudicationPending {
+            self = .pending
+        } else if ticket.isOutstanding {
             self = .owed
         } else if ticket.isPaid {
             self = .paid
@@ -402,13 +416,14 @@ enum TicketStanding: Equatable {
         switch self {
         case .owed: VehicleStyle.owed
         case .paid: VehicleStyle.paid
-        case .dismissed, .other: Color.secondary
+        case .pending, .dismissed, .other: Color.secondary
         }
     }
 
-    /// The short label for rows: "Owed", "Paid", "Dismissed", or the portal's own.
+    /// The short label for ticket rows.
     var shortLabel: Text {
         switch self {
+        case .pending: Text("Pending", comment: "Ticket contested, awaiting a decision")
         case .owed: Text("Owed", comment: "Ticket status chip: a balance is due")
         case .paid: Text("Paid", comment: "Ticket status chip: paid in full")
         case .dismissed: Text("Dismissed", comment: "Ticket status chip: dismissed at adjudication")
@@ -429,7 +444,7 @@ struct StatusChip: View {
         let (ink, fill): (AnyShapeStyle, AnyShapeStyle) = switch standing {
         case .owed: (AnyShapeStyle(VehicleStyle.owedInk), AnyShapeStyle(VehicleStyle.owed.opacity(0.16)))
         case .paid: (AnyShapeStyle(VehicleStyle.paidInk), AnyShapeStyle(VehicleStyle.paid.opacity(0.18)))
-        case .dismissed, .other: (AnyShapeStyle(.secondary), AnyShapeStyle(.fill.secondary))
+        case .pending, .dismissed, .other: (AnyShapeStyle(.secondary), AnyShapeStyle(.fill.secondary))
         }
         label
             .font(.caption.weight(.semibold))
@@ -442,7 +457,7 @@ struct StatusChip: View {
 }
 
 /// One ticket in a list: where, what and when, its status and the amount that matters (the
-/// balance when owed, else what it cost).
+/// balance when pending or owed, else what it cost).
 struct TicketRow: View {
     let ticket: SavedTicket
     /// Shown after the day when the list mixes vehicles.
@@ -508,7 +523,7 @@ struct TicketRow: View {
 
     private func amount(_ standing: TicketStanding) -> Int {
         switch standing {
-        case .owed: ticket.balanceCents
+        case .pending, .owed: ticket.balanceCents
         case .paid: ticket.chargesCents
         case .dismissed, .other: ticket.fineCents
         }

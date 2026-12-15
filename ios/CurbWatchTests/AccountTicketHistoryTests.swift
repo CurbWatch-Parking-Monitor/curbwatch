@@ -92,6 +92,12 @@ import Testing
             #expect(ticket.balanceCents == 2500)
             #expect(ticket.issuedAt == VehicleTestSupport.utc("2024-11-04T14:30:00+00:00"))
         }
+        let pending = text.replacingOccurrences(of: #""96""#, with: #""13""#)
+            .replacingOccurrences(of: "Open", with: "Status 13")
+        let page = try AccountTicketHistory.decodePage(Data(pending.utf8), vehicle: id)
+        let ticket = try #require(page.tickets.first)
+        #expect(ticket.status == "Adjudication pending" && ticket.balanceCents == 2500)
+        #expect(!ticket.isOutstanding)
         #expect(throws: PortalError.invalidTicketData) {
             try AccountTicketHistory.decodePage(Data(text.utf8), vehicle: UUID())
         }

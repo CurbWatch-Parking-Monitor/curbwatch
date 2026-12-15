@@ -212,14 +212,16 @@ enum PortalParser {
         }
     }
 
-    /// `tstatusid` and the status label. The id map (19/12/16) wins over any text, but only
-    /// for numeric ids (`19.0` counts; the string "19" gets the label "Status 19" and still
-    /// id 19 for paid logic). Otherwise `tstatus`, then `status.display_text`, then
+    /// Numeric status codes take precedence over portal text. Pending adjudication
+    /// also accepts the string "13". Otherwise `tstatus`, then `status.display_text`, then
     /// `status.description` (or a plain-string `status`), then "Status N", then "Unknown".
     /// Fixture: derived_status_cases.json.
     static func status(of raw: JSONValue) -> (id: Int?, label: String) {
         let statusID = raw["tstatusid"]
         let id = integralID(statusID)
+        if id == PortalTicket.pendingStatusID {
+            return (id, PortalTicket.pendingLabel)
+        }
         if case .number? = statusID, let id, let label = statusLabels[id] {
             return (id, label)
         }
@@ -255,6 +257,7 @@ enum PortalParser {
     static let statusLabels: [Int: String] = [
         PortalTicket.paidStatusID: "Paid in full",
         PortalTicket.dismissedStatusID: "Adjudication dismissed",
+        PortalTicket.pendingStatusID: PortalTicket.pendingLabel,
         PortalTicket.sustainedStatusID: "Adjudication sustained",
     ]
 

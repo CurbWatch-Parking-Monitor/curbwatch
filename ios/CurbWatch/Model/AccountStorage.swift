@@ -48,7 +48,8 @@ struct GarageTicket: Codable, Sendable {
                                   violation: description, locationName: address, locationID: location_id ?? "",
                                   streetKey: street_key ?? PortalParser.streetKey(address), fineCents: fine_cents ?? 0,
                                   surchargeCents: surcharge_cents ?? 0, additionalFeesCents: additional_fees_cents ?? 0,
-                                  balanceCents: balance_cents ?? 0, statusID: status_id, status: status)
+                                  balanceCents: balance_cents ?? 0, statusID: status_id,
+                                  status: PortalTicket.savedStatus(id: status_id, label: status))
         var item = SavedTicket(record, seenAt: firstSeen.map(instant) ?? fallback)
         item.lastSeenAt = lastSeen.map(instant) ?? item.firstSeenAt
         return item

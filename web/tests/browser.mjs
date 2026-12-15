@@ -33,8 +33,9 @@ const fixture = {
       description: "Sample ticket",
       location_name: "100 Block Marshall St",
       issued_at: "2026-11-20T17:00:00Z",
-      balance_cents: 3200,
-      fine_cents: 3200,
+      balance_cents: 4000,
+      fine_cents: 3500,
+      surcharge_cents: 500,
       status_id: 13,
       status: "Status 13",
     },
@@ -1276,18 +1277,24 @@ try {
   }
   await click("Save and monitor");
   await page.getByText("Sample ticket").waitFor();
+  assert.equal(await page.title(), "CurbWatch · Parking activity");
+  assert.equal(new URL(page.url()).origin, new URL(url).origin);
   assert.equal(historyReads, 1);
   const ticketTags = page.locator(".ticket-row cw-ticket-status");
   assert.deepEqual(await ticketTags.allInnerTexts(), [
-    "Owed",
+    "Pending",
     "Paid",
     "Dismissed",
     "Adjudication sustained",
   ]);
-  assert.equal(await ticketTags.first().getAttribute("title"), "Status 13");
+  assert.equal(
+    await ticketTags.first().getAttribute("title"),
+    "Adjudication pending",
+  );
+  await page.getByText("$40.00 pending · $40.00 paid", { exact: true }).waitFor();
   assert.equal(
     await page.locator(".ticket-row strong").first().innerText(),
-    "$32.00",
+    "$40.00",
   );
   assert.equal(await alerts.isChecked(), false);
   await shot("detail");
@@ -1319,12 +1326,19 @@ try {
   await page.getByText("Sample ticket").click();
   assert.equal(
     await page.locator(".ticket-meta cw-ticket-status").innerText(),
-    "Status 13",
+    "Adjudication pending",
   );
+  await see("This ticket is contested. Syracuse hasn’t reported a decision yet.");
+  assert.equal(await page.locator("cw-garage .row b").last().innerText(), "$40.00");
+  await shot("pending-ticket");
   await click("Show on Map");
+  await click("Ticket risk");
+  await page.locator('button[aria-label="Vehicles"][aria-pressed="false"]').waitFor();
+  assert.equal(await page.locator(".rail .owed").count(), 0);
   await click("Vehicles");
   await page.locator(".cardrow").first().waitFor();
   assert.equal(await vehicleLinks.count(), 0);
+  await page.locator(".cardrow").getByText("$40.00 pending").waitFor();
   await shot("vehicles-saved");
   await click("Ticket monitoring");
   await page
@@ -1332,6 +1346,7 @@ try {
     .getByRole("button", { name: /NY TEST482/ })
     .click();
   await see("4 of 4 saved tickets");
+  await page.locator("cw-settings").getByText("Adjudication pending", { exact: true }).waitFor();
   assert.equal(await alerts.isChecked(), false);
   await alerts.check();
   await page
@@ -1345,10 +1360,22 @@ try {
   assert.equal(await alerts.isChecked(), true);
   await click("Back");
   const beforeRefresh = historyReads;
+  // A decision on the same ticket moves the balance from pending to owed.
+  fixture.tickets[0].status_id = 16;
+  fixture.tickets[0].status = "Adjudication sustained";
   const refreshed = page.waitForResponse(r => r.url().includes("/garage-cars/") && r.request().method() === "PUT");
   await click("Refresh history");
   await refreshed;
   assert.equal(historyReads, beforeRefresh + 1);
+  await page.locator(".cardrow").getByText("$40.00 owed").waitFor();
+  await page.locator(".cardrow").first().click();
+  await page.getByText("Sample ticket").waitFor();
+  assert.equal(await ticketTags.first().innerText(), "Owed");
+  assert.equal(
+    await ticketTags.first().getAttribute("title"),
+    "Adjudication sustained",
+  );
+  await click("Back");
   if (!process.env.PWA_URL) {
     assert.equal(enrollments, 0);
     assert.equal(database.cars.length, 1);

@@ -38,7 +38,7 @@ export interface Ticket {
   issue_day?: string;
   issued_on?: string;
   status: string;
-  status_id?: number;
+  status_id?: number | string | null;
   description: string;
   location_name?: string;
   balance_cents: number | null;
@@ -167,8 +167,21 @@ export function merge(previous: Ticket[], fresh: Ticket[]) {
     });
   return [...tickets.values()].sort((a, b) => lastChecked(b) - lastChecked(a));
 }
-export function owed(c: Car) {
-  return c.tickets.reduce((a, t) => a + Math.max(0, t.balance_cents ?? 0), 0);
+// Syracuse keeps reporting a balance while a contest awaits a decision.
+export function isAdjudicationPending(t: Ticket) {
+  return t.status_id === 13 || t.status_id === "13";
+}
+export function balances(cars: Car[]) {
+  let owed = 0;
+  let pending = 0;
+  for (const car of cars) {
+    for (const ticket of car.tickets) {
+      const cents = Math.max(0, ticket.balance_cents ?? 0);
+      if (isAdjudicationPending(ticket)) pending += cents;
+      else owed += cents;
+    }
+  }
+  return { owed, pending };
 }
 export function isPaid(t: Ticket) {
   return t.status_id === 19 || t.status === "Paid in full";

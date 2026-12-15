@@ -102,7 +102,8 @@ struct AccountTicketHistory: TicketSearching {
                 locationID: ticket.location_id, streetKey: PortalParser.streetKey(ticket.location_name),
                 fineCents: ticket.fine_cents, surchargeCents: ticket.surcharge_cents,
                 additionalFeesCents: ticket.additional_fees_cents, balanceCents: ticket.balance_cents,
-                statusID: ticket.status_id?.value, status: ticket.status
+                statusID: ticket.status_id?.value,
+                status: PortalTicket.savedStatus(id: ticket.status_id?.value, label: ticket.status)
             )
         }
         return (tickets, page.next != nil, page.count)

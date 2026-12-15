@@ -167,6 +167,23 @@ class Developer(APITestCase):
         self.assertEqual(self.get("tickets/?status=paid")["results"], [])
         self.assertEqual(len(self.get("tickets/?issued_from=2026-01-06")["coverage"]), 1)
 
+    def test_pending_balance_is_reported_separately_from_outstanding_tickets(self):
+        pending = Ticket.objects.create(
+            vehicle=self.vehicle,
+            number="CONTESTED",
+            details=dict(status_id=13, status="Adjudication pending", balance_cents=4000),
+        )
+        summary = self.get(self.path + "summary/")
+        self.assertEqual(summary["tickets"], 2)
+        self.assertEqual(summary["outstanding"], 1)
+        self.assertEqual(summary["paid"], 0)
+        self.assertEqual(summary["known_balance_cents"], 7500)
+        outstanding = self.get("tickets/?status=outstanding")["results"]
+        self.assertEqual([t["number"] for t in outstanding], [self.ticket.number])
+        contested = self.get("tickets/?status=Adjudication%20pending")["results"]
+        self.assertEqual([t["number"] for t in contested], [pending.number])
+        self.assertEqual(contested[0]["balance_cents"], 4000)
+
     def test_limits(self):
         self.assertEqual(self.get("usage/")["reads"]["limit"], 100)
         burst = self.client.get(BASE + "cities/")

@@ -12,6 +12,14 @@ import httpx
 
 from .issuers import officer_fields
 
+PENDING_STATUS_ID = 13
+STATUS_LABELS = {
+    12: "Adjudication dismissed",
+    PENDING_STATUS_ID: "Adjudication pending",
+    16: "Adjudication sustained",
+    19: "Paid in full",
+}
+
 
 class PortalError(Exception):
     pass
@@ -58,9 +66,9 @@ def normalize_ticket(raw, expected_plate=None):
     ]
     location = raw.get("location") or {}
     status_id = raw.get("tstatusid")
-    status = {19: "Paid in full", 12: "Adjudication dismissed", 16: "Adjudication sustained"}.get(
-        status_id
-    )
+    if isinstance(status_id, str) and status_id.strip() == str(PENDING_STATUS_ID):
+        status_id = PENDING_STATUS_ID
+    status = STATUS_LABELS.get(status_id)
     if status is None:
         status_object = raw.get("status") or {}
         supplied = (

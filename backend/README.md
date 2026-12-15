@@ -308,3 +308,35 @@ are excluded. Production exception messages are filtered. Keep personal data out
 Production Beat check-ins create monitors for `dispatch` and `archive-partitions`
 when scheduled. The five-second `deliver` job uses worker metrics and traces because
 Sentry Crons requires whole minutes. Set up uptime checks separately after deployment.
+
+### Ticket parser verification
+
+The [ticket diagnostics helper](core/providers/ticket_diagnostics.py) observes existing checks.
+It never starts a lookup. Filter **curbwatch-backend** by environment and the `signal` tag.
+The active parsers use `DC` and `NYC`. The helper also supports `BUFFALO` for a separate pilot.
+Only production events are candidates for live verification.
+
+| Example signal | Meaning and response |
+| --- | --- |
+| `DC_TICKET_PARSE_SUCCESS` | The parser accepted a complete result with parking tickets. Compare the fields with an authorized sample. This info event does not verify delivery to a phone or mailbox. |
+| `NYC_TICKET_PARSE_FAILED` | The source reported rows and validation failed. Check the `stage` tag for the failed step. Even when all rows decoded, the totals or release may have changed. |
+| `DC_UNEXPECTED_RESPONSE` | The response established neither a valid ticket count nor a verified empty result. Inspect the provider format with a controlled example. |
+| `NYC_UNKNOWN_VIOLATION` | Review the parking classification rules. Recognized parking rows are kept. If there are only unclassified rows and possible camera violations, the worker retries and preserves the prior successful check. |
+
+`returned` is the source count when available, `parsed` counts decoded parking rows before
+final validation, and `unknown` counts unclassified NYC rows. Confirmed empty lookups and
+camera-only results are silent. A failed check preserves ticket history and sends no driver alert.
+The event excludes registrations, account and vehicle IDs, ticket details, URLs and page contents.
+
+For enabled cities, staff with both vehicle and ticket view permissions can open **Monitored vehicles →
+Ticket parser review (24 hours)**. The filter keeps the first matching candidate for each signal
+in the local cache using the vehicle ID and enrollment timestamp. A mismatch, expired cache entry,
+removed or replaced registration, or inactive account cannot identify a candidate for that check.
+Get the driver's permission before testing. Reproduce the relevant layout with fictional values
+in a regression test. Keep the original response and real identifiers out of code and Sentry.
+
+The shared cache limits each problem to one event per hour per environment, city, parser version
+and stage. The first successful parse has no expiry, though cache eviction or restart can rearm it.
+After live verification, remove that city from `AWAITING_VERIFICATION` to retire its first-success
+event and review filter. Failure reporting continues. Increment `PARSER_VERSION` for a
+city when a revised parser needs a fresh sample.

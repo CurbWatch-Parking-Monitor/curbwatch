@@ -24,7 +24,7 @@
       <p>
         {{ store.cars.length }}
         {{ store.cars.length === 1 ? "vehicle" : "vehicles" }} · {{ tickets }}
-        {{ tickets === 1 ? "ticket" : "tickets" }} @if (hasHistory) { · {{ money(total) }} owed }
+        {{ tickets === 1 ? "ticket" : "tickets" }} @if (hasHistory) { · {{ balanceText() }} }
       </p>
     }
   </div>
@@ -68,7 +68,7 @@
           ><span
             ><b>{{ c.name || c.plate }}</b>
             @if (c.success) {
-              <small>{{ money(owed(c)) }} owed</small>
+              <small>{{ balanceText(c) }}</small>
               <small>{{ money(paid(c)) }} paid</small>
             } @else if (!c.error) {
               <small>Waiting for first check</small>
@@ -144,7 +144,7 @@
       }}<small>{{ c.state === "NY" ? "Empire State" : c.state }}</small>
     </div>
     @if (c.success) {
-      <h2>{{ money(owed(c)) }} owed · {{ money(paid(c)) }} paid</h2>
+      <h2>{{ balanceText(c) }} · {{ money(paid(c)) }} paid</h2>
       <p class="fine">Paid totals include charges on tickets marked paid in full.
         Last checked {{ c.success | date: "medium" }}.</p>
     } @else if (!c.error) {
@@ -233,6 +233,9 @@
       </p>
       <cw-ticket-status [ticket]="t" [full]="true" />
     </div>
+    @if (isAdjudicationPending(t)) {
+      <p class="fine">This ticket is contested. Syracuse hasn’t reported a decision yet.</p>
+    }
     <p>{{ t.location_name }}</p>
     @if (canPlace) {
       <button class="soft" (click)="place.emit(t.location_name!)">

@@ -188,6 +188,8 @@ Before confirmation, tell drivers that checks expand automatically to newly supp
 
 All five bundled cities default to `ticket_checks=true`. Only offer monitoring when the city's ticket_checks is true. A user must authorize recurring lookups. Syracuse sends the plate alone to the municipal portal. State is a local label. Review the portal's results for plate collisions before relying on them.
 
+Syracuse `status_id=13` means `Adjudication pending`. The city may still report a positive `balance_cents` while the ticket is contested. The garage shows this amount separately from money owed or paid. The developer API includes it in `known_balance_cents` and excludes the ticket from the `outstanding` count and filter until a decision is reported.
+
 Buffalo (`us-ny-buffalo`) checks the plate and state against PayIt. Only a complete response with a matching registration and an explicit empty citations array confirms zero tickets. Positive fields are provisional. Failed checks preserve prior results.
 
 For NYC, send `{"city":"us-ny-new-york-city","plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` to **POST vehicles/**. Supply the registration type explicitly. Supported codes are PAS, COM, OMT, OMS, SRF, APP, MOT, ORG, IRP, TRC, LMB, OMR, CMB, MED, SPO, PSD and OML. Omit this field for other cities. The same plate and state can be enrolled under different NYC registration types.

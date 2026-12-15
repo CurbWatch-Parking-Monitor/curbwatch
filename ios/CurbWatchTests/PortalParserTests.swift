@@ -308,6 +308,18 @@ import Testing
         #expect(ticket.status == row["status"]?.testString)
     }
 
+    @Test(arguments: [JSONValue.number("13"), .string("13")])
+    func pendingAdjudicationPreservesTheReportedBalance(_ code: JSONValue) throws {
+        let raw = JSONValue.object([
+            "ticket_number": .string("TEST13"), "tstatusid": code, "balance": .string("40.00"),
+            "tstatus": .string("Open"),
+        ])
+        let ticket = try PortalParser.normalize(raw, expectedPlate: "")
+        #expect(ticket.statusID == 13 && ticket.status == "Adjudication pending")
+        #expect(ticket.balanceCents == 4000 && !ticket.isOutstanding)
+        #expect(!ticket.isPaid && !ticket.isDismissed)
+    }
+
     @Test func statusDrivesPaidAndDismissed() {
         let paid = Support.ticket("A", status: 19)
         let dismissed = Support.ticket("B", status: 12)

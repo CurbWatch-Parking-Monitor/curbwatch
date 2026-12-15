@@ -520,6 +520,9 @@ header h1 {
 header p {
   margin-top: 2px;
 }
+cw-garage header p {
+  text-wrap: balance;
+}
 .expanded header p,
 .expanded header h1 {
   white-space: normal;

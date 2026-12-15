@@ -25,6 +25,17 @@ import Testing
         #expect(!garage.ticketAlertsEnabled)
     }
 
+    @Test func restoresPendingTicketFromAnOlderGarageSnapshot() throws {
+        let data = Data("""
+        {"ticket_number":"CASE1","description":"Test","status_id":13,
+         "status":"Status 13","fine_cents":3500,"balance_cents":4000}
+        """.utf8)
+        let stored = try JSONDecoder().decode(GarageTicket.self, from: data)
+        let ticket = stored.saved(fallback: .now)
+        #expect(ticket.status == "Adjudication pending")
+        #expect(ticket.balanceCents == 4000 && !ticket.isOutstanding)
+    }
+
     @Test func activeStayAndProfileRoundTrip() throws {
         let session = ParkingSession(blockID: 37, start: Date(timeIntervalSince1970: 1600000000), hours: 2,
                                      latitude: 43, longitude: -76, source: .blockCenter, blockKey: "block")

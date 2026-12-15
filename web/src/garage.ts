@@ -22,7 +22,8 @@ import {
   garageFull,
   garageLimit,
   merge,
-  owed,
+  balances,
+  isAdjudicationPending,
   paid,
   message,
 } from "./store";
@@ -153,7 +154,7 @@ export class Garage {
   current = "";
   justEnrolled?: Enrolled;
   ticket?: Ticket;
-  owed = owed;
+  isAdjudicationPending = isAdjudicationPending;
   paid = paid;
   busy = false;
   error = "";
@@ -172,8 +173,11 @@ export class Garage {
   get hasHistory() {
     return this.store.cars.length > 0 && this.store.cars.every((c) => c.success);
   }
-  get total() {
-    return this.store.cars.reduce((a, c) => a + owed(c), 0);
+  balanceText(car?: Car) {
+    const { owed, pending } = balances(car ? [car] : this.store.cars);
+    if (!pending) return `${money(owed)} owed`;
+    if (!owed) return `${money(pending)} pending`;
+    return `${money(owed)} owed · ${money(pending)} pending`;
   }
   get tickets() {
     return this.store.cars.reduce((a, c) => a + c.tickets.length, 0);

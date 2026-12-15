@@ -68,19 +68,26 @@ struct PortalTicket: Hashable, Sendable, Codable {
     var balanceCents: Int
     /// `tstatusid` as an integer (an integral number or numeric string; nil otherwise).
     var statusID: Int?
-    /// The label: "Paid in full" (19), "Adjudication dismissed" (12), "Adjudication sustained"
-    /// (16), else the portal's own text, "Status N" or "Unknown". See `PortalParser.status`.
+    /// Known Syracuse status label or the portal's own text. See `PortalParser.status`.
     var status: String
 
     static let paidStatusID = 19
     static let dismissedStatusID = 12
+    static let pendingStatusID = 13
+    static let pendingLabel = "Adjudication pending"
     static let sustainedStatusID = 16
+
+    /// Older saved history can still have the fallback "Status 13".
+    static func savedStatus(id: Int?, label: String?) -> String {
+        if id == pendingStatusID { return pendingLabel }
+        return label ?? id.map { PortalParser.statusLabels[$0] ?? "Status \($0)" } ?? "Unknown"
+    }
 
     /// Only status 19 counts as paid.
     var isPaid: Bool { statusID == Self.paidStatusID }
     var isDismissed: Bool { statusID == Self.dismissedStatusID }
-    /// Owed: any balance above zero, whatever the status.
-    var isOutstanding: Bool { balanceCents > 0 }
+    var isAdjudicationPending: Bool { statusID == Self.pendingStatusID }
+    var isOutstanding: Bool { balanceCents > 0 && !isAdjudicationPending }
     /// Fine plus surcharges plus additional fees: what a paid ticket adds to "Total paid".
     var chargesCents: Int { fineCents + surchargeCents + additionalFeesCents }
 }
@@ -137,14 +144,15 @@ struct TicketRef: Hashable, Sendable {
 /// What a vehicle (or all of them) adds up to. Same formulas as the backend's `/api/cars`.
 struct VehicleSummary: Equatable, Sendable {
     var ticketCount = 0
-    /// Σ balance of every ticket: "Balance owed".
+    /// Balance owed excludes amounts awaiting adjudication.
     var balanceCents = 0
+    var pendingCents = 0
     /// Σ (fine + surcharges + additional fees) of tickets with status 19 only: "Total paid".
     /// Partial payments and paid tickets with another status are not counted; the portal
     /// doesn't itemize them.
     var totalPaidCents = 0
     var paidTicketCount = 0
-    /// Tickets with a balance above zero.
+    /// Tickets with a balance owed.
     var outstandingTicketCount = 0
     /// Σ charges of every ticket, paid or not (the backend's `cost_cents`; not shown).
     var chargesCents = 0
@@ -155,7 +163,11 @@ struct VehicleSummary: Equatable, Sendable {
     init(_ tickets: some Sequence<PortalTicket>) {
         for ticket in tickets {
             ticketCount += 1
-            balanceCents += ticket.balanceCents
+            if ticket.isAdjudicationPending {
+                pendingCents += ticket.balanceCents
+            } else {
+                balanceCents += ticket.balanceCents
+            }
             chargesCents += ticket.chargesCents
             if ticket.isPaid {
                 totalPaidCents += ticket.chargesCents
@@ -174,6 +186,7 @@ struct VehicleSummary: Equatable, Sendable {
         var sum = lhs
         sum.ticketCount += rhs.ticketCount
         sum.balanceCents += rhs.balanceCents
+        sum.pendingCents += rhs.pendingCents
         sum.totalPaidCents += rhs.totalPaidCents
         sum.paidTicketCount += rhs.paidTicketCount
         sum.outstandingTicketCount += rhs.outstandingTicketCount
@@ -255,8 +268,7 @@ extension PortalTicket {
         additionalFeesCents = cents(.additionalFeesCents)
         balanceCents = cents(.balanceCents)
         statusID = try? fields.decodeIfPresent(Int.self, forKey: .statusID)
-        status = (try? fields.decodeIfPresent(String.self, forKey: .status))
-            ?? statusID.map { PortalParser.statusLabels[$0] ?? "Status \($0)" } ?? "Unknown"
+        status = Self.savedStatus(id: statusID, label: try? fields.decodeIfPresent(String.self, forKey: .status))
     }
 
     func encode(to encoder: any Encoder) throws {

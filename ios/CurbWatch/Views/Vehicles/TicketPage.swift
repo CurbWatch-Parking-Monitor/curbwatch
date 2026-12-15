@@ -59,7 +59,11 @@ private struct TicketDetails: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
             VehicleFootnote("Ticket locations name a street, and sometimes a block or a corner. They don't show exactly where the car was.")
-            VehicleFootnote("To pay or contest a ticket, use the City of Syracuse's ticket site.")
+            if ticket.isAdjudicationPending {
+                VehicleFootnote("This ticket is contested. Syracuse hasn’t reported a decision yet.")
+            } else {
+                VehicleFootnote("To pay or contest a ticket, use the City of Syracuse's ticket site.")
+            }
         }
     }
 
@@ -78,7 +82,7 @@ private struct TicketDetails: View {
                 DetailRow(title: "Additional fees") { amount(ticket.additionalFeesCents) }
             }
             Divider().padding(.leading, 16)
-            DetailRow(title: "Balance owed", isEmphasized: true) {
+            DetailRow(title: ticket.isAdjudicationPending ? "Pending balance" : "Balance owed", isEmphasized: true) {
                 Text(verbatim: VehicleFormat.money(cents: ticket.balanceCents))
                     .font(.body.weight(.bold))
                     .monospacedDigit()

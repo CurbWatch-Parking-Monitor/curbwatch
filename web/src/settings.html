@@ -345,7 +345,7 @@
     <article>
       <div class="ticket-meta">
         <h3>{{ t.number }}</h3>
-        <cw-ticket-status [ticket]="t.details" [full]="true" />
+        <cw-ticket-status [ticket]="t.details" [city]="selected?.city" [full]="true" />
       </div>
       <p>{{ t.details.description }} {{ t.details.location_name }}</p>
       <p>

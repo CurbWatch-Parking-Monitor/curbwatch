@@ -48,7 +48,7 @@ import {
   levels,
   locateTicket,
 } from "./risk.ts";
-import { Store, Stay, CityInfo, message, end, owed, reminderTimes } from "./store";
+import { Store, Stay, CityInfo, message, end, balances, reminderTimes } from "./store";
 import { appRoute, Tab } from "./routes";
 import { cityBucket, countBucket } from "./analytics";
 
@@ -145,7 +145,7 @@ export class App {
     return this.store.current;
   }
   get balance() {
-    return this.store.cars.some((c) => owed(c) > 0);
+    return balances(this.store.cars).owed > 0;
   }
   get alternatives() {
     return this.pin

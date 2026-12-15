@@ -382,7 +382,7 @@ private struct VehiclesSummary: View {
         VStack(alignment: .leading, spacing: 16) {
             if garage.lastSuccess != nil {
                 FactRow {
-                    BalanceOwedFact(cents: totals.balanceCents, outstanding: totals.outstandingTicketCount)
+                    BalanceOwedFact(summary: totals)
                     TotalPaidFact(cents: totals.totalPaidCents)
                 }
             }

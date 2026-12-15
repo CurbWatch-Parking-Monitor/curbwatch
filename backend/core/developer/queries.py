@@ -11,7 +11,9 @@ from django.utils import timezone
 
 from core.activity import activity
 from core.models import Block, City, Ticket
+from core.plate_checks import SYRACUSE
 from core.providers import buffalo, montgomery, washington_dc
+from core.providers.syracuse_portal import PENDING_STATUS_ID
 from core.providers.ticket_agencies import TICKET_ONLY
 
 from .access import missing
@@ -19,7 +21,11 @@ from .checks import accepting
 
 PAGE = 50
 PAID = Q(details__status_id=19) | Q(details__status__iexact="Paid in full")
-OUTSTANDING = Q(details__balance_cents__gt=0) & ~Q(details__balance_cents=None)
+OUTSTANDING = (
+    Q(details__balance_cents__gt=0)
+    & ~Q(details__balance_cents=None)
+    & ~Q(vehicle__city_id=SYRACUSE, details__contains={"status_id": PENDING_STATUS_ID})
+)
 
 
 def coverage(city):
@@ -146,8 +152,9 @@ def summary(access, args, *_):
         if balance is None:
             complete = False
         elif balance > 0:
-            totals["outstanding"] += 1
             totals["known_balance_cents"] += balance
+            if vehicle.city_id != SYRACUSE or record.get("status_id") != PENDING_STATUS_ID:
+                totals["outstanding"] += 1
         if record.get("status_id") == 19 or str(record.get("status", "")).lower() == "paid in full":
             totals["paid"] += 1
     return dict(**details, **totals, complete=complete)

@@ -1,12 +1,18 @@
 from datetime import UTC, datetime
+from importlib import import_module
 from unittest.mock import patch
 
 import httpx
-from django.test import SimpleTestCase
+from django.db import connection
+from django.test import SimpleTestCase, TestCase
 
-from core.providers import syracuse
+from core.models import Notification, Ticket, User, Vehicle
+from core.providers import syracuse, washington_dc
 from core.providers.syracuse_portal import PortalError, SyracusePortal, normalize_ticket
-from core.snapshots import prepare
+from core.snapshots import prepare, publish
+from core.tasks import reconcile
+
+from .test_api import CODE, PROFILE, fixture
 
 
 class Providers(SimpleTestCase):
@@ -25,6 +31,18 @@ class Providers(SimpleTestCase):
         for plate in ["SYN2", None]:
             with self.assertRaises(PortalError):
                 normalize_ticket(dict(raw, plate_number=plate), "DEMO123")
+
+    def test_syracuse_adjudication_pending_keeps_reported_balance(self):
+        for code, balance in [(13, "40.00"), ("13", "40.00"), (13, "0")]:
+            with self.subTest(code=code, balance=balance):
+                ticket = normalize_ticket(
+                    dict(ticket_number="SYN1", tstatusid=code, tstatus="Open", balance=balance)
+                )
+                self.assertEqual(ticket["status_id"], 13)
+                self.assertEqual(ticket["status"], "Adjudication pending")
+                self.assertEqual(ticket["balance_cents"], 4000 if balance == "40.00" else 0)
+        unknown = normalize_ticket(dict(ticket_number="SYN2", tstatusid=96, balance="40.00"))
+        self.assertEqual(unknown["status"], "Status 96")
 
     def test_search_contract(self):
         def mock(request):
@@ -90,3 +108,25 @@ class Providers(SimpleTestCase):
                 self.assertRaises(RuntimeError),
             ):
                 list(syracuse.fetch_tickets())
+
+
+class SavedSyracuseTickets(TestCase):
+    def test_pending_upgrade_is_city_specific_and_silent_on_recheck(self):
+        user = User.objects.create_user(**PROFILE)
+        row = normalize_ticket(dict(ticket_number="CASE1", tstatusid=13, balance="40.00"))
+        old = dict(row, status="Status 13")
+        for code, name in [(CODE, "Syracuse, NY"), (washington_dc.CODE, "Washington, DC")]:
+            publish(code, prepare(code, dict(fixture(), city=name)))
+            car = Vehicle.objects.create(user=user, city_id=code, state="NY", plate="TEST")
+            Ticket.objects.create(vehicle=car, number="CASE1", details=old)
+        ticket = Ticket.objects.get(vehicle__city_id=CODE)
+        timestamp = ticket.updated_at
+        migration = import_module("core.migrations.0026_syracuse_pending")
+        with connection.cursor() as cursor:
+            cursor.execute(migration.Migration.operations[0].sql)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.details, row)
+        self.assertEqual(ticket.updated_at, timestamp)
+        self.assertEqual(Ticket.objects.get(vehicle__city_id=washington_dc.CODE).details, old)
+        self.assertEqual(reconcile(ticket.vehicle, [row])["changed"], 0)
+        self.assertFalse(Notification.objects.exists())

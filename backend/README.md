@@ -134,7 +134,7 @@ Use `docker compose down` to stop the project, retaining its named volumes. Avoi
 
 ### Admin overview
 
-The CurbWatch dashboard at `/admin/` uses the same permissions as the record lists. The totals count current database records, including a separate monitored vehicle for each account and city enrollment. Select a total to open its list. Search navigation by section or record type.
+The CurbWatch dashboard at `/admin/` uses the same permissions as the record lists. **Monitored vehicles** counts each plate and issuing state once across all supported cities and active accounts. Muted vehicles still count. A saved car with no monitoring subscriptions does not. Select the total to see the individual subscriptions by city and account. The other totals count records in their respective lists. Search navigation by section or record type.
 
 - **Activity** counts parking stays by start time and notifications by creation time. Choose 7, 14 (default) or 30 UTC calendar days, including today so far. **View data** shows the daily counts. Deleted records no longer contribute.
 - **Celery runs** groups runs started in the preceding 24 hours by their current state. Select a state to inspect those runs. **View all** opens the full retained history.

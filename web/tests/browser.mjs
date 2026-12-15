@@ -345,6 +345,7 @@ const server = createServer(async (req, res) => {
       return res.end(
         JSON.stringify({ results: [
           ...cityCodes.map((code) => ({ code, ticket_checks: true })),
+          { code: "us-ny-example", name: "Example, NY", ticket_checks: true },
           ...[
             ["us-md-frederick", "Frederick", "frederickmd"],
             ["us-md-prince-georges-county", "Prince George’s County", "princegeorgescountymd"],
@@ -1068,6 +1069,7 @@ try {
   await shot("ticket-monitoring");
   if (!process.env.PWA_URL) {
     const selector = page.locator("cw-settings").getByRole("combobox", { name: "City or county" });
+    await selector.getByRole("option", { name: "Example, NY" }).waitFor({ state: "attached" });
     for (const [code, tenant] of [
       ["us-md-frederick", "frederickmd"],
       ["us-md-prince-georges-county", "princegeorgescountymd"],

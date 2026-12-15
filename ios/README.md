@@ -97,8 +97,8 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   and Conditions. The reader uses bundled copies so both work offline. Acceptance
   dates and document versions are recorded on the account during sign-in.
 - To update the copies from the website source, run `python3 Tools/import_legal.py origin/main`
-  in `ios` after fetching the published release. Review the generated JSON and update
-  the expected versions in `AccountTests`. Current source revision is `b9c0c93`.
+  in `ios` after fetching the published release. Review the generated JSON and verify
+  that both versions match the dates on the corresponding landing pages.
 - **Forgot password?** uses `password-reset/` and `password-reset/confirm/` under the same
   auth URL. Email delivery must be enabled on the server. The eight-digit code expires
   in 15 minutes. After a reset all sessions end and the user signs in again.

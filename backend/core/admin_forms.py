@@ -26,7 +26,7 @@ from .models import (
     Ticket,
     Vehicle,
 )
-from .private import ParkingDisplay, Preferences, VehicleData
+from .private import ParkingDisplay, PlateField, Preferences, VehicleData
 from .providers import nyc_finance
 from .providers.issuers import SOURCE_KEYS
 
@@ -156,7 +156,7 @@ class GarageCarForm(forms.ModelForm):
 
     def clean_plate(self):
         try:
-            return VehicleData().validate_plate(self.cleaned_data["plate"])
+            return PlateField().run_validation(self.cleaned_data["plate"])
         except APIValidationError as exc:
             raise ValidationError(exc.detail) from exc
 

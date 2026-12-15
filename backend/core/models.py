@@ -222,8 +222,18 @@ class Vehicle(Refreshable):
     state = models.CharField(max_length=2)
     license_type = models.CharField(max_length=3, blank=True, default="")
     notifications_enabled = models.BooleanField(default=True)
+    # Remember cities already considered even after a driver stops one subscription.
+    considered_cities = models.JSONField(default=list, editable=False)
+    pending_nyc_type = models.CharField(max_length=3, default="", editable=False)
     source_updated_at = models.DateTimeField(null=True, blank=True)
-    confirmed_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.considered_cities:
+            from .enrollment import monitoring_cities
+
+            self.considered_cities = monitoring_cities()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         # One plate may have multiple city subscriptions and multiple owners.

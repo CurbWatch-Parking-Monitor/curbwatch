@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import plate_limits
+from .enrollment import enrollment_history, garage_checkers, monitoring_cities, registration_error
 from .models import (
     Block,
     City,
@@ -25,15 +26,12 @@ from .models import (
     Vehicle,
 )
 from .providers import (
-    buffalo,
     enabled_checkers,
     montgomery,
     montgomery_portal,
     new_york_city,
     nyc_finance,
-    washington_dc,
 )
-from .providers.ticket_agencies import TICKET_ONLY
 from .public import Coordinates, Timestamp
 
 
@@ -173,23 +171,29 @@ def set_notifications(rows, enabled):
         )
 
 
-def enroll_vehicle(user, plate, state, **fields):
-    rows = registration_rows(user, plate, state)
+def enroll_vehicle(rows, history, **fields):
     return Vehicle.objects.get_or_create(
-        user=user,
-        plate=plate,
-        state=state,
         defaults={
-            "notifications_enabled": lambda: not rows.filter(notifications_enabled=False).exists()
+            **history,
+            "notifications_enabled": lambda: not rows.filter(notifications_enabled=False).exists(),
         },
         **fields,
     )
 
 
+class PlateField(serializers.CharField):
+    def run_validation(self, data=serializers.empty):
+        plate = super().run_validation(data)
+        value = re.sub(r"[\s-]", "", plate.upper())
+        if not re.fullmatch("[A-Z0-9]{1,10}", value):
+            raise serializers.ValidationError("Invalid plate.")
+        return value
+
+
 class VehicleData(serializers.ModelSerializer):
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
     state = serializers.RegexField(r"^[A-Z]{2}$")
-    plate = serializers.CharField(max_length=18)
+    plate = PlateField(max_length=18)
     confirmed = ExplicitConsent(write_only=True)
 
     class Meta:
@@ -214,48 +218,27 @@ class VehicleData(serializers.ModelSerializer):
             "notifications_enabled",
         ]
 
-    def validate_plate(self, plate):
-        value = re.sub(r"[\s-]", "", plate.upper())
-        if not re.fullmatch("[A-Z0-9]{1,10}", value):
-            raise serializers.ValidationError("Invalid plate.")
-        return value
-
     def validate(self, data):
         if not settings.ENABLE_CHECKS or data["city"].pk not in enabled_checkers():
             raise serializers.ValidationError({"city": "Ticket checks unavailable."})
         kind = data.get("license_type", "").upper()
-        if data["city"].pk == new_york_city.CODE:
-            if kind not in nyc_finance.LICENSE_TYPES:
-                raise serializers.ValidationError({"license_type": "Select a license type."})
-            if data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(
-                data["plate"]
-            ):
-                raise serializers.ValidationError(
-                    {"plate": "Check the registration state and plate."}
-                )
-        elif data["city"].pk in (montgomery.CODE, *TICKET_ONLY) and (
-            data["state"] not in montgomery_portal.STATES
-            or not montgomery_portal.valid_plate(data["plate"])
-        ):
-            raise serializers.ValidationError({"plate": "Check the registration state and plate."})
-        elif data["city"].pk == buffalo.CODE and (
-            data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(data["plate"])
-        ):
-            raise serializers.ValidationError({"plate": "Check the registration state and plate."})
-        elif kind:
-            raise serializers.ValidationError(
-                {"license_type": "This city doesn’t use a license type."}
-            )
+        if error := registration_error(data["city"].pk, data["plate"], data["state"], kind):
+            raise serializers.ValidationError(error)
         data["license_type"] = kind
         data.pop("confirmed")
         return data
 
     @transaction.atomic
     def create(self, validated_data):
-        plate_limits.start_registration(
-            validated_data["user"], validated_data["plate"], validated_data["state"]
+        user, plate, state = (
+            validated_data["user"],
+            validated_data["plate"],
+            validated_data["state"],
         )
-        vehicle, created = enroll_vehicle(**validated_data)
+        plate_limits.start_registration(user, plate, state)
+        rows = registration_rows(user, plate, state)
+        history = enrollment_history(rows, city=validated_data["city"].pk)
+        vehicle, created = enroll_vehicle(rows, history, **validated_data)
         if not created:
             raise serializers.ValidationError({"plate": "Already monitored."})
         return vehicle
@@ -419,7 +402,7 @@ class GarageDetail(APIView):
 class GarageRegistration(serializers.Serializer):
     car = CarSnapshot(required=False)
     importing = serializers.BooleanField(default=False)
-    plate = serializers.CharField(max_length=18)
+    plate = PlateField(max_length=18)
     state = serializers.ChoiceField(choices=sorted(nyc_finance.STATES))
     license_type = serializers.CharField(max_length=3, required=False)
     notifications_enabled = serializers.BooleanField(required=False)
@@ -427,7 +410,7 @@ class GarageRegistration(serializers.Serializer):
 
 
 class GarageMonitoring(APIView):
-    """One signed-in save authorizes the named garage cities. Retrying preserves history."""
+    """One signed-in save covers current and future garage cities. Retrying preserves history."""
 
     throttle_scope = "vehicles"
 
@@ -440,31 +423,41 @@ class GarageMonitoring(APIView):
         notifications = fields.pop("notifications_enabled", None)
         snapshot = fields.pop("car", None)
         importing = fields.pop("importing")
-        # Do not silently enroll drivers in future cities outside the save disclosure.
-        supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE, buffalo.CODE}
-        if fields["state"] in montgomery_portal.STATES:
-            supported.add(montgomery.CODE)
-        enabled = supported.intersection(enabled_checkers()) if settings.ENABLE_CHECKS else set()
-        cities = City.objects.filter(pk__in=enabled).order_by("pk").values_list("pk", flat=True)
-        vehicles = []
+        plate, state = fields["plate"], fields["state"]
+        kind = fields.get("license_type", "").upper()
+        cities = monitoring_cities()
+        destinations = {}
         for code in cities:
-            payload = dict(fields, city=code)
-            if code != new_york_city.CODE:
-                payload.pop("license_type", None)
-            entry = VehicleData(data=payload)
-            entry.is_valid(raise_exception=True)
-            if not vehicles:
-                plate_limits.start_registration(
-                    request.user, entry.validated_data["plate"], entry.validated_data["state"]
-                )
-            vehicle, _ = enroll_vehicle(user=request.user, **entry.validated_data)
-            vehicles.append(vehicle)
-        if snapshot is not None and len(vehicles) != len(enabled):
+            if code == montgomery.CODE and state not in montgomery_portal.STATES:
+                continue
+            license_type = kind if code == new_york_city.CODE else ""
+            if error := registration_error(code, plate, state, license_type):
+                raise serializers.ValidationError(error)
+            destinations[code] = license_type
+        if snapshot is not None and len(cities) != len(garage_checkers()):
             raise serializers.ValidationError(
                 {"city": "Some monitoring cities are not ready. Try again."}
             )
-        if not vehicles:
+        if not destinations:
             raise serializers.ValidationError({"city": "Ticket monitoring is unavailable."})
+
+        plate_limits.start_registration(request.user, plate, state)
+        rows = registration_rows(request.user, plate, state)
+        history = enrollment_history(
+            rows, cities=cities, license_type=kind if kind in nyc_finance.LICENSE_TYPES else ""
+        )
+        vehicles = []
+        for code, license_type in destinations.items():
+            vehicle, _ = enroll_vehicle(
+                rows,
+                history,
+                user=request.user,
+                plate=plate,
+                state=state,
+                city_id=code,
+                license_type=license_type,
+            )
+            vehicles.append(vehicle)
         # Keep the old response shape for installed apps. Replaying the save must
         # never replace newer garage metadata or change a registration in place.
         first = vehicles[0]
@@ -506,7 +499,6 @@ class GarageMonitoring(APIView):
                 car.revision += 1
                 car.save()
         if notifications is not None:
-            rows = registration_rows(request.user, vehicles[0].plate, vehicles[0].state)
             set_notifications(rows, notifications)
             for vehicle in vehicles:
                 vehicle.notifications_enabled = notifications
@@ -535,6 +527,7 @@ class VehicleDetail(generics.DestroyAPIView):
     @extend_schema(request=VehicleNotifications, responses={200: VehicleNotifications})
     @transaction.atomic
     def patch(self, request, pk):
+        plate_limits.lock_account(request.user)
         vehicle = self.get_object()
         form = VehicleNotifications(data=request.data)
         form.is_valid(raise_exception=True)

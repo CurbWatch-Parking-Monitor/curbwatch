@@ -312,8 +312,8 @@
       <h3>Monitored vehicles</h3>
       @for (v of vehicles; track v.id) {
         <div>
-          <button class="row" (click)="inspect(v)">
-            {{ names[v.city]?.name }} · {{ v.state }} {{ v.plate }}
+          <button class="row" [disabled]="busy" (click)="inspect(v)">
+            {{ names[v.city]?.name || v.city }} · {{ v.state }} {{ v.plate }}
             {{ v.license_type }}<cw-icon name="right" />
           </button>
           <p class="fine">
@@ -333,7 +333,7 @@
     }
     @if (page === "tickets") { @if (selected; as v) {
     <h2>{{ v.state }} {{ v.plate }}</h2>
-    <p>{{ names[v.city]?.name }}</p>
+    <p>{{ names[v.city]?.name || v.city }}</p>
     @if (v.failures) {
       <p class="fine">Latest check failed. Showing saved history.</p>
     } @else if (!v.last_success) {

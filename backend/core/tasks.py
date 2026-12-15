@@ -19,6 +19,7 @@ from .developer import checks as manual
 from .developer import hooks
 from .developer.models import RequestedCheck
 from .developer.queries import ticket_data
+from .enrollment import extend_monitoring, monitoring_cities
 from .friends import buddy, feed, stats
 from .friends import service as friends
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
@@ -81,6 +82,7 @@ def dispatch(self):
     if settings.SYNC_PUBLIC:
         imports = enqueue_imports(City.objects.filter(pk__in=IMPORTERS, next_check__lte=now))
     if settings.ENABLE_CHECKS:
+        extend_monitoring(monitoring_cities(), now)
         claims = claim_due(
             Vehicle.objects.filter(
                 city_id__in=enabled_checkers(), next_check__lte=now, user__is_active=True

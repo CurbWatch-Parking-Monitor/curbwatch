@@ -6,5 +6,11 @@
 !web/src/**
 !web/scripts/**
 !web/public/**
+!landing/404.html
+!landing/style.css
+!landing/theme.js
+!landing/logo.svg
+!landing/fonts/inter.woff2
+!landing/fonts/Inter.txt
 !ios/CurbWatch/Resources/syracuse-risk.json
 !ios/CurbWatch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png

@@ -36,8 +36,8 @@ import {
   locateTicket,
 } from "./risk.ts";
 import { Store, Stay, CityInfo, message, end, owed } from "./store";
+import { appRoute, Tab } from "./routes";
 
-type Tab = "risk" | "parked" | "vehicles" | "search";
 type Size = "peek" | "summary" | "full";
 const empty: Block[] = [];
 @Component({
@@ -353,11 +353,10 @@ export class App {
   }
   @HostListener("window:hashchange") route() {
     if (!this.city) return;
-    const [name, sub] = location.hash.slice(1).split("/");
-    this.settings = name === "settings" ? sub || "home" : "";
-    if (this.settings) return;
-    if (["vehicles", "parked", "risk", "search"].includes(name) || !name)
-      this.open((name || "risk") as Tab);
+    const route = appRoute(location.hash);
+    if (!route) return;
+    this.settings = route.settings || "";
+    if (route.tab) this.open(route.tab);
   }
   open(t: Tab) {
     if (t === "search" && this.tab !== "search") this.previous = this.tab;

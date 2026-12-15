@@ -8,6 +8,7 @@ backend/**
 !landing/
 landing/**
 !landing/index.html
+!landing/404.html
 !landing/privacy/index.html
 !landing/support/index.html
 !landing/terms/index.html

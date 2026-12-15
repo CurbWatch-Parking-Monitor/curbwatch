@@ -23,11 +23,11 @@ struct AddVehiclePage: View {
         #if DEBUG
         if VehiclesDemo.page != nil { return false }
         #endif
-        return AccountSession.shared.signedIn
+        return true
     }
 
     var body: some View {
-        PanelPage(obstruction: obstruction) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             VehicleSubpageHeader(
                 title: Text("Add a Vehicle"),
                 subtitle: Text("Checked with Syracuse before saving"),
@@ -39,8 +39,14 @@ struct AddVehiclePage: View {
                 fields
                 checkResult
                 buttons
-                if !accountSave {
-                    VehicleFootnote("This vehicle stays on this iPhone. Sign in before saving for automatic ticket monitoring.")
+                if accountSave {
+                    if model.garage.vehicles.count >= VehicleStore.garageLimit {
+                        VehicleFootnote(Text(verbatim: VehicleStoreError.garageFull.message))
+                    } else {
+                        VehicleFootnote("Only check vehicles you own or have permission to manage. You can monitor five plates. Add up to three per hour and five in 24 hours. Re-adding a plate after stopping all checks counts again.")
+                    }
+                } else {
+                    VehicleFootnote("Demo vehicles are temporary.")
                 }
             }
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: draft.check)
@@ -152,7 +158,7 @@ struct AddVehiclePage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if accountSave {
-                Picker("NYC license type", selection: $draft.licenseType) {
+                Picker("License Type", selection: $draft.licenseType) {
                     ForEach(NYCTicketServices.types, id: \.self) { code in
                         Text(code == "PAS" ? "PAS · Passenger" : code == "COM" ? "COM · Commercial" : code).tag(code)
                     }
@@ -241,11 +247,12 @@ struct AddVehiclePage: View {
         VStack(alignment: .leading, spacing: 10) {
             if case .checked = draft.check {
                 if accountSave {
-                    Text("By saving, you confirm you’re authorized to monitor this plate. CurbWatch saves your registration and checks for tickets in Syracuse, Washington, DC and NYC where available. Stop checks in Settings → Ticket monitoring.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    TicketPushControls(showTest: false)
+                    Toggle("Monitoring notifications", isOn: $draft.notificationsEnabled)
+                        .disabled(draft.saving)
+                    if draft.notificationsEnabled { TicketPushControls(showTest: false) }
                     PrimaryButton(title: draft.saving ? "Saving…" : "Save and Monitor", symbol: "checkmark", action: save)
-                        .disabled(!draft.canSave || draft.state == nil || AccountSession.shared.user == nil)
+                        .disabled(!draft.canSave || draft.state == nil || AccountSession.shared.user == nil
+                                  || model.garage.vehicles.count >= VehicleStore.garageLimit)
                     if AccountSession.shared.user == nil {
                         Text("Reconnect to your account to save and monitor this plate.").font(.footnote)
                     }

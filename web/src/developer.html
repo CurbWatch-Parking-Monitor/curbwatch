@@ -118,7 +118,9 @@
   @if (editing) {
     <section class="list">
       <h2>{{ d.key ? "Replace API key" : "Create an API key" }}</h2>
-      <p>Choose what your integration can do. Keep your key private.</p>
+      <p>
+        Choose what the API and MCP agents can access. Keep your key private.
+      </p>
       <fieldset [disabled]="busy">
         @for (scope of d.scopes; track scope) {
           <label class="row"
@@ -194,7 +196,7 @@
       </div>
     </section>
     <details>
-      <summary>Connected agents ({{ d.agents.length }})</summary>
+      <summary>Connected MCP agents ({{ d.agents.length }})</summary>
       <div class="list">
         <p>
           Use this MCP server URL in your agent. Approve access here without

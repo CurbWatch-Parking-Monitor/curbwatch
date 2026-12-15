@@ -7,7 +7,7 @@ import json
 import secrets
 import uuid
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -305,6 +305,45 @@ class Developer(APITestCase):
         self.assertEqual(RequestedCheck.objects.count(), 1)
 
     @patch("core.tasks.time.sleep")
+    def test_scheduled_and_developer_checks_share_a_lookup_but_not_results(self, sleep):
+        job = self.request_check().json()["id"]
+        lease = uuid.uuid4()
+        Vehicle.objects.filter(pk=self.other.pk).update(plate=self.vehicle.plate, lease=lease)
+        # This is already in the other subscriber's history, but new for this API key.
+        provider = Mock(
+            return_value=[self.foreign.details | {"ticket_number": "SECOND", "status": "Due"}]
+        )
+        with patch.dict("core.tasks.CHECKERS", {CODE: provider}):
+            refresh.run("checks", str(self.other.pk), str(lease))
+            refresh.run("developer", str(self.vehicle.pk), job)
+        provider.assert_called_once()
+        result = self.get("checks/" + job + "/")
+        self.assertEqual(result["state"], "succeeded")
+        self.assertEqual(result["new"], 1)
+        self.assertEqual(result["changed"], 0)
+        self.assertEqual(self.get("usage/")["checks"]["used"], 1)
+        self.assertEqual(Ticket.objects.filter(vehicle=self.other).count(), 1)
+        self.assertTrue(Ticket.objects.filter(vehicle=self.vehicle, number="SECOND").exists())
+
+    @patch("core.tasks.time.sleep")
+    def test_api_request_arriving_during_a_shared_lookup(self, sleep):
+        lease = uuid.uuid4()
+        Vehicle.objects.filter(pk=self.other.pk).update(plate=self.vehicle.plate, lease=lease)
+
+        def during_lookup(*args, **kwargs):
+            self.request_check()
+            return []
+
+        provider = Mock(side_effect=during_lookup)
+        with patch.dict("core.tasks.CHECKERS", {CODE: provider}):
+            refresh.run("checks", str(self.other.pk), str(lease))
+            job = RequestedCheck.objects.get()
+            self.assertEqual(job.state, "succeeded")
+            refresh.run("developer", str(self.vehicle.pk), str(job.pk))
+        provider.assert_called_once()
+        self.assertEqual(self.get("usage/")["checks"]["pending"], 0)
+
+    @patch("core.tasks.time.sleep")
     def test_release_on_failure_and_cancel(self, sleep):
         claim = self.request_check().json()["id"]
         with patch.dict("core.tasks.CHECKERS", {CODE: lambda *a, **k: 1 / 0}):
@@ -425,15 +464,30 @@ class Developer(APITestCase):
         self.assertEqual(self.get("usage/")["checks"]["pending"], 0)
         self.assertEqual(self.get("checks/" + job["id"] + "/")["state"], "cancelled")
 
-    def test_unchanged_source_releases_reservation(self):
+    @override_settings(ENABLE_NYC_CHECKS=True)
+    def test_no_charge_for_unchanged_nyc(self):
+        from core.providers import new_york_city as nyc
+
+        publish(nyc.CODE, prepare(nyc.CODE, dict(fixture(), city="New York City, NY")))
+        stamp = timezone.now()
+        Vehicle.objects.filter(pk=self.vehicle.pk).update(city_id=nyc.CODE, source_updated_at=stamp)
         job = self.request_check().json()["id"]
-        checks.finish(job, "unchanged")
+        with patch("core.tasks.nyc_finance.release_time", return_value=stamp):
+            refresh.run("developer", str(self.vehicle.pk), job)
         self.assertEqual(self.get(f"checks/{job}/")["state"], "unchanged")
         self.assertEqual(self.get("usage/")["checks"]["remaining"], 5)
 
-    def test_incomplete_balance(self):
-        self.ticket.details["balance_cents"] = None
-        self.ticket.save()
+    @override_settings(ENABLE_DC_CHECKS=True)
+    @patch("core.tasks.time.sleep")
+    def test_dc_partial_result(self, sleep):
+        from core.providers import washington_dc as dc
+
+        publish(dc.CODE, prepare(dc.CODE, dict(fixture(), city="Washington, DC")))
+        Vehicle.objects.filter(pk=self.vehicle.pk).update(city_id=dc.CODE)
+        job = self.request_check().json()["id"]
+        with patch.dict("core.tasks.CHECKERS", {dc.CODE: lambda *args, **kwargs: []}):
+            refresh.run("developer", str(self.vehicle.pk), job)
+        self.assertEqual(self.get(f"checks/{job}/")["state"], "succeeded")
         info = self.get(self.path + "summary/")
         self.assertFalse(info["complete"])
         self.assertEqual(info["paid"], 0)

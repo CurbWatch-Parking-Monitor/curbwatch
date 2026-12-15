@@ -26,7 +26,7 @@ struct VehicleDetailPage: View {
         let frozen = removed?.vehicle.id == vehicleID ? removed : nil
         if let shown = frozen ?? garage.vehicle(vehicleID).map({ Shown(vehicle: $0, tickets: garage.tickets(for: $0.id)) }) {
             let vehicle = shown.vehicle
-            PanelPage(obstruction: obstruction) {
+            PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
                 VehicleSubpageHeader(
                     title: Text(verbatim: vehicle.displayName),
                     subtitle: vehicle.nickname == nil
@@ -39,6 +39,7 @@ struct VehicleDetailPage: View {
             } content: {
                 content(shown, garage: garage)
             }
+            .disabled(garage.writing)
             .alert(vehicle.nickname == nil ? Text("Give It a Name") : Text("Rename Vehicle"), isPresented: $isRenaming) {
                 TextField("Name", text: $newName)
                     .textInputAutocapitalization(.words)
@@ -54,17 +55,17 @@ struct VehicleDetailPage: View {
                     garage.remove(vehicleID)
                 }
             } message: {
-                Text("Its tickets are deleted from this iPhone. You can add the plate again later.")
+                Text("This removes the garage entry and its history from your account. To stop city checks, use Settings → Ticket monitoring.")
             }
         } else {
             // Removed some other way while this page was open.
-            PanelPage(obstruction: obstruction) {
+            PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
                 VehicleSubpageHeader(title: Text("Vehicle removed"), onBack: { panel.showVehicles(.list) })
             } content: {
                 ContentUnavailableView(
                     "Vehicle removed",
                     systemImage: "licenseplate",
-                    description: Text("This vehicle is no longer saved on this iPhone.")
+                    description: Text("This vehicle is no longer in your garage.")
                 )
                 .padding(.top, 24)
             }
@@ -84,6 +85,14 @@ struct VehicleDetailPage: View {
                 BalanceOwedFact(cents: summary.balanceCents, outstanding: summary.outstandingTicketCount)
                 TotalPaidFact(cents: summary.totalPaidCents)
                 TicketsOnRecordFact(count: summary.ticketCount)
+            }
+            if garage.saveFailed {
+                Text("Couldn’t save your changes. Reload your account in Settings and try again.")
+                    .font(.footnote).foregroundStyle(.red)
+            }
+            if let owner = AccountSession.shared.user?.id, let state = vehicle.state {
+                VehicleNotificationSetting(plate: vehicle.plate, state: state.code)
+                    .id(owner)
             }
             CheckStatusRow(vehicle: vehicle, garage: garage)
             if tickets.isEmpty {
@@ -111,7 +120,7 @@ struct VehicleDetailPage: View {
     /// Actions and appearance for this vehicle.
     private func optionsMenu(_ vehicle: Vehicle, garage: VehicleStore) -> some View {
         Menu {
-            Button {
+            VehicleCheckButton(availableAt: garage.nextCheck(for: vehicle), busy: garage.isBusy) {
                 let id = vehicle.id
                 Task {
                     let outcome = await garage.refresh(id)
@@ -119,10 +128,9 @@ struct VehicleDetailPage: View {
                         ? String(localized: "Already up to date")
                         : RefreshReport(outcomes: [id: outcome]).message)
                 }
-            } label: {
-                Label("Check Now", systemImage: "arrow.clockwise")
+            } label: { title in
+                Label { title } icon: { Image(systemName: "arrow.clockwise") }
             }
-            .disabled(garage.isChecking(vehicle.id))
             Button {
                 newName = vehicle.nickname ?? ""
                 isRenaming = true
@@ -133,6 +141,7 @@ struct VehicleDetailPage: View {
                     Label("Rename…", systemImage: "pencil")
                 }
             }
+            if !garage.accountBacked {
             Picker(selection: stateBinding(vehicle, garage: garage)) {
                 if vehicle.kind == .car {
                     Text("Not set").tag(PlateState?.none)
@@ -144,6 +153,7 @@ struct VehicleDetailPage: View {
                 Label("Plate State", systemImage: "flag")
             }
             .pickerStyle(.menu)
+            }
             Picker(selection: Binding(
                 get: { garage.vehicle(vehicle.id)?.plateTheme ?? .standard },
                 set: { garage.setPlateTheme($0, for: vehicle.id) }
@@ -161,16 +171,9 @@ struct VehicleDetailPage: View {
                 Label("Remove Vehicle…", systemImage: "trash")
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.secondary)
-                .frame(width: 38, height: 38)
-                .background(.fill.tertiary, in: .circle)
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
+            PanelIcon(symbol: "ellipsis")
         }
         .accessibilityLabel(Text("Vehicle options"))
-        .padding(.trailing, -4)
     }
 
     private func stateBinding(_ vehicle: Vehicle, garage: VehicleStore) -> Binding<PlateState?> {
@@ -181,6 +184,84 @@ struct VehicleDetailPage: View {
             // A plate-only record never offers "Not set", so this can't fail; if it did,
             // the picker simply stays on the saved state.
             try? garage.setState(state, for: id)
+        }
+    }
+}
+
+private struct VehicleNotificationSetting: View {
+    let plate: String
+    let state: String
+    @State private var enrollments: [MonitoredVehicle] = []
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let vehicle = enrollments.first {
+                MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $enrollments)
+            } else if let failure {
+                Text(failure).font(.footnote).foregroundStyle(.red)
+                Button("Retry") { Task { await load() } }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        #if DEBUG
+        if VehiclesDemo.page != nil { return }
+        #endif
+        failure = nil
+        do {
+            let vehicles = try await AccountSession.shared.monitoredVehicles()
+            guard !Task.isCancelled else { return }
+            enrollments = vehicles.filter { $0.plate == plate && $0.state == state }
+        } catch {
+            if !Task.isCancelled {
+                failure = String(localized: "Couldn’t load monitoring notifications.")
+            }
+        }
+    }
+}
+
+struct MonitoringNotificationsToggle: View {
+    let vehicle: MonitoredVehicle
+    @Binding var vehicles: [MonitoredVehicle]
+    @State private var saving = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Monitoring notifications", isOn: Binding(
+                get: { vehicle.notifications_enabled ?? true }, set: save
+            ))
+            .disabled(saving)
+            if failed {
+                Text("Couldn’t save monitoring notifications. Try again.")
+                    .font(.footnote).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func save(_ enabled: Bool) {
+        guard !saving else { return }
+        let previous = vehicle.notifications_enabled ?? true
+        saving = true
+        failed = false
+        update(enabled)
+        Task {
+            defer { saving = false }
+            do {
+                try await AccountSession.shared.setMonitoringNotifications(enabled, for: vehicle.id)
+            } catch {
+                update(previous)
+                failed = true
+            }
+        }
+    }
+
+    private func update(_ enabled: Bool) {
+        for index in vehicles.indices where vehicles[index].registration == vehicle.registration {
+            vehicles[index].notifications_enabled = enabled
         }
     }
 }

@@ -46,24 +46,20 @@ import Testing
 }
 
 @Suite struct AccountParkingTests {
-    @MainActor @Test func optInAndAccountIsolation() throws {
-        let history = try ParkingHistory(inMemory: true)
-        let stay = ParkingSession(blockID: 1, start: .now, hours: 1, latitude: 43, longitude: -76)
-        try history.start(stay)
-        #expect(try history.pending(for: 1) == nil)
-        try history.start(stay, city: "us-ny-syracuse", owner: 1)
-        #expect(try history.pending(for: 2) == nil)
-        let initial = try history.pending(for: 1)
-        let record = try #require(initial)
-        let before = try ParkingUpload.encode(record)
-        try history.markUploaded(record)
-        #expect(try history.pending(for: 1) == nil)
-        try history.update(hours: 2)
-        let updated = try history.pending(for: 1)
-        let extended = try #require(updated)
-        let after = try ParkingUpload.encode(extended)
-        #expect(before != after)
-        #expect(extended.id == record.id)
-        #expect(try history.records().count == 2)
+    @MainActor @Test func onlyOwnerCanConfirmAStay() async throws {
+        let session = ParkingSession(blockID: 1, start: .now, hours: 1, latitude: 43, longitude: -76)
+        let stay = AccountStay(session, city: "us-ny-syracuse")
+        let account = AccountParking(owner: 1)
+        account.enqueue(stay)
+        await #expect(throws: CancellationError.self) {
+            try await account.flush(signedIn: { 2 }) { _ in
+                Issue.record("Wrong account attempted to save the stay")
+                return stay
+            }
+        }
+        #expect(account.current == nil)
+        try await account.flush(signedIn: { 1 }) { $0 }
+        #expect(account.current?.client_id == stay.client_id)
+        #expect(account.pending == nil)
     }
 }

@@ -78,19 +78,18 @@
         </div>
       }
       @if (store.cars.length) {
-        <button class="soft" [disabled]="busy" (click)="refresh()">
-          {{ busy ? "Checking…" : "Check Now" }}
-        </button>
+        <button
+          cwCheckNow
+          class="soft"
+          [busy]="busy"
+          [availableAt]="nextGarageCheck"
+          (click)="refresh()"
+        ></button>
       }
     }
     <button class="row" (click)="configure.emit('monitor')">
       Ticket monitoring <cw-icon name="right" />
     </button>
-    @for (link of services; track link.url) {
-      <a [href]="link.url" target="_blank" rel="noreferrer"
-        >{{ link.label }} ↗</a
-      >
-    }
   } @else if (page === "add") {
     <div [hidden]="!scanning">
       <video #video muted playsinline></video>
@@ -122,7 +121,7 @@
     <label
       >Plate number<input
         [(ngModel)]="plate"
-        (ngModelChange)="confirmed = false; emptyPlate = ''"
+        (ngModelChange)="emptyPlate = ''"
         maxlength="14"
         autocapitalize="characters"
         placeholder="Enter plate"
@@ -139,17 +138,27 @@
       Paid totals include charges on tickets marked paid in full. Last checked
       {{ c.success | date: "medium" }}.
     </p>
-    <button class="soft" [disabled]="busy" (click)="refresh(false, c)">
-      {{ busy ? "Checking…" : "Check Now" }}
-    </button>
+    <button
+      cwCheckNow
+      class="soft"
+      [busy]="busy"
+      [availableAt]="nextCheck(c)"
+      (click)="refresh(false, c)"
+    ></button>
+    <cw-vehicle-notifications [registration]="justEnrolled ?? c" />
     @for (t of c.tickets; track t.ticket_number) {
-      <button class="row" (click)="ticket = t; page = 'ticket'; expand.emit()">
-        <span
-          >{{ t.description
-          }}<small
-            >{{ t.issued_at | date: "medium" }} · {{ t.status }}</small
-          ></span
-        ><strong>{{ money(t.balance_cents) }}</strong>
+      <button
+        class="row ticket-row"
+        (click)="ticket = t; page = 'ticket'; expand.emit()"
+      >
+        <span>
+          {{ t.description }}
+          <small>{{ t.issued_at | date: "medium" }}</small>
+        </span>
+        <span class="ticket-amount">
+          <cw-ticket-status [ticket]="t" />
+          <strong>{{ money(t.balance_cents) }}</strong>
+        </span>
       </button>
     } @empty {
       <p>No tickets on record.</p>
@@ -168,7 +177,7 @@
     >
     @if (page === "add") {
       <label
-        >NYC license type
+        >License Type
         <select [(ngModel)]="license" [disabled]="busy">
           @for (type of types; track type) {
             <option [value]="type">
@@ -183,23 +192,26 @@
           }
         </select>
       </label>
+      <label class="row">
+        Monitoring notifications
+        <input
+          type="checkbox"
+          role="switch"
+          [(ngModel)]="notificationsEnabled"
+          [disabled]="busy"
+        />
+      </label>
       <p class="fine">
-        Saving starts account monitoring in Syracuse, Washington, DC and New
-        York City where available. Check that the license type matches your
-        registration. Manage checks in Settings → Ticket monitoring.
+        Only check vehicles you own or have permission to manage. You can save
+        five vehicles and monitor five plates. Add up to three per hour and
+        five in 24 hours. Re-adding a plate after stopping all checks counts again.
       </p>
-      <label class="agree"
-        ><input type="checkbox" [(ngModel)]="confirmed" [disabled]="busy" />I’m
-        authorized to monitor this plate. CurbWatch sends the plate to Syracuse
-        when I add it, refresh or open Vehicles after an hour. Syracuse matches
-        by plate alone.</label
-      >
       @if (emptyPlate) {
         <p>No tickets found. Confirm that {{ emptyPlate }} is correct.</p>
       }
       <button
         class="primary"
-        [disabled]="!confirmed || busy || scanning"
+        [disabled]="!plate.trim() || busy || scanning"
         (click)="add()"
       >
         {{
@@ -221,10 +233,12 @@
   }
   @if (page === "ticket" && ticket; as t) {
     <h2>{{ t.description }}</h2>
-    <p>
-      {{ t.issued_at ? (t.issued_at | date: "medium") : "Time unavailable" }} ·
-      {{ t.status }}
-    </p>
+    <div class="ticket-meta">
+      <p>
+        {{ t.issued_at ? (t.issued_at | date: "medium") : "Time unavailable" }}
+      </p>
+      <cw-ticket-status [ticket]="t" [full]="true" />
+    </div>
     <p>{{ t.location_name }}</p>
     @if (canPlace) {
       <button class="soft" (click)="place.emit(t.location_name!)">

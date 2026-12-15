@@ -5,9 +5,11 @@ from django.http import JsonResponse
 from django.urls import include, path
 from django.views.generic import TemplateView
 
-from core import accounts, devices, nearby, private, public, recovery, site, staff_docs
+from core import accounts, contact, devices, nearby, private, public, recovery, site, staff_docs
 from core.developer.operations import OPS
 from core.developer.profile import Profile as DeveloperProfile
+
+handler404 = site.page_not_found
 
 
 def health(request):
@@ -35,11 +37,12 @@ api = [
     path("cities/<slug:code>/nearest/", public.Nearest.as_view()),
     path("cities/<slug:code>/blocks/<slug:key>/activity/", public.Activity.as_view()),
     path("parking/", private.Stays.as_view()),
+    path("lookup/", private.Lookup.as_view()),
     path("vehicles/", private.Vehicles.as_view()),
     path("account-data/", private.AccountData.as_view()),
     path("garage-cars/<uuid:pk>/", private.GarageDetail.as_view()),
     path("vehicles/garage/", private.GarageMonitoring.as_view()),
-    path("vehicles/<uuid:pk>/", private.StopMonitoring.as_view()),
+    path("vehicles/<uuid:pk>/", private.VehicleDetail.as_view()),
     path("tickets/", private.Tickets.as_view()),
     path("notifications/", private.Notifications.as_view()),
     path("notifications/<int:pk>/read/", private.ReadNotification.as_view()),
@@ -62,6 +65,7 @@ urlpatterns = [
     ),
     path("app/login/", site.open_app, {"mode": "login"}),
     path("app/signup/", site.open_app, {"mode": "signup"}),
+    path("contact/submit/", contact.submit, name="contact-submit"),
     path("site-config.json", site.browser_config),
     path("web-config.json", site.browser_config, {"web": True}),
     path("admin/api-docs/", include(staff_docs)),

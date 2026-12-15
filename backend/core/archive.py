@@ -1,41 +1,97 @@
-"""Reconcile full municipal feeds, then publish a rolling window from PostgreSQL."""
+"""Incremental public ticket archive and rolling 52-week activity maps."""
 
+import gzip
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from tempfile import TemporaryFile
 
-from django.db import connection, transaction
-from django.db.models import Max, Min
+from django.conf import settings
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Count, Max, Min, Q
+from django.db.models.functions import TruncMonth
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from .models import Block, City, PublicViolation
+from . import leaderboards
+from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
-from .providers import IMPORTERS, new_york_city, washington_dc
+from .providers import IMPORTERS, dc_source, new_york_city, nyc_source, syracuse, washington_dc
+from .providers.issuers import identifier, officer_fields, ticket_details
+from .providers.rollups import Activity
+from .public_imports import DAY, dc_download, nyc_download, syracuse_download
 from .schedule import next_night
 from .snapshots import prepare, publish
 
 
-def merge_feed(city, provider, stream):
-    # COPY keeps memory bounded. A repeated ticket number fails the staging PK
-    # before any active record changes. ArcGIS ObjectId may change on re-export.
+def scoped(ranges, undated):
+    if ranges is None:
+        return "TRUE", []
+    clauses = ["saved.issued_on IS NULL"] if undated else []
+    args = []
+    for start, end in ranges:
+        clauses.append("saved.issued_on BETWEEN %s AND %s")
+        args.extend((start, end))
+    return "(" + " OR ".join(clauses or ["FALSE"]) + ")", args
+
+
+def merge_feed(city, provider, stream, *, ranges=None, undated=False):
+    """Reconcile only authoritative ranges. Preserve IDs across date corrections."""
     with connection.cursor() as cursor:
         cursor.execute("""
             CREATE TEMP TABLE incoming (
-                number text PRIMARY KEY, issued_on date, status text, feature jsonb NOT NULL
+                number text PRIMARY KEY, issued_on date, status text, feature jsonb NOT NULL,
+                badge_number text, officer_id text
             ) ON COMMIT DROP
         """)
-        with connection.wrap_database_errors, cursor.copy("COPY incoming FROM STDIN") as copy:
-            for line in stream:
-                feature = json.loads(line)
-                number, day, status = provider.identify(feature)
-                if not isinstance(number, str) or not number.strip():
-                    raise ValueError("Missing source ticket number")
-                copy.write_row((number, day, status, Jsonb(feature)))
+        try:
+            with connection.wrap_database_errors, cursor.copy("COPY incoming FROM STDIN") as copy:
+                for line in stream:
+                    feature = json.loads(line)
+                    number, day, status = provider.identify(feature)
+                    if not isinstance(number, str) or not number.strip():
+                        raise ValueError("Missing source ticket number")
+                    if provider is new_york_city:
+                        # Keep the ten-field map record compatible with earlier imports.
+                        badge = None
+                        officer = None
+                        if len(feature) == nyc_source.ISSUE_WIDTH:
+                            officer = identifier(feature.pop())
+                        elif len(feature) != nyc_source.ISSUE_WIDTH - 1:
+                            raise ValueError("Unexpected NYC issue columns")
+                    else:
+                        fields = officer_fields(feature["attributes"])
+                        badge, officer = fields.get("badge_number"), fields.get("officer_id")
+                        if fields:
+                            feature["attributes"] = ticket_details(feature["attributes"])
+                    copy.write_row((number, day, status, Jsonb(feature), badge, officer))
+        except IntegrityError as exc:
+            if provider in (washington_dc, new_york_city):
+                raise ValueError("Duplicate ticket in municipal download") from exc
+            raise
         cursor.execute("ANALYZE incoming")
         prepare_months(cursor)
-        # The city row lock serializes syncs. The registry's unique key spans
-        # every partition, even when a corrected issue date crosses a month.
+        where, args = scoped(ranges, undated)
+        cursor.execute(f"SELECT 1 FROM incoming saved WHERE ({where}) IS NOT TRUE LIMIT 1", args)
+        if cursor.fetchone():
+            raise ValueError("Ticket outside requested range")
+        cursor.execute(
+            """
+            SELECT DISTINCT nullif(k.route, '-infinity'::date)
+            FROM incoming i JOIN core_violationkey k ON k.city_id=%s AND k.ticket_number=i.number
+            WHERE k.route <> coalesce(i.issued_on, '-infinity'::date)
+        """,
+            [city.pk],
+        )
+        moved = [row[0] for row in cursor]
+        # Retiring missing tickets is safe only where the entire source was read.
+        cursor.execute(
+            f"""
+            UPDATE core_publicviolation saved SET in_feed=false, updated_at=now()
+            WHERE saved.city_id=%s AND saved.in_feed AND {where}
+              AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.number=saved.ticket_number)
+        """,
+            [city.pk, *args],
+        )
         cursor.execute(
             """
             INSERT INTO core_violationkey AS k (city_id, ticket_number, route)
@@ -45,118 +101,286 @@ def merge_feed(city, provider, stream):
         """,
             [city.pk],
         )
+        match = where
+        if moved:
+            match = f"({where} OR saved.issued_on = ANY(%s) OR saved.issued_on IS NULL)"
+            args = [*args, [d for d in moved if d is not None]]
         cursor.execute(
-            """
+            f"""
             MERGE INTO core_publicviolation AS saved
             USING (
                 SELECT k.id, k.city_id, i.* FROM incoming i
                 JOIN core_violationkey k ON k.ticket_number=i.number AND k.city_id=%s
-            ) AS src ON saved.id=src.id AND saved.city_id=%s
+            ) AS src ON saved.id=src.id AND saved.city_id=%s AND {match}
             WHEN MATCHED AND (NOT saved.in_feed OR saved.feature IS DISTINCT FROM src.feature
+                OR (src.badge_number IS NOT NULL AND saved.badge_number IS DISTINCT FROM src.badge_number)
+                OR (src.officer_id IS NOT NULL AND saved.officer_id IS DISTINCT FROM src.officer_id)
                 OR saved.issued_on IS DISTINCT FROM src.issued_on OR saved.status IS DISTINCT FROM src.status)
                 THEN UPDATE SET issued_on=src.issued_on,status=src.status,feature=src.feature,
+                    badge_number=coalesce(src.badge_number,saved.badge_number),
+                    officer_id=coalesce(src.officer_id,saved.officer_id),
                     in_feed=true,updated_at=now()
             WHEN NOT MATCHED BY TARGET THEN
-                INSERT (id,city_id,ticket_number,issued_on,status,feature,in_feed,first_seen,updated_at)
-                VALUES (src.id,src.city_id,src.number,src.issued_on,src.status,src.feature,true,now(),now())
-            WHEN NOT MATCHED BY SOURCE AND saved.city_id=%s AND saved.in_feed THEN
-                UPDATE SET in_feed=false,updated_at=now()
+                INSERT (id,city_id,ticket_number,issued_on,status,feature,badge_number,officer_id,
+                        in_feed,first_seen,updated_at)
+                VALUES (src.id,src.city_id,src.number,src.issued_on,src.status,src.feature,
+                        src.badge_number,src.officer_id,true,now(),now())
         """,
-            [city.pk, city.pk, city.pk],
+            [city.pk, city.pk, *args],
         )
         cursor.execute("DROP TABLE incoming")
+        leaderboards.refresh_days(city.pk, provider, match, args)
+        return moved
 
 
-def rebuild(city, provider, streets):
+def history(city, batch, moved):
+    """Recount touched partitions only, including the old side of a moved ticket."""
+    stats = city.archive_state.get("stats", {}).copy()
     archive = PublicViolation.objects.filter(city=city)
-    active = archive.filter(in_feed=True)
-    bounds = active.aggregate(first=Min("issued_on"), last=Max("issued_on"))
-    first, last = bounds["first"], bounds["last"]
-    duration = timedelta(weeks=provider.WEEKS)
-    if not first or last - first < duration:
-        raise ValueError("Source does not span the required history")
-    # The newest day can still be partial. Preserve it in the archive.
-    start, end = last - duration, last - timedelta(days=1)
-    window = active.filter(issued_on__range=(start, end))
-    features = (
-        window.order_by("ticket_number").values_list("feature", flat=True).iterator(chunk_size=2000)
+    if stats and batch.ranges is not None:
+        changed = Q(pk__in=[])
+        for first, last in batch.ranges:
+            changed |= Q(issued_on__range=(first.replace(day=1), dc_source.month_end(last)))
+        for day in moved:
+            if day:
+                changed |= Q(issued_on__range=(day.replace(day=1), dc_source.month_end(day)))
+        if batch.undated or None in moved:
+            changed |= Q(issued_on=None)
+        archive = archive.filter(changed)
+        for key in list(stats):
+            if key == "undated":
+                if batch.undated or None in moved:
+                    del stats[key]
+            elif affected(
+                date.fromisoformat(key), dc_source.month_end(date.fromisoformat(key)), batch, moved
+            ):
+                del stats[key]
+    else:
+        stats.clear()
+    active = Q(in_feed=True)
+    for row in archive.values(month=TruncMonth("issued_on")).annotate(
+        retained=Count("*"),
+        published=Count("id", filter=active),
+        first=Min("issued_on", filter=active),
+        last=Max("issued_on", filter=active),
+    ):
+        stats[str(row["month"] or "undated")] = [
+            row["retained"],
+            row["published"],
+            row["first"] and str(row["first"]),
+            row["last"] and str(row["last"]),
+        ]
+    batch.state["stats"] = stats
+    return dict(
+        retained=sum(v[0] for v in stats.values()),
+        published=sum(v[1] for v in stats.values()),
+        first_issued=min((v[2] for v in stats.values() if v[2]), default=None),
+        last_issued=max((v[3] for v in stats.values() if v[3]), default=None),
+        outcomes="all",
     )
-    values, blocks = prepare(city.pk, provider.build(streets, features, start, end))
-    window_count = window.count()
+
+
+def affected(start, end, batch, moved):
+    return (
+        batch.ranges is None
+        or any(a <= end and b >= start for a, b in batch.ranges)
+        or any(day and start <= day <= end for day in moved)
+    )
+
+
+def summarize(city, provider, batch, start, end, moved):
+    """Resolve only changed or newly clipped months against the street network."""
+    slices = ActivitySlice.objects.filter(city=city)
+    if city.archive_state.get("network") != batch.state.get("network"):
+        slices.delete()
+    else:
+        for pk, first, last in slices.values_list("pk", "start", "end"):
+            if first < start or last > end or affected(first, last, batch, moved):
+                slices.filter(pk=pk).delete()
+    if batch.streets is None:
+        return
+    network = syracuse.index(batch.streets) if provider is syracuse else batch.streets
+    totals = Activity(end)
+    first = start
+    while first <= end:
+        last = min(dc_source.month_end(first), end)
+        if batch.pending and not affected(first, last, batch, moved):
+            first = last + DAY
+            continue
+        cached = slices.filter(start=first, end=last).first()
+        if cached is None:
+            features = (
+                PublicViolation.objects.filter(
+                    city=city, in_feed=True, issued_on__range=(first, last)
+                )
+                .values_list("feature", flat=True)
+                .iterator(chunk_size=2000)
+            )
+            partial = provider.summarize(network, features, first, last)
+            cached, _ = ActivitySlice.objects.update_or_create(
+                city=city, start=first, defaults={"end": last, "totals": partial.encode()}
+            )
+        if not batch.pending:
+            totals.include(cached.totals)
+        first = last + DAY
+    return totals
+
+
+def rebuild(city, provider, batch, moved, counts):
+    end = batch.end
+    if provider is syracuse:
+        if not counts["last_issued"]:
+            raise ValueError("Missing Syracuse issue dates")
+        latest = date.fromisoformat(counts["last_issued"])
+        batch.state["through"] = str(latest)
+        end = latest - DAY
+        if latest - date.fromisoformat(counts["first_issued"]) < timedelta(weeks=52):
+            raise ValueError("Source does not span the required history")
+    start = end - timedelta(days=363)
+    if (
+        city.coverage_end == end
+        and city.coverage_start == start
+        and city.archive_state.get("network") == batch.state["network"]
+        and "history" in city.summary
+        and not city.archive_state.get("pending")
+        and not affected(start, end, batch, moved)
+    ):
+        # Historical corrections outside the map need no geometry or block writes.
+        summary = city.summary
+        summary["history"].update(counts)
+        city.save(update_fields=["summary"])
+        return summary
+    totals = summarize(city, provider, batch, start, end, moved)
+    if provider is new_york_city:
+        snapshot, report = provider.build(batch.streets, totals, start, end)
+        provider.validate_release(report)
+        report.update(blocks=len(batch.streets.blocks), coverage_end=str(end))
+        if "counts" in batch.state:
+            report["rows"] = sum(
+                n
+                for days in batch.state["counts"].values()
+                for day, n in days.items()
+                if str(start) <= day <= str(end)
+            )
+            report["methods"]["excluded_code"] = report["rows"] - report["eligible"]
+    elif provider is washington_dc:
+        report = {}
+        snapshot = provider.build(batch.streets, totals, start, end, report)
+        if report["mapped"] < totals.rows * 0.70 or len(report["quadrants"]) != 4:
+            raise ValueError("DC placement coverage below publication threshold")
+    else:
+        snapshot = provider.build(batch.streets, totals, start, end)
+    values, blocks = prepare(city.pk, snapshot)
     summary = values["summary"]
-    summary["history"] = {
-        "retained": archive.count(),
-        "published": active.count(),
-        "first_issued": first.isoformat(),
-        "last_issued": last.isoformat(),
-        "window_total": window_count,
-        "window_unmapped": window_count - summary["tickets"],
-        "outcomes": "all",
-    }
+    if provider is new_york_city:
+        summary["placement"] = report
+    summary["history"] = counts | dict(
+        window_total=totals.rows, window_unmapped=totals.rows - summary["tickets"]
+    )
     publish(city.pk, (values, blocks))
     return summary
 
 
-def synchronize(code, claim=None):
+def synchronize(code, claim=None, *, full=False, since=None):
+    """Manual loads finish all batches. Workers yield a long backfill between months."""
+    while True:
+        result = sync_batch(code, claim, full, since)
+        if not result or not result.get("pending") or claim:
+            return result
+
+
+def sync_batch(code, claim, full, since):
     provider = IMPORTERS[code]
     current = City.objects.defer("snapshot").filter(pk=code).first()
-    revision = current.revision if current else None
-    # Finish network I/O, including the last consistency check, before locking.
+    if claim and (not current or str(current.lease) != claim):
+        return None
+    # An upgraded installation may have years of tickets but no daily summaries.
+    # Finish one month per worker lease, without downloading the archive again.
+    if current and (missing := leaderboards.missing_months(current)):
+        with transaction.atomic():
+            city = City.objects.select_for_update().defer("snapshot").get(pk=code)
+            if claim and str(city.lease) != claim:
+                return None
+            if city.archive_state != current.archive_state:
+                raise ValueError("Archive changed during leaderboard backfill, retry")
+            leaderboards.refresh_month(code, provider, missing[0])
+            if missing[0] in leaderboards.missing_months(city):
+                raise ValueError("Daily counts disagree with the municipal archive")
+            if len(missing) == 1 and not city.archive_state.get("pending"):
+                leaderboards.publish_leaderboards(code, provider)
+            City.objects.filter(pk=code).update(lease=None, next_check=timezone.now(), failures=0)
+            return {"pending": True}
+    if provider is new_york_city:
+        batch = nyc_download(current, full, since)
+    elif provider is washington_dc:
+        batch = dc_download(current, full, since)
+    else:
+        batch = syracuse_download(current, full)
+
+    # Finish and verify the municipal download before taking a city lock.
     with TemporaryFile(mode="w+t", encoding="utf-8") as stream:
-        if provider is new_york_city:
-            # NYC publishes an aggregate from complete, overlapping fiscal files.
-            # A rolling slice must never retire records through merge_feed.
-            release = provider.stage(current.generated_at)
-            if release is not None:
-                snapshot, report = release
-                prepared = prepare(code, snapshot)
-                prepared[0]["summary"]["placement"] = report
-        elif provider is washington_dc:
-            # Reconcile every previously imported month, even outside the map.
-            first = PublicViolation.objects.filter(city_id=code).aggregate(day=Min("issued_on"))[
-                "day"
-            ]
-            snapshot, report = provider.stage(stream, first)
-            prepared = prepare(code, snapshot)
-        else:
-            streets = provider.fetch_streets()
-            for feature in provider.fetch_tickets():
+        if batch:
+            for feature in batch.rows:
                 stream.write(json.dumps(feature, allow_nan=False, separators=(",", ":")) + "\n")
-        stream.seek(0)
+            stream.seek(0)
         with transaction.atomic():
             city = City.objects.select_for_update().defer("snapshot").filter(pk=code).first()
             if claim and (not city or str(city.lease) != claim):
                 return None
-            if (city.revision if city else None) != revision:
+            if city and (
+                not current
+                or city.revision != current.revision
+                or city.archive_state != current.archive_state
+            ):
                 raise ValueError("City changed during download, retry")
-            if provider is new_york_city:
-                summary = city.summary
-                if release is not None:
-                    publish(code, prepared)
-                    summary = prepared[0]["summary"]
-            elif provider is washington_dc:
-                # First install and replacements are atomic with the archive merge.
-                if city is None:
-                    city = City.objects.create(code=code, **prepared[0])
-                    Block.objects.bulk_create(prepared[1], batch_size=300)
+            if not city:
+                if current or provider is not washington_dc:
+                    raise ValueError("Initialize city before importing")
+                # DC also supports a standalone first installation.
+                if batch.pending:
+                    path = settings.BASE_DIR / "seeds" / "washington-dc.json.gz"
+                    with gzip.open(path, "rb") as seed:
+                        publish(code, prepare(code, json.load(seed)))
+                    city = City.objects.defer("snapshot").get(pk=code)
                 else:
-                    publish(code, prepared)
-                merge_feed(city, provider, stream)
-                summary = prepared[0]["summary"]
-                summary["history"] = dict(
-                    report["history"], retained=PublicViolation.objects.filter(city=city).count()
-                )
-                City.objects.filter(pk=code).update(summary=summary)
-            else:
-                merge_feed(city, provider, stream)
-                summary = rebuild(city, provider, streets)
+                    snapshot = provider.build(
+                        batch.streets, map(json.loads, stream), batch.end - 363 * DAY, batch.end
+                    )
+                    values, _ = prepare(code, snapshot)
+                    values["revision"] = ""
+                    city = City.objects.create(code=code, **values)
+                    stream.seek(0)
+            summary = city.summary
+            if batch:
+                moved = []
+                if batch.ranges != []:
+                    moved = merge_feed(
+                        city, provider, stream, ranges=batch.ranges, undated=batch.undated
+                    )
+                counts = history(city, batch, moved)
+                if batch.pending:
+                    # Resolve this month now. The final batch only combines
+                    # completed summaries and validates the finished map.
+                    if batch.end is not None:
+                        summarize(city, provider, batch, batch.end - 363 * DAY, batch.end, moved)
+                    City.objects.filter(pk=code).update(
+                        archive_state=batch.state, lease=None, failures=0, next_check=timezone.now()
+                    )
+                    return {"pending": True, "history": counts}
+                if batch.streets is not None:
+                    summary = rebuild(city, provider, batch, moved, counts)
+                elif "history" in summary:
+                    summary["history"].update(counts)
+                    city.save(update_fields=["summary"])
+                batch.state["published"] = True
+                city.archive_state = batch.state
+                leaderboards.publish_leaderboards(code, provider)
             now = timezone.now()
             City.objects.filter(pk=code).update(
+                archive_state=city.archive_state,
                 lease=None,
                 failures=0,
                 last_success=now,
-                next_check=next_night(
-                    now, City.objects.values_list("timezone", flat=True).get(pk=code)
-                ),
+                next_check=next_night(now, city.timezone),
             )
             return summary

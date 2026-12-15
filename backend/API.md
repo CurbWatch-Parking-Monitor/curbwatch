@@ -10,7 +10,7 @@ The Angular client uses the separate same-origin `/api/v1/web/` namespace. The n
 * Prefix the account routes below with `web/`. Login and signup set a host-only, Secure, HttpOnly, SameSite=Lax `__Host-curbwatch` cookie and return only `user` and `expires_at`. Logout revokes that browser session. Browser endpoints reject authorization headers and return private, non-cacheable responses.
 * Prefix parking, vehicles, tickets and notifications with `web/` and include `X-CurbWatch-Owner` with the current user ID to catch cross-tab sign-in changes. Parking writes also require a matching numeric `owner` field alongside consent. Filter a vehicle’s ticket history with `GET web/tickets/?vehicle=<uuid>`. The app uses `GET web/cities/` and `POST web/streets/nearby/` with the same payloads as the public native endpoints.
 * `POST web/streets/viewport/` returns all blocks in one city that intersect a map rectangle. Send `code`, `west`, `south`, `east` and `north` in the JSON body. Round the coordinates outward to three decimal places and split larger views into rectangles spanning at most 0.08 degrees on each axis. The response has the nearby format. Merge blocks by key within a single city revision. Empty rectangles return a null snapshot.
-* `POST web/lookup/` accepts a confirmed Syracuse plate with `confirmed: true` and returns `tickets`. This check creates no account records. The server limits requests per account and holds a keyed plate digest for one minute to prevent duplicate checks.
+* `POST web/lookup/` (browser) or `POST lookup/` (iPhone) accepts a confirmed Syracuse plate with `confirmed: true` and returns `tickets`. This check creates no account records. The server limits requests per account and limits each plate to one attempt every two minutes across both clients, including failed checks. A 429 response includes Retry-After.
 * `PUT web/push/` takes a browser PushSubscription JSON object for ticket alerts. `DELETE web/push/` disables ticket push for that session. The existing device endpoints continue to handle native platforms.
 * `PUT web/reminders/` replaces the parking schedule for this browser subscription. Send `subscription` and an `events` object mapping `rise`, `ending` or `ended` to future ISO timestamps with offsets within 25 hours. An empty object cancels the schedule. The worker discards stale reminders.
 
@@ -110,7 +110,7 @@ A chance of 0.25 means at least one ticket occurred on that block during the win
 
 ## Saved parking
 
-**POST parking/** saves a stay for the signed-in account only after explicit consent. Show what is being saved and how long it is retained before enabling upload. The client generates one UUID per stay. block_key is optional. location_source is gps, blockCenter or unknown.
+**POST parking/** saves a stay for the signed-in account. Explain what is saved and how long it is retained before the driver taps **I Parked Here**. This action saves to the account automatically. Send `consent: true` with that save and subsequent updates. The client generates one UUID per stay and reuses it for retries. block_key is optional. location_source is gps, blockCenter or unknown.
 
 ~~~json
 {
@@ -129,7 +129,13 @@ The initial write returns 201. Retry the same body for 200. Submit extend=true w
 
 ## Optional vehicle monitoring
 
-**POST vehicles/garage/** and **POST web/vehicles/garage/** handle signed-in garage saves. Submit `{"plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` after the driver confirms the combined save and recurring checks. The server enrolls the plate in every enabled, installed city among Syracuse, Washington, DC and NYC. Only NYC uses the license type. Responses contain a list of the resulting subscriptions. The request is atomic and repeatable. It preserves existing ticket history and check times. Validation failures create no subscriptions. The native app can still save locally as a guest. Existing local entries are never uploaded automatically.
+Both clients share an account limit of five active registrations, three additions in any hour and five in any 24 hours. A normalized plate and state count once across cities and license types. Only the first city starts a registration. Only deleting the final monitor for that registration frees a spot. Re-enrollment counts as a new addition. Validation failures and retries of an active registration do not spend another addition. The separate request throttle of 10 enrollment requests per hour still covers retries.
+
+For both garage and single-city enrollment, HTTP 409 with `code=plate_capacity` means the account is full. HTTP 429 with `code=plate_add_limit` includes `Retry-After` in seconds. Display the `detail` string and keep the draft. Users can still stop monitoring at either limit. The account garage separately holds five cars. A full garage returns HTTP 409 with `code=garage_capacity`. Removing a garage vehicle leaves account monitoring unchanged.
+
+One-off checks of unmonitored plates contribute to account abuse counters for 24 hours, separately from the two-minute duplicate request cooldown. Counters contain account-specific keyed digests and no ticket data.
+
+**POST vehicles/garage/** and **POST web/vehicles/garage/** handle signed-in garage saves. Submit `{"plate":"00TEST","state":"NY","license_type":"PAS","confirmed":true}` after the driver confirms the combined save and recurring checks. The server enrolls the plate in every enabled, installed city among Syracuse, Washington, DC and NYC. Only NYC uses the license type. Responses contain a list of the resulting subscriptions. The request is atomic and repeatable. It preserves existing ticket history and check times. Validation failures create no subscriptions. Adding a vehicle and checking tickets both require a CurbWatch account. Existing local entries are never uploaded automatically.
 
 All three bundled cities default to `ticket_checks=true`. Only offer monitoring when the city's ticket_checks is true. A user must authorize recurring lookups. Syracuse sends the plate alone to the municipal portal. State is a local label. Review the portal's results for plate collisions before relying on them.
 
@@ -143,6 +149,7 @@ DC monitoring uses `city=us-dc-washington` and sends the plate and registration 
 - **GET vehicles/** includes last_success and consecutive failures. A failed check does not clear tickets.
 - **GET tickets/** lists normalized details by vehicle. Monetary fields use integer cents.
 - **GET notifications/** lists new and changed ticket events. **POST notifications/{id}/read/** marks one read. The first check establishes a baseline. Subsequent new tickets and status changes also queue enabled email and device alerts. Other changes stay in the inbox.
+- **PATCH vehicles/{uuid}/** accepts and returns `{"notifications_enabled":false}` or the equivalent with `true`. The choice applies to the same plate and state in all cities for this account. It silences new inbox items, email and push notifications and cancels pending deliveries. Ticket checks, history and developer webhooks continue.
 - **DELETE vehicles/{uuid}/** stops monitoring and removes that account's associated tickets and notifications. Parking history is independent.
 
 ## Account storage
@@ -150,6 +157,6 @@ DC monitoring uses `city=us-dc-washington` and sends the plate and registration 
 The native and browser namespaces both expose the following authenticated routes. Responses are private and non-cacheable. The browser supplies its owner header and CSRF token on writes.
 
 - GET account-data/ returns profile preferences, the current stay and garage cars for the authenticated user. PUT account-data/ updates only supplied preference fields. Profile name and email are separate from sign-in credentials.
-- POST vehicles/garage/ accepts an optional car object with a name, plate theme, dates in epoch milliseconds and Syracuse ticket snapshots. It stores one garage car and the city enrollments atomically. Set importing to true for earlier device records. A conflict retains the source for review. Device observations never generate server notifications or replace provider results.
+- POST vehicles/garage/ accepts an optional `notifications_enabled` flag (defaults to true for a new registration) and an optional car object with a name, plate theme, dates in epoch milliseconds and Syracuse ticket snapshots. It stores one garage car and the city enrollments atomically. Set importing to true for earlier device records. A conflict retains the source for review. Device observations never generate server notifications or replace provider results.
 - PUT garage-cars/{id}/ requires the revision, name and ticket list. A stale revision returns 409. DELETE garage-cars/{id}/?revision=N removes the garage entry. Use the existing per-city stop command separately to cancel checks.
 - POST parking/ accepts current and display metadata. Supply replaces with the previous active client UUID on restart. Only one stay can be current per account. A reported departure clears the pin. Earlier records without current remain historical.

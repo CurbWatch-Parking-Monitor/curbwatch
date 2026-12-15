@@ -77,7 +77,7 @@ import Testing
         #expect(text.hasPrefix(#"{"entries":[{"tickets":[{"#))
         #expect(text.hasSuffix(#""version":1}"#))
         #expect(file.deletingLastPathComponent().lastPathComponent == "Vehicles")
-        #expect(VehicleStore.defaultFileURL.path(percentEncoded: false).hasSuffix("Application Support/Vehicles/vehicles.json"))
+        #expect(!store.accountBacked)
     }
 
     @Test func startsEmptyWithoutAFile() {
@@ -252,18 +252,21 @@ import Testing
 
     // MARK: Checking
 
-    @Test func throttlesChecksToOnceAMinute() async throws {
+    @Test func waitsTwoMinutesPerVehicleAcrossReopens() async throws {
         let store = makeStore()
         let car = try await addCar(store)
-        clock.advance(30)
-        #expect(await store.refresh(car.id) == .skipped)
+        #expect(store.nextGarageCheck == clock.now.addingTimeInterval(120))
+        clock.advance(119)
+        let reopened = makeStore()
+        #expect(await reopened.refresh(car.id) == .skipped)
         #expect(await portal.calls == [.lookUp("TEST123")])
-        // Asked for explicitly, it runs.
-        #expect(await store.refresh(car.id, force: true) == .checked(new: 0, updated: 0))
-        clock.advance(59)
-        #expect(await store.refresh(car.id) == .skipped)
         clock.advance(1)
-        #expect(await store.refresh(car.id) == .checked(new: 0, updated: 0))
+        #expect(reopened.nextGarageCheck == nil)
+        #expect(await reopened.refresh(car.id) == .checked(new: 0, updated: 0))
+        clock.advance(119)
+        #expect(await reopened.refresh(car.id) == .skipped)
+        clock.advance(1)
+        #expect(await reopened.refresh(car.id) == .checked(new: 0, updated: 0))
         #expect(await portal.calls == [.lookUp("TEST123"), .search("TEST123"), .search("TEST123")])
     }
 
@@ -279,7 +282,10 @@ import Testing
         #expect(failed.lastChecked == clock.now)
         #expect(failed.lastSuccess == added.lastSuccess)
         #expect(store.tickets(for: car.id).map(\.id) == ["A1"])
-        // Retried at once (the last success is old).
+        clock.advance(119)
+        #expect(await store.refresh(car.id) == .skipped)
+        #expect(store.vehicle(car.id)?.lastError == failed.lastError)
+        clock.advance(1)
         #expect(await store.refresh(car.id) == .checked(new: 0, updated: 0))
         #expect(store.vehicle(car.id)?.lastError == nil)
         #expect(store.vehicle(car.id)?.lastSuccess == clock.now)
@@ -334,18 +340,21 @@ import Testing
         #expect(await portal.calls.suffix(2) == [.search("CAR1"), .search("CAR2")])
         #expect(await portal.endedSessions == sessionsAfterAdding + 1)
         #expect(store.checking.isEmpty)
-        // Ten seconds later only the failed one is checked again.
-        clock.advance(10)
-        let retry = await store.refreshAll()
-        #expect(retry.outcomes[one.id] == .skipped)
-        #expect(retry.outcomes[two.id] == .checked(new: 0, updated: 0))
-        #expect(await portal.endedSessions == sessionsAfterAdding + 2)
-        // All skipped: the portal isn't asked and no session is ended.
+        // Both the success and the failure must wait.
         clock.advance(10)
         let skipped = await store.refreshAll()
         #expect(skipped.outcomes.values.allSatisfy { $0 == .skipped })
-        #expect(await portal.endedSessions == sessionsAfterAdding + 2)
-        #expect(await portal.calls.count == 5)
+        #expect(await portal.endedSessions == sessionsAfterAdding + 1)
+        #expect(await portal.calls.count == 4)
+        // A single-vehicle refresh shares its limit with Check Now in the garage.
+        clock.advance(110)
+        #expect(await store.refresh(one.id) == .checked(new: 0, updated: 0))
+        #expect(store.nextGarageCheck == nil)
+        let retry = await store.refreshAll()
+        #expect(retry.outcomes[one.id] == .skipped)
+        #expect(retry.outcomes[two.id] == .checked(new: 0, updated: 0))
+        #expect(await portal.endedSessions == sessionsAfterAdding + 3)
+        #expect(await portal.calls.count == 6)
     }
 
     @Test(arguments: [PortalError.unavailable(status: nil), .unavailable(status: 503), .offline, .noSessionToken])
@@ -353,7 +362,7 @@ import Testing
         let store = makeStore()
         let one = try await addCar(store, plate: "CAR1", tickets: [Support.ticket("T1")])
         let two = try await addCar(store, plate: "CAR2", tickets: [Support.ticket("T2")])
-        clock.advance(30)
+        clock.advance(90)
         let three = try await addCar(store, plate: "CAR3", tickets: [Support.ticket("T3")])
         let callsBefore = await portal.calls.count
         let sessionsBefore = await portal.endedSessions
@@ -371,8 +380,8 @@ import Testing
         #expect(store.vehicle(two.id)?.lastChecked == clock.now)
         #expect(store.tickets(for: two.id).map(\.id) == ["T2"])
         #expect(store.checking.isEmpty)
-        // The next run asks again.
-        let retry = await store.refreshAll(force: true)
+        clock.advance(120)
+        let retry = await store.refreshAll()
         #expect(retry.outcomes.values.allSatisfy { $0 == .checked(new: 0, updated: 0) })
         #expect(await portal.calls.dropFirst(callsBefore + 1) == [.search("CAR1"), .search("CAR2"), .search("CAR3")])
     }
@@ -440,7 +449,7 @@ import Testing
         await portal.hold()
         async let first = store.refresh(car.id)
         await portal.waitForCalls(2)
-        async let second = store.refresh(car.id, force: true)
+        async let second = store.refresh(car.id)
         async let all = store.refreshAll()
         // Let the joining calls register before the portal answers.
         for _ in 0..<20 { await Task.yield() }
@@ -652,6 +661,8 @@ import Testing
             draft.nickname = nickname
             draft.state = PlateState(code: "PA")
             draft.licenseType = "COM"
+            #expect(draft.notificationsEnabled)
+            draft.notificationsEnabled = false
             await draft.runCheck(in: store)
             do {
                 _ = try await draft.saveAndMonitor(in: store) { _ in
@@ -674,6 +685,7 @@ import Testing
                 #expect(request.plate == "TEST123")
                 #expect(request.state == "PA")
                 #expect(request.license_type == "COM")
+                #expect(!request.notifications_enabled)
                 #expect(request.confirmed)
             }
             #expect(saved.plate == "TEST123")

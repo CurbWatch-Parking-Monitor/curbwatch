@@ -24,7 +24,21 @@ struct AccountRoot: View {
                     }
                 }
             } else if home {
-                RiskHomeView(model: model, reveal: reveal, onSignOut: signOut)
+                if model.readyOwner != account.user?.id {
+                    VStack(spacing: 18) {
+                        if let error = model.accountError {
+                            Text(error)
+                            Button("Retry") { Task { await model.reloadAccount() } }
+                            Button("Sign out", action: signOut)
+                        } else {
+                            ProgressView("Loading your account")
+                        }
+                    }
+                    .padding()
+                    .onAppear { reveal.ready(.home) }
+                } else {
+                    RiskHomeView(model: model, reveal: reveal, onSignOut: signOut)
+                }
             } else {
                 AccountEntry(authenticate: signIn)
                     .sentryReplayMask()
@@ -42,7 +56,13 @@ struct AccountRoot: View {
             transaction.disablesAnimations = true
         }
         .task(id: phase) {
-            if phase == .active { await account.resume() }
+            if phase == .active {
+                await account.resume()
+                if model.readyOwner != nil { await model.reloadAccount() }
+            }
+        }
+        .task(id: account.user?.id) {
+            if account.user != nil { await model.reloadAccount() }
         }
         .task(id: account.expiresAt) {
             guard let expiry = account.expiresAt else { return }
@@ -52,12 +72,7 @@ struct AccountRoot: View {
             } catch { return }
         }
         .onChange(of: account.user?.id) { _, id in
-            if id == nil {
-                model.location.stop()
-                model.suspendNearby()
-            } else {
-                model.useNearby(UserDefaults.standard.bool(forKey: "onlineStreets"))
-            }
+            if id == nil { model.clearAccount() }
         }
     }
 
@@ -615,7 +630,7 @@ struct AccountSettingsSection: View {
                     .confirmationDialog("Sign out of CurbWatch?", isPresented: $confirming, titleVisibility: .visible) {
                         Button("Sign out", role: .destructive, action: onSignOut)
                     } message: {
-                        Text("The local profile, saved vehicles and parking details stay on this iPhone and will be visible to anyone who signs in here.")
+                        Text("Your profile, vehicles and parking history stay in your account. Sign back in to access them.")
                     }
                 NavigationLink {
                     DeleteAccountView(email: user.email)

@@ -1,4 +1,4 @@
-import CoreLocation
+import MapKit
 import Foundation
 import Testing
 @testable import CurbWatch
@@ -42,17 +42,65 @@ import Testing
         }
     }
 
-    @Test func changingDisplayRefreshesStreetCoverageBeforeTheCameraSettles() {
-        func region(width: Double, offset: Double = 0) -> MapArea {
-            MapArea(center: CLLocationCoordinate2D(latitude: 43.04, longitude: -76.13 + offset),
-                    latitudeSpan: 0.014, longitudeSpan: width)
+    @Test func visibleStreetCoverageFollowsTheCamera() throws {
+        let index = try StreetIndex()
+        let window = HourWindow(weekday: 0, startHour: 10, hourCount: 2)
+        func count(_ latitude: Double, _ longitude: Double, radius: Double) throws -> Int {
+            let center = MKMapPoint(CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
+            let d = radius * MKMapPointsPerMeterAtLatitude(latitude)
+            let rect = MKMapRect(x: center.x - d, y: center.y - d, width: 2 * d, height: 2 * d)
+            var hits = 0
+            try index.draw(in: rect, window: window, overrides: [:]) { _, _ in hits += 1 }
+            return hits
         }
-        let folded = region(width: 0.01)
-        let open = region(width: 0.021)
-        #expect(folded.buffered.covers(folded))
-        #expect(folded.buffered.covers(region(width: 0.01, offset: 0.001)))
-        #expect(!folded.buffered.covers(region(width: 0.01, offset: 0.004)))
-        #expect(!folded.buffered.covers(open))
-        #expect(!open.buffered.covers(folded))
+        let narrow = try count(40.754, -73.986, radius: 200)
+        let wide = try count(40.754, -73.986, radius: 2000)
+        #expect(narrow > 0 && narrow < wide)
+        #expect(wide > 250)
+        // Brooklyn, Bronx, Queens and Staten Island are independent of GPS too.
+        for (lat, lon) in [(40.687, -73.978), (40.861, -73.891), (40.749, -73.883), (40.641, -74.077)] {
+            #expect(try count(lat, lon, radius: 500) > 0)
+        }
+        #expect(try count(38.898, -77.026, radius: 500) > 0)
+        #expect(try count(43.0445, -76.144, radius: 500) > 0)
+        #expect(try count(41.5, -74, radius: 500) == 0)
+    }
+
+    @MainActor @Test func browsingAnotherCityKeepsParkingAndVehicleContext() async throws {
+        let model = RiskModel()
+        await model.prepareCity()
+        let home = try #require(model.locationMap?.blocks.first)
+        let stay = ParkingSession(blockID: home.id, start: .now, hours: 2,
+                                  latitude: home.center.latitude, longitude: home.center.longitude)
+        model.parking.restore(AccountStay(stay, city: "us-ny-syracuse"), preferences: DriverPreferences())
+        let point = CLLocationCoordinate2D(latitude: 40.754, longitude: -73.986)
+        let (_, nyc) = try #require(try StreetIndex().neighborhood(at: point))
+        let block = try #require(nyc.candidates(near: point, within: 180).first?.block)
+        #expect(model.selectBlock(near: block.lines[0][0]) != nil)
+        #expect(model.displayedCityCode == NYCTicketServices.code)
+        #expect(model.focusedBlock?.key != nil)
+        #expect(model.ticketCity == "us-ny-syracuse")
+        #expect(model.parkingOutlook?.block == home)
+        #expect(model.selectBlock(near: home.lines[0][0]) != nil)
+        #expect(!model.inspectingMap)
+    }
+
+    @Test func indexedColorsMatchTheBlockDialAcrossMidnight() throws {
+        let index = try StreetIndex()
+        let location = CLLocationCoordinate2D(latitude: 40.754, longitude: -73.986)
+        let (code, map) = try #require(try index.neighborhood(at: location))
+        #expect(code == NYCTicketServices.code)
+        let window = HourWindow(weekday: 6, startHour: 23, hourCount: 3)
+        let point = MKMapPoint(location)
+        let d = 600 * MKMapPointsPerMeterAtLatitude(location.latitude)
+        var expected: [String: Int] = [:]
+        for block in map.blocks {
+            expected[try #require(block.key)] = map.activity(for: block, in: window)?.level.rawValue ?? -1
+        }
+        var actual: [Int] = []
+        try index.draw(in: MKMapRect(x: point.x - d, y: point.y - d, width: 2 * d, height: 2 * d),
+                       window: window, overrides: [:]) { level, _ in actual.append(level) }
+        #expect(actual.sorted() == expected.values.sorted())
+        #expect(actual.contains { $0 >= 0 })
     }
 }

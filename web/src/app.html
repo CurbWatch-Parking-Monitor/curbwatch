@@ -39,6 +39,14 @@
         <cw-icon [name]="store.profile.avatar || 'profile'" />
       }
     </button>
+    <button
+      class="avatar glass report-bug"
+      aria-label="Report a bug"
+      title="Report a bug"
+      (click)="configure('report')"
+    >
+      <cw-icon name="bug" />
+    </button>
     @if (stay && size === "peek") {
       <button class="timer glass" (click)="go('parked')">
         <cw-icon name="car" /> {{ timeLeft }} · {{ time(end(stay)) }}
@@ -227,7 +235,7 @@
               </div>
               <button class="soft" (click)="showCar()">Find Car</button>
             </header>
-            <div class="content">
+            <div class="content" [class.save-stay]="!remaining">
               <div class="readout">
                 <div class="dial countdown" [style.--value]="remaining">
                   <div>
@@ -257,6 +265,7 @@
                 <button
                   class="soft"
                   [disabled]="pending || (!!remaining && s.hours >= 24)"
+                  [attr.aria-describedby]="remaining ? null : 'restart-save'"
                   (click)="changeStay(remaining ? 'extend' : 'restart')"
                 >
                   {{ remaining ? "Add 1 hr" : "Start Again" }}
@@ -269,6 +278,12 @@
                   I’ve Left
                 </button>
               </div>
+              @if (!remaining) {
+                <p class="fine" id="restart-save">
+                  Start Again saves a new stay at this pin to your account
+                  indefinitely.
+                </p>
+              }
               <button
                 class="more"
                 (click)="resize(size === 'full' ? 'summary' : 'full')"
@@ -325,7 +340,7 @@
               </div>
               <button class="soft" (click)="go('search')">Change</button>
             </header>
-            <div class="content">
+            <div class="content save-stay">
               <p class="stayrate" [attr.data-level]="result?.level">
                 <b>{{
                   result
@@ -340,6 +355,7 @@
               <ng-container *ngTemplateOutlet="picker" />
               <button
                 class="park"
+                aria-describedby="parking-save"
                 [class.moving]="pending"
                 [disabled]="pending"
                 (click)="changeStay('park')"
@@ -372,8 +388,8 @@
                   }
                 </svg>
               </button>
-              <p class="fine">
-                Save your pin, start time, duration and departure to your account.
+              <p class="fine" id="parking-save">
+                Saves your pin and parking times to your account indefinitely.
               </p>
             </div>
           } @else {

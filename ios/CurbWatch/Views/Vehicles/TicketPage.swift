@@ -18,14 +18,13 @@ struct TicketPage: View {
     var body: some View {
         let garage = model.garage
         let vehicle = garage.vehicle(ref.vehicleID)
-        PanelPage(obstruction: obstruction) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             VehicleSubpageHeader(
                 title: Text("Ticket \(ref.number)"),
                 subtitle: vehicle.map { Text(verbatim: "\($0.displayName) · \($0.plate)") },
                 onBack: { panel.showVehicles(.vehicle(ref.vehicleID)) }
             ) {
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.showVehicles(.list) }
-                    .padding(.trailing, -4)
             }
         } content: {
             if let ticket = garage.ticket(ref) {
@@ -34,7 +33,7 @@ struct TicketPage: View {
                 ContentUnavailableView(
                     "Ticket not found",
                     systemImage: "ticket",
-                    description: Text("This ticket is no longer saved on this iPhone.")
+                    description: Text("This ticket is no longer in your garage.")
                 )
                 .padding(.top, 24)
             }
@@ -55,7 +54,7 @@ private struct TicketDetails: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             charges
-            Text("First recorded on this iPhone \(VehicleFormat.day(ticket.firstSeenAt))")
+            Text("First recorded \(VehicleFormat.day(ticket.firstSeenAt))")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)

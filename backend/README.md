@@ -26,6 +26,21 @@ The iPhone app opens both documents on the same HTTPS origin as the mobile API. 
 
 The included text describes the CurbWatch service. Before publication, review it against the operator’s identity, contact address, enabled providers, retention practices and deletion process. Update it for any independently operated service.
 
+### Contact inquiries and abuse reports
+
+Deploy the landing assets and Django routes together. Apply migration `0016_contact_inboxes` before accepting submissions. WhiteNoise serves `/contact/` and the direct link `/contact/#report-abuse`. With a separate static host, forward **GET** and **POST** at `/contact/submit/` to Django on the same HTTPS origin. Preserve Host, Origin, cookies and the CSRF header. Disable caching for this endpoint. Keep the client address forwarding settings described below.
+
+Neither form needs sign-in. The browser gets a fresh CSRF token, then posts the selected form. A successful write returns HTTP 201 and a random reference number. There is no public report lookup. Each form allows five requests per hour per source IP using a keyed digest in the cache. The contact page omits analytics. The database stores the submitted answers, workflow status, timestamps and internal notes until authorized staff delete the record.
+
+In Django admin, filter by **New**, open a reference, and change the status to **In review**, **Resolved** or **Spam**. Staff can search by the reference number. Original submissions are read-only. Grant only the relevant permissions.
+
+| Queue | Read submissions | Update status and internal notes |
+| --- | --- | --- |
+| Abuse reports | `core.view_abusereport` | `core.change_abusereport` |
+| Contact inquiries | `core.view_contactinquiry` | `core.change_contactinquiry` |
+
+Review the queues directly. Submitting sends no emails. Only reply to an abuse report using a safe address supplied for that purpose. Avoid disclosing reporter details to the subject of a report. Treat reports as allegations to investigate. They neither create automated plate flags nor change account access. The [plate review queue](#reviewing-plate-activity) remains separate.
+
 ### Browser monitoring
 
 Set `SENTRY_LANDING_DSN` to the **curbwatch-landing** public HTTPS client DSN in the ignored root `.env` or your deployment environment. Leave it empty to disable monitoring. Optionally set `SENTRY_LANDING_RELEASE` to the deployed version. Recreate the API container after changes with `docker compose up -d --no-deps api`. A separate ignored file can be loaded with `docker compose --env-file .env --env-file .env.landing up -d --no-deps api`.
@@ -52,14 +67,43 @@ docker compose exec -T db pg_dump -U postgres -Fc curbwatch > "data/curbwatch-$(
 
 Use `docker compose down` to stop the project, retaining its named volumes. Avoid deleting volumes. After changes run `docker compose up --build -d --wait`. For diagnostics use `docker compose logs --tail 100 init api scheduler imports checks delivery`.
 
-### Inspecting records and workers
+### Managing accounts and records
 
-Sign in at `/admin/` as a superuser or grant trusted staff the relevant **View** permissions. The operational pages are read-only. They can show private information including plates, email addresses, ticket details and precise parking locations. Limit access accordingly.
+Sign in at `/admin/`. A superuser can assign the built-in **View**, **Add**, **Change** and **Delete** permissions per record type under **Groups** or on an individual staff account. Review existing grants before rollout. Write permissions on formerly read-only pages now take effect. These pages may show plates, addresses, ticket details and precise parking locations.
 
-- Open **Users** and select an account to find its monitored vehicles, vehicle tickets, synced parking stays, notifications, push devices and deliveries. The server sees only enrolled vehicles and uploaded stays. Device tokens, login sessions and reset challenges stay hidden.
-- Open **Cities** to browse street blocks and public violations. A full public import populates the archive independently of vehicle monitoring. The bundled map alone contains aggregates.
+For vehicle support, grant `core.view_user`, `core.view_vehicle` and whichever of `core.add_vehicle`, `core.change_vehicle` and `core.delete_vehicle` the operator needs. Account editing is separate. Only superusers can grant privileges or edit staff accounts. Django requires both Add and Change user to create users.
+
+1. Open **Users**, search by email and select an account. **Monitored vehicles** lists one row per city subscription. Local-only vehicles are unavailable to the server.
+2. Use **Add monitored vehicle** to enroll an authorized plate in one city. Choose a license type only for NYC. A new city inherits the existing alert preference for that account, plate and state.
+3. Use **Edit** to change alerts across the registration's cities. Muting cancels pending alerts and keeps ticket history. Changing the city, plate, state or license type requires confirmation and starts a fresh check. It clears that monitor's old tickets, notifications, deliveries, check results and developer access. To keep history for an existing registration, add a separate monitor.
+4. Use **Delete** to remove one city's monitor. Check the related records listed before confirming. Deleting a monitor or resetting its history requires Delete permission for any affected tickets, notifications and deliveries. Remove protected parking stays separately before deleting a user.
+
+**Garage cars** are the driver’s saved entries. Their registration and name are independent of city monitors. Correcting a saved registration clears its previous device lookup history. **Driver settings** updates profile preferences while preserving server-managed fields.
+
+The related links open filtered lists or start new records with the parent selected. Owners of existing private records are fixed. Open a monitor to add a ticket, then open a ticket to add a notification. An inbox entry alone sends no email or push. Provider checks may replace manual ticket edits.
+
+### City data and operations
+
+- **Cities** accepts a validated v1 JSON or JSON.gz snapshot. Creation also needs Add street block. Replacing a map requires Add, Change and Delete street block. A snapshot supplies the name, time zone and coverage. You can also edit the name, time zone and next check without uploading a file.
+- **Street blocks** uses the v1 block format and updates the published map and revision. A city must retain at least one block. **Public violations** takes a municipal source record, extracts the ticket identity and date, and refreshes archive counts and rankings. Activity maps reflect archive corrections on the next applicable rebuild. Later imports can replace manual changes. An archive, stay or monitor referencing a city prevents its deletion.
+- To register a **Push device**, open the user and choose an active session without an existing device. New tokens and web subscriptions are write-only. Session identifiers and reset credentials stay hidden. **Deliveries** default to cancelled. Selecting Pending can send a real email or push when due. Password reset deliveries are created only by recovery and cannot be edited.
+- Editing **Celery runs** changes recorded history only. It does not execute, retry or stop work.
 - Open **Celery runs** to filter worker executions by task, state, queue, time or worker. Search for a task ID to see its timing and outcome. A scheduled retry can be a refresh or delivery that caught a provider error and backed off. Delivery summaries count outcomes across the whole batch. Select **Inspect workers** for a fresh snapshot of responding workers, queues and active, reserved and scheduled tasks. The configured Beat schedule appears below. This screen requires `core.view_taskrun` and supports inspection only. It excludes messages still waiting in RabbitMQ.
 - The usual Compose rebuild applies migration 0005 and updates the workers. Run history starts when the updated workers execute tasks. Dispatch removes runs older than seven days and marks runs missing a completion after an hour as **Completion unknown**. Task arguments, raw results, exception messages and tracebacks are excluded from history.
+
+### Reviewing plate activity
+
+Apply migration `0015_plate_activity` before starting the updated API and scheduler. Accounts can save five garage vehicles and monitor five active registrations. Existing records count toward both limits. The rolling limits start with new activity after deployment. Accounts already over five keep their existing registrations and can stop monitoring. The first subscription for a plate and state counts as one addition, even across cities and NYC license types. Stopping the last subscription frees a spot. The account can add three registrations per hour and five per 24 hours, including restarts. Removing only a local copy leaves subscriptions unchanged.
+
+Open **Plate reviews** in Django admin and filter **Reviewed at** for records with no date. Each row summarizes one account and reason at the time it was flagged. The following patterns trigger review in a rolling 24 hours.
+
+- At least three additions and three complete stops, including repeats of the same registration.
+- At least five distinct plate numbers added.
+- At least eight distinct plate numbers checked while unmonitored. The counter includes attempts that reached the provider even if the provider failed. Refreshing monitored plates and background checks do not count.
+
+The queue records possible misuse. A household registering several vehicles can also reach a threshold. Review the counts alongside any reported incidents before taking action. To acknowledge a flag, select it and choose **Mark selected flags as reviewed**. Grant `core.view_platereview` to read and `core.change_platereview` to acknowledge. A later qualifying event reopens the row. Flags never automatically suspend an account.
+
+The dispatch task prunes activity after 24 hours and review summaries 30 days after the latest flag for each reason. Activity contains timestamps, event kinds and account-specific keyed digests for additions and unmonitored lookups. Review summaries contain counts without digests. Neither table stores raw plates, ticket details or locations. The ordinary monitoring records have a separate lifecycle. Removing a car from the garage and staff maintenance actions are outside the customer activity counters.
 
 ### Upgrading an existing archive
 
@@ -88,11 +132,76 @@ One Celery Beat scheduler queues a scan every minute. Due records have a claim I
 
 ### Full public history
 
-New installations serve three bundled maps immediately. The first scheduled public sync populates the Syracuse and DC ticket archives. NYC keeps an aggregate map. For an immediate one-time import, run `docker compose exec api python manage.py sync_city us-ny-syracuse` with the database initialized. The command can also be used with automatic syncing off.
+New installations serve three bundled maps immediately. The first public sync populates **Public violations** with individual parking tickets. Keep the city records, public archive and migration 0011's import state together when backing up. Private vehicle checks use a separate table and schedule.
 
-Syracuse reconciles the full [municipal feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) on every sync to catch corrections to older tickets. The archive stores each public feature, its geometry when supplied, issue day, status and stable municipal ticket number. That number is unique per city. Updates replace the latest feature in place. If the source withdraws a record, it stays in the archive with in_feed=false and drops out of future maps. No retention timer applies. The archive is independent of account-linked ticket lookups.
+| City | First load | Later nightly checks |
+| --- | --- | --- |
+| Syracuse | Load [2007–2022](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2007_2022/FeatureServer/0) by year, then the [current feed](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) including undated tickets. | Check each layer's revision separately. A new modern release fetches the latest saved week, new dates, undated records and earlier months with changed counts. A replacement historical layer refreshes its affected years. |
+| Washington, DC | All published monthly tables from [January 2009](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2009/MapServer) through the latest complete month. | Check the latest 13 complete months and any gap since the last import. Download only missing months or those with changed counts or URLs. |
+| New York City | Every issuance file from [FY 2014](https://data.cityofnewyork.us/d/jt7v-77mi) onward. Include parking summonses dated through today, earlier postings and undated records. Exclude camera and other nonparking codes. | Check file revisions and compare daily counts. Reconcile changed dates across all overlapping files. |
 
-Every status counts toward issuance activity, including dismissals, voids and approved appeals. The map uses the most recent 52 weeks ending the day before the newest reported issue date. Older tickets, unplaced locations, undated rows and partial-day data remain available in PostgreSQL. The API publishes only aggregate totals for this dataset. Check summary.history in the city response for coverage. Downloads complete before database locks are taken. A partial page, changed source revision, duplicate ticket number or rejected map rolls back the refresh.
+Run these commands after migrations to start immediately, even with scheduled downloads disabled. Use the imports worker with access to the municipal endpoints, writable temporary and cache directories, enough space for the database, staging and WAL, and sufficient memory for the street index and map. Check those requirements before enabling scheduled imports in a restricted deployment.
+
+~~~sh
+docker compose exec imports python manage.py sync_city us-ny-syracuse
+docker compose exec imports python manage.py sync_city us-dc-washington
+docker compose exec imports python manage.py sync_city us-ny-new-york-city
+~~~
+
+The normal command or first scheduled sync backfills missing history automatically, including upgrades from a shorter archive. No start date is required. The 52-week activity map stays live during the backfill. The archive retains tickets as they age out of the map. Size storage for the entire collection, indexes, staging and database logs before enabling downloads.
+
+Each batch saves verified tickets and its checkpoint in one transaction. The command continues until completion. A scheduled task saves one batch and becomes due again during the nightly window. Large backfills can span multiple nights. After an interruption, repeat the normal command or allow the next scheduled pass to resume. Check **Celery runs**, **Cities** and the published `summary.history` for progress. Only the final validated batch records a successful sync. A bundled map carries no ticket checkpoint.
+
+For a manual inventory check, `--since YYYY-MM-01` extends DC count checks to an older month or forces a new NYC inventory. Use `--full` for a complete reconciliation, including older corrections that leave counts unchanged. This can be a large download.
+
+A ticket number is unique within its city. Corrections keep the same internal ID. Withdrawn rows remain stored with `in_feed=false`. Only a range fully read from the source can retire missing tickets. Public maps contain no ticket numbers. All dispositions count toward issuance activity. Tickets without a usable location remain in the archive. PostgreSQL caches monthly counts, category totals, sums and counts of known fines, and weekday-hour masks. Changed dates, moved tickets, clipped boundary months and street network changes invalidate the relevant totals. Unchanged feeds skip ticket downloads and map builds.
+
+### City ticket leaderboards
+
+Migration `0014` creates internal reporting tables. The next `sync_city` or scheduled import summarizes existing records one month per transaction, starting with the local archive. It resumes after interruption. No extra municipal downloads are needed for tickets already carrying the relevant data. Older NYC imports that omitted issuer codes need the [issuer backfill](#ticket-issuer-identifiers) for those codes. A bundled map alone cannot populate rankings.
+
+Read the saved rankings from the command line. Each result includes the actual start and end dates. The default is ten entries for the week.
+
+~~~sh
+docker compose exec api python manage.py leaderboard us-ny-new-york-city issuers --period week
+docker compose exec api python manage.py leaderboard us-ny-syracuse most-ticketed --period month
+docker compose exec api python manage.py leaderboard us-dc-washington least-ticketed --period day --limit 20
+~~~
+
+| Period | Included issue dates |
+| --- | --- |
+| `day` | Latest complete local day covered by the city's published map |
+| `week` | Seven days through that date, inclusive |
+| `month` | Thirty days through that date, inclusive |
+| `all` | All dated records currently in the municipal feed, including newer partial days |
+
+Always display the dates alongside results. The latest complete day can be weeks behind today. Count each dated municipal ticket once per city regardless of its outcome or how many accounts monitor the plate. Withdrawals leave the rankings. A badge number takes precedence over an officer ID. The identifier type is part of the grouping key. Missing identifiers are skipped. These rankings stay internal to the database and management command.
+
+Street counts combine blocks using the printed street name and the current city street list. NYC preserves boroughs and DC requires a quadrant. Unmatched or ambiguous names are excluded. Street counts can differ from the map, which also requires block placement and a usable time. A previously active street on the current map can show zero for a shorter period. If no streets match for that city and period, the board is empty. Use **most ticketed** and **least ticketed** for these counts. The archive does not measure parking volume, legal spaces or time parked.
+
+`core_ticket_leaderboard` stores precomputed ranks. Equal counts share a rank. Sort ties by kind and label to keep pages stable. The indexes cover the ordering for top and bottom lists.
+
+~~~sql
+SELECT most_rank, kind, label, tickets, starts_on, ends_on
+FROM core_ticket_leaderboard
+WHERE city_id = 'us-ny-new-york-city' AND board = 'issuers' AND period = 'week'
+ORDER BY most_rank, kind, label LIMIT 10;
+
+SELECT fewest_rank, label, tickets, starts_on, ends_on
+FROM core_ticket_leaderboard
+WHERE city_id = 'us-ny-syracuse' AND board = 'streets' AND period = 'month'
+ORDER BY fewest_rank, kind, label LIMIT 10;
+~~~
+
+Imports replace only the affected local dates in `core_ticket_daily`, including both sides of a date correction. They apply the difference to `core_ticket_totals` and publish rankings after the city finishes its batches. During an import the previous leaderboard remains available. Daily rows with `kind = 'total'` track archive coverage. Avoid summing across kinds, since a ticket can contribute to coverage, issuer and street counts. For custom dates, query the daily table directly.
+
+~~~sql
+SELECT kind, label, sum(tickets) AS issued
+FROM core_ticket_daily
+WHERE city_id = 'us-ny-new-york-city' AND kind IN ('badge', 'officer')
+  AND issued_on BETWEEN DATE '2026-09-01' AND DATE '2026-09-14'
+GROUP BY kind, label ORDER BY issued DESC, kind, label LIMIT 10;
+~~~
 
 ### Querying monthly partitions
 
@@ -125,7 +234,15 @@ SELECT count(*) AS misplaced FROM core_publicviolation_default WHERE issued_on I
 
 The default map covers all five boroughs under `us-ny-new-york-city`. See the [placement report](../docs/new-york-city-plan.md#implementation-results) for coverage and limitations. For an independent check, run `docker compose run --rm imports python manage.py audit_nyc`. Supply `--write-seed /output/new-york-city.json.gz` with a mounted output directory to save a candidate. The command reads public inputs and writes no database records. Run `docker compose run --rm imports python manage.py sync_city us-ny-new-york-city` to check for an update manually.
 
-With `SYNC_PUBLIC=true`, the importer checks issuance release timestamps nightly. It rebuilds a 52-week aggregate across overlapping fiscal files through a complete month. It keeps the previous map if validation fails. NYC skips the per-ticket archive. The worker caches compressed exports without vehicle identifiers for retries and removes older exports on subsequent builds. Allow space for about 220 MiB per cached release and additional memory for geometry and database import. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
+With `SYNC_PUBLIC=true`, NYC archives parking summonses from the issuance files even when no matching block is found. The archive uses the public issuance fields selected in `nyc_source.ISSUE_COLUMNS`, excluding vehicle identifiers. Camera and other unsupported codes are excluded. No payment status is inferred from issuance. The imports worker caches compressed exports for retries. An optional server-only `NYC_APP_TOKEN` can be supplied to the imports and checks workers.
+
+NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
+
+### Ticket issuer identifiers
+
+Both `core_publicviolation` and `core_ticket` have optional text columns for `badge_number` and `officer_id`. Each importer uses only its own source. The NYC archive stores the [issuance dataset](https://data.cityofnewyork.us/d/pvqr-7yc4) field `issuer_code` in `officer_id`. A badge number requires a separate explicit field. The Syracuse and DC public layers currently supply neither. Agency and precinct codes are ignored. A later valid value can correct an identifier. A missing value preserves the last known identifier.
+
+Migration `0013` adds nullable columns without downloading data. To fill previously imported NYC rows, run `docker compose exec imports python manage.py sync_city us-ny-new-york-city --full` after migration. This can be a large download. The map, client responses and ticket alerts omit both identifiers. Identifier corrections alone do not trigger notifications.
 
 NYC monitoring is enabled by default. For each authorized registration, the worker checks release metadata every six hours, sharing cached metadata for 30 minutes. It queries an exact plate, state and license type after a release or after seven days without a successful reconciliation. The [city schedule](https://catalog.data.gov/dataset/open-parking-and-camera-violations) lists Sunday for new and open tickets and Tuesday through Sunday for status updates. The first successful lookup saves a baseline. Later new parking summonses and status or balance changes can trigger configured alerts. Unrecognized descriptions and camera violations are excluded. Missing rows keep their last recorded details. Disable the NYC flag to pause checks and new enrollments while preserving history.
 
@@ -165,7 +282,7 @@ Signup, login, password reset and successful password change generate email when
 
 The backend includes DC by default. For an existing installation, the usual `docker compose up --build -d --wait` adds the map automatically. The seed contains only block aggregates and street geometry. The iPhone uses it through Nearby Streets.
 
-For an optional manual check, run `audit_dc` to verify the latest 13 published months without changing the database. Use `sync_city` to populate or refresh the archive immediately. Running both in the same imports container reuses the downloads.
+For an optional manual check, run `audit_dc` to verify the latest 13 published months without changing the database. Use `sync_city` to populate or refresh the archive immediately. The audit can reuse cached ticket files. A sync fetches fresh copies of the selected months.
 
 ```sh
 docker compose exec imports python manage.py audit_dc
@@ -176,9 +293,9 @@ To update the bundled file for a future build, run `docker compose exec imports 
 
 Check `GET /api/v1/cities/` for `us-dc-washington`, the actual coverage dates and the `ticket_checks` capability. See [Private ticket checks](#private-ticket-checks) for the DC worker requirements. Test `POST /api/v1/streets/nearby/` with `{"latitude":38.898,"longitude":-77.026}`. Nearby uses distance to streets, so results can include DC blocks across a jurisdiction boundary. The map includes 52 weeks through the last accepted month in Eastern time. Official DMV lookup and alert-enrollment links remain available.
 
-With `SYNC_PUBLIC=true`, the existing worker refreshes registered cities nightly. DC verifies table counts and reconciles all months back to the first retained issue date, including rows outside the map window. Never pass one month alone to the archive merge. The imports container caches compressed layers under `~/.cache/curbwatch-dc` (override with `DC_CACHE_DIR`). The newest two months expire after 12 hours, older months after 30 days and street data after one day. Recreating the container clears its local cache and leaves the archive intact.
+DC validates the membership, content, counts and local issue dates of each selected monthly table. The imports container caches compressed layers under `~/.cache/curbwatch-dc` (override with `DC_CACHE_DIR`). Street data expires after one day. Recreating the container clears its local cache and leaves the archive intact.
 
-Allow several GB of free space for the database, temporary files and PostgreSQL write-ahead logs. See the [DC audit](../docs/washington-dc-plan.md#pilot-audit) for measured storage, coverage and matching limits. If validation fails, the prior map stays live. Inspect the imports log and rerun the audit before retrying. To pause DC alone, set that city's `next_check` to a future time and clear its lease. Resume with the same sync command. Keep city records in place to preserve saved parking.
+Budget for all published years, temporary files and PostgreSQL write-ahead logs. The map audit measures only a recent window. See the [DC audit](../docs/washington-dc-plan.md#pilot-audit) for measured storage, coverage and matching limits. If validation fails, the prior map stays live. Inspect the imports log and rerun the audit before retrying. To pause DC alone, set that city's `next_check` to a future time and clear its lease. Resume with the same sync command. Keep city records in place to preserve saved parking.
 
 ## Adding a city
 
@@ -220,3 +337,35 @@ are excluded. Production exception messages are filtered. Keep personal data out
 Production Beat check-ins create monitors for `dispatch` and `archive-partitions`
 when scheduled. The five-second `deliver` job uses worker metrics and traces because
 Sentry Crons requires whole minutes. Set up uptime checks separately after deployment.
+
+### Ticket parser verification
+
+The [ticket diagnostics helper](core/providers/ticket_diagnostics.py) observes existing checks.
+It never starts a lookup. Filter **curbwatch-backend** by environment and the `signal` tag.
+The active parsers use `DC` and `NYC`. The helper also supports `BUFFALO` for a separate pilot.
+Only production events are candidates for live verification.
+
+| Example signal | Meaning and response |
+| --- | --- |
+| `DC_TICKET_PARSE_SUCCESS` | The parser accepted a complete result with parking tickets. Compare the fields with an authorized sample. This info event does not verify delivery to a phone or mailbox. |
+| `NYC_TICKET_PARSE_FAILED` | The source reported rows and validation failed. Check the `stage` tag for the failed step. Even when all rows decoded, the totals or release may have changed. |
+| `DC_UNEXPECTED_RESPONSE` | The response established neither a valid ticket count nor a verified empty result. Inspect the provider format with a controlled example. |
+| `NYC_UNKNOWN_VIOLATION` | Review the parking classification rules. Recognized parking rows are kept. If there are only unclassified rows and possible camera violations, the worker retries and preserves the prior successful check. |
+
+`returned` is the source count when available, `parsed` counts decoded parking rows before
+final validation, and `unknown` counts unclassified NYC rows. Confirmed empty lookups and
+camera-only results are silent. A failed check preserves ticket history and sends no driver alert.
+The event excludes registrations, account and vehicle IDs, ticket details, URLs and page contents.
+
+For enabled cities, staff with both vehicle and ticket view permissions can open **Monitored vehicles →
+Ticket parser review (24 hours)**. The filter keeps the first matching candidate for each signal
+in the local cache using the vehicle ID and enrollment timestamp. A mismatch, expired cache entry,
+removed or replaced registration, or inactive account cannot identify a candidate for that check.
+Get the driver's permission before testing. Reproduce the relevant layout with fictional values
+in a regression test. Keep the original response and real identifiers out of code and Sentry.
+
+The shared cache limits each problem to one event per hour per environment, city, parser version
+and stage. The first successful parse has no expiry, though cache eviction or restart can rearm it.
+After live verification, remove that city from `AWAITING_VERIFICATION` to retire its first-success
+event and review filter. Failure reporting continues. Increment `PARSER_VERSION` for a
+city when a revised parser needs a fresh sample.

@@ -110,7 +110,7 @@ struct CategoryTotal: Hashable, Sendable {
 struct StreetEntry: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
-    let blockIDs: [Int]
+    var blockIDs: [Int]
 }
 
 /// Offline ticket history for one city, ready for location matching and risk queries.

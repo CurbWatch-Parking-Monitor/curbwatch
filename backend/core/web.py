@@ -1,19 +1,17 @@
 """Same-origin browser API. The mobile API never consumes these cookies."""
 
 import json
-import re
 from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.gis.geos import Polygon
-from django.core.cache import cache
 from django.db import connection, transaction
 from django.middleware.csrf import get_token
 from django.urls import path
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication, SessionAuthentication
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Throttled
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -21,7 +19,6 @@ from rest_framework.views import APIView
 from . import accounts, nearby, private, public, recovery, webpush
 from .auth import digest, valid_session
 from .models import ParkingReminder, PushDevice
-from .providers import syracuse_portal
 from .public import Timestamp
 
 
@@ -134,29 +131,8 @@ class Viewport(Private, APIView):
         return Response(nearby.encode_blocks(list(blocks)))
 
 
-class Lookup(Private, APIView):
-    throttle_scope = "web_lookup"
-
-    def post(self, request):
-        if not settings.ENABLE_CHECKS:
-            return Response({"detail": "Ticket checks are disabled."}, status=503)
-        value = request.data.get("plate")
-        plate = value.upper() if isinstance(value, str) else ""
-        if request.data.get("confirmed") is not True or not re.fullmatch("[A-Z0-9]{1,10}", plate):
-            raise serializers.ValidationError("Confirm a valid plate.")
-        # Serialize duplicate requests without storing a plate, including in cache keys.
-        from django.utils.crypto import salted_hmac
-
-        key = "lookup:" + salted_hmac("web-lookup", plate).hexdigest()
-        if not cache.add(key, True, 60):
-            raise Throttled(wait=60)
-        try:
-            return Response({"tickets": syracuse_portal.check(plate)})
-        except (syracuse_portal.PortalError, ValueError, TypeError, KeyError):
-            cache.delete(key)
-            return Response(
-                {"detail": "Syracuse could not verify this plate. Try again later."}, status=503
-            )
+class Lookup(Private, private.Lookup):
+    pass
 
 
 def lock_subscription(token):
@@ -258,7 +234,7 @@ class GarageMonitoring(Private, private.GarageMonitoring):
     pass
 
 
-class Stop(Private, private.StopMonitoring):
+class VehicleDetail(Private, private.VehicleDetail):
     pass
 
 
@@ -294,7 +270,7 @@ urlpatterns = [
     path("account-data/", AccountData.as_view()),
     path("garage-cars/<uuid:pk>/", GarageDetail.as_view()),
     path("vehicles/garage/", GarageMonitoring.as_view()),
-    path("vehicles/<uuid:pk>/", Stop.as_view()),
+    path("vehicles/<uuid:pk>/", VehicleDetail.as_view()),
     path("tickets/", Tickets.as_view()),
     path("notifications/", Notifications.as_view()),
     path("notifications/<int:pk>/read/", Read.as_view()),

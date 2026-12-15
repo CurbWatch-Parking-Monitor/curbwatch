@@ -6,7 +6,7 @@
   <meta name="description" content="Explore CurbWatch on the web. Check parking ticket history by block in Syracuse, NY, set a parking timer, and track tickets for your vehicles.">
   <title>CurbWatch — Street parking in Syracuse</title>
   <meta name="color-scheme" content="light dark">
-  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="icon" href="logo.svg?v=2" type="image/svg+xml">
   <script src="monitoring.js"></script>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -37,11 +37,12 @@
     <div class="page">
       <header>
         <a class="brand" href="./index.html" aria-label="CurbWatch home">
-          <img class="logo" src="logo.svg" alt="" width="48" height="48">CurbWatch
+          <img class="logo" src="logo.svg?v=2" alt="" width="48" height="48">CurbWatch
         </a>
         <nav aria-label="Main">
           <button data-dialog="about">How it works</button>
           <button data-dialog="faq">FAQ</button>
+          <a class="contact-link" href="contact/index.html">Contact us</a>
           <button id="theme" type="button" aria-label="Dark mode" aria-pressed="false">
             <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20.8 14.2A9 9 0 0 1 9.8 3.2a9 9 0 1 0 11 11Z"/>
@@ -167,6 +168,10 @@
       <button data-dialog="about">How it works</button>
       <button data-dialog="faq">FAQ</button>
     </nav>
+    <nav aria-label="Contact and safety">
+      <a href="contact/index.html">Contact us</a>
+      <a href="contact/index.html#report-abuse">Report abuse</a>
+    </nav>
     <nav aria-label="Legal">
       <a href="privacy/index.html">Privacy Policy</a>
       <a href="terms/index.html">Terms and Conditions</a>
@@ -193,8 +198,10 @@
       <p>The demo uses City of Syracuse Open Data from December 11, 2025 through December 9, 2026. The examples start at 10 AM on a Tuesday. The map is illustrative.</p></details>
     <details><summary>Does green mean I can park there?</summary>
       <p>Green means the block had tickets on fewer than 25% of comparable days. Orange means 25% to under 60%, and red means 60% or more. Always check posted signs and parking restrictions.</p></details>
-    <details><summary>What stays on my phone?</summary>
-      <p>Your iPhone keeps your profile, parking history and vehicles. Nearby streets sends rounded coordinates to CurbWatch. Plate checks send the plate number to Syracuse. Saving new stays to your account and enrolling a vehicle for recurring checks are separate choices.</p>
+    <details><summary>How do I report unwanted monitoring?</summary>
+      <p><a href="contact/index.html#report-abuse">Report abuse</a> without signing in. You can leave the email and vehicle fields blank.</p></details>
+    <details><summary>What does CurbWatch save?</summary>
+      <p>CurbWatch saves your profile, parking history and vehicles to your account. Nearby streets sends rounded coordinates to CurbWatch. Sign in to add a vehicle or look up tickets. CurbWatch sends the confirmed plate to Syracuse for a ticket check. Saving a vehicle starts recurring checks in available cities.</p>
       <p>This demo uses a sample vehicle and location. Reloading clears the demo, while your theme preference can stay in this browser. Read the <a href="privacy/index.html">Privacy Policy</a> for details.</p></details>
   </dialog>
 </body>

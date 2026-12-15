@@ -3,6 +3,7 @@ WORKDIR /source/web
 COPY web/package*.json ./
 RUN npm ci --no-fund --no-audit
 COPY ios/ ../ios/
+COPY landing/ ../landing/
 COPY web/ ./
 RUN npm run build
 

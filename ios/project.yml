@@ -23,6 +23,17 @@ targets:
       Debug: Support/Monitoring.xcconfig
       Release: Support/Monitoring.xcconfig
     preBuildScripts:
+      - name: Index street activity
+        showEnvVars: false
+        inputFiles:
+          - "$(SRCROOT)/Tools/build_street_index.py"
+          - "$(SRCROOT)/CurbWatch/Resources/syracuse-risk.json"
+          - "$(SRCROOT)/../backend/seeds/new-york-city.json.gz"
+          - "$(SRCROOT)/../backend/seeds/washington-dc.json.gz"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/streets.sqlite"
+        script: |
+          /usr/bin/python3 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
       - name: Verify archive monitoring
         basedOnDependencyAnalysis: false
         showEnvVars: false

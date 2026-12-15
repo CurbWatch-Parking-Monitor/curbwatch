@@ -32,7 +32,7 @@ struct PlateScanPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        PanelPage(obstruction: obstruction) {
+        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
             VehicleSubpageHeader(
                 title: Text("Scan a Plate"),
                 subtitle: Text("Video isn't saved"),

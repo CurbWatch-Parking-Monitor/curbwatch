@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="How the CurbWatch website and iPhone app handle location, parking history, plates and account data, and how to manage or delete your information.">
   <title>Privacy Policy — CurbWatch</title>
-  <link rel="icon" href="../logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../logo.svg?v=2" type="image/svg+xml">
   <script src="../monitoring.js"></script>
   <script src="../theme.js"></script>
   <link rel="stylesheet" href="../style.css">
@@ -15,7 +15,7 @@
   <div class="page">
     <header>
       <a class="brand" href="../index.html" aria-label="CurbWatch home">
-        <img class="logo" src="../logo.svg" alt="" width="48" height="48">CurbWatch
+        <img class="logo" src="../logo.svg?v=2" alt="" width="48" height="48">CurbWatch
       </a>
       <nav aria-label="Main" class="tools">
         <a href="../index.html">Back to home</a>
@@ -47,7 +47,7 @@
       <p>The browser can cache the app and public maps. Personal records, including vehicles, ticket history, preferences, your profile and parking stays, are saved in your account. The app needs a connection to save changes. You can review and import earlier browser data from Settings.</p>
       <p>The browser uses a secure session cookie for sign-in and a separate cookie to protect requests. The server stores a digest of your session credential. Browser sessions last up to 30 days. The web app checks your session online each time you open or reload it. Once signed in, you can keep using the local map and parking timer if you lose your connection.</p>
       <p>With permission the web app can match your location on the device. Nearby streets sends CurbWatch coordinates rounded to three decimal places. Browsing a remote map sends its center. Saving a parking spot stores the details described below.</p>
-      <p>Plate scans run locally. For a Syracuse lookup or refresh, CurbWatch relays the confirmed plate to the city and returns the results to this browser. The service keeps a keyed digest for up to one minute to limit duplicate requests. The web app does not upload earlier guest saves when you sign in.</p>
+      <p>Plate scans run locally. For a Syracuse lookup or refresh, CurbWatch relays the confirmed plate to the city and returns the results to this browser. The service keeps a keyed digest for up to two minutes to limit duplicate requests across browsers and phones. The web app does not upload earlier guest saves when you sign in.</p>
       <p>If you enable background parking alerts, we keep a browser push subscription, event types and delivery times for the upcoming reminders. The delivery worker clears cancelled, delivered or stale reminders. While offline, an old schedule may still send alerts. Ticket alerts use a separate subscription registration linked to your signed-in session. Your browser’s push provider delivers the alerts. You can revoke permission in browser settings.</p>
 
       <h2>Your iPhone and location</h2>
@@ -61,17 +61,22 @@
       <p>CurbWatch also saves a stay identifier, city and block when available. A GPS pin can reveal your precise location. Stays have no automatic deletion date. You can review earlier device records before importing them.</p>
 
       <h2>Vehicles and tickets</h2>
-      <p>When you scan a plate, your iPhone reads the camera view or selected photo on the device. The app sends the confirmed plate number to the <a href="https://mvb.syr.gov/">City of Syracuse ticket portal</a> to check tickets when you add or refresh a vehicle. The app can refresh older results when you open Vehicles. Your account stores the nickname, plate, state, display settings and returned ticket details, including dates, locations, amounts and status.</p>
-      <p>Saving a vehicle while signed in starts <strong>Ticket monitoring</strong> for Syracuse, Washington, DC and New York City where available. CurbWatch stores the plate and state with your account, checks for updates and saves returned tickets and changes for alerts. Syracuse and Washington, DC checks run about once an hour when available. Syracuse searches by plate number alone, so results may include a different vehicle. DC DMV receives both plate and registration state. For DC lookups, CapSolver receives the CAPTCHA image, without your plate, account details or ticket results. Signing out or removing a vehicle from your garage does not stop account monitoring.</p>
+      <p>To limit misuse on the web and iPhone, we count how often you start and stop monitoring and how many different plates you check while they aren’t monitored. We keep the time and type of activity with your account. For additions and lookups, we use an account-specific code derived from the plate to recognize repeats. These counters include no readable plate numbers, locations or ticket details. We schedule deletion after 24 hours, measured from the last request for a repeated lookup.</p>
+      <p>Unusual activity, such as repeatedly adding and removing vehicles or searching many different plates, can flag an account for staff review. We keep the account, reason, counts and review dates for 30 days after the latest flag for that reason. A flag alone does not suspend your account.</p>
+      <p>Sign in to add a vehicle or check tickets. When you scan a plate, your iPhone reads the camera view or selected photo on the device. The app sends the plate number to CurbWatch, which relays it to the <a href="https://mvb.syr.gov/">City of Syracuse ticket portal</a> to check tickets when you add or refresh a vehicle. The app can refresh older results when you open Vehicles. Your account stores the nickname, plate, state, display settings and returned ticket details, including dates, locations, amounts and status.</p>
+      <p>Saving a vehicle while signed in starts <strong>Ticket monitoring</strong> for Syracuse, Washington, DC and New York City where available. CurbWatch stores the plate and state with your account, checks for updates and saves returned tickets and changes for alerts. Syracuse and Washington, DC checks run about once an hour when available. Syracuse searches by plate number alone, so results may include a different vehicle. DC DMV receives both plate and registration state. For DC lookups, CapSolver receives the CAPTCHA image, without your plate, account details or ticket results. Monitoring notifications start on. Turn them off on the vehicle to silence alerts while checks continue. Signing out or removing a vehicle from your garage does not stop account monitoring.</p>
       <p>For New York City monitoring, CurbWatch also saves your license type and sends your plate, registration state and license type to <a href="https://data.cityofnewyork.us/d/nc67-uf89">NYC Open Data</a> to find matching parking tickets. Checks follow city releases, with an additional periodic check. New ticket data is published weekly. The public activity map contains no plate numbers.</p>
       <p>Separately, CurbWatch keeps a public municipal archive to calculate street activity. The archive includes ticket numbers, dates, locations and outcomes. It has no automatic expiration and can retain withdrawn records outside the active map. Removing private account data does not change public records.</p>
+
+      <p>When a city supplies a badge number or officer identifier, we may store it with the ticket in the municipal archive or your monitored ticket history. We leave these identifiers out of maps, app and API responses, and alerts.</p>
 
       <h2>Developer access</h2>
       <p>When you create an API key on the web, we store a digest, a short prefix, your permissions, selected vehicles, access dates and monthly usage. We process the location and time you send for a parking activity lookup without creating a parking stay. We keep requested check results for up to 24 hours. Tickets saved by those checks follow the monitoring settings above.</p>
       <p>If you connect an agent, we store its registration and your authorization. The agent can read the information you select and can request fresh ticket checks if you grant permission. For webhooks, we store the destination and an encrypted signing secret. We send event details and record identifiers to that destination and keep delivery history for seven days.</p>
-      <p>Manage these connections in <strong>Profile → API access</strong> on the web. Signing out leaves them active. Replacing or revoking the key stops future access. Services you connect may keep copies of data they already received.</p>
+      <p>Manage these connections in <strong>Settings → API &amp; MCP</strong> on the web. Signing out leaves them active. Replacing or revoking the key stops future access. Services you connect may keep copies of data they already received.</p>
 
       <h2>Accounts and messages</h2>
+      <p>When you send a bug report from the web or iPhone app, Sentry receives your description and the account details available to the app, including your account ID, first and last names and sign-in email. We use these details to investigate the problem and email you updates.</p>
       <p>When you sign up, we use your first and last name, email and password to create and protect your account. The server stores a password hash. Your phone keeps a session token in Keychain and the server stores a digest of that token. Sessions expire after 30 days unless revoked sooner.</p>
       <p>Parking reminders run on your phone. For account alerts, we use your email address and, if you enable push, a device token. When delivery is enabled, Brevo delivers account email, recovery codes and ticket alerts, and Apple delivers iPhone push notifications. Ticket alert messages omit plates, locations and amounts. We retain delivery status and attempt records to manage delivery.</p>
       <p>We use service providers for hosting, storage and message delivery. We may disclose information when required by law or to investigate abuse. We do not sell personal information or use it for targeted advertising.</p>
@@ -85,6 +90,10 @@
       <p>To request access, correction or deletion of account information, including saved parking history or your whole account, email <a href="mailto:hello@curbwatch.io">hello@curbwatch.io</a> from your account address. Tell us what you want to change. Please leave out passwords, reset codes and precise locations. We may need to verify your identity.</p>
       <p>Account records stay on the service until removed. We may retain records required by law and copies in backups until those backups rotate. Older versions may have left unimported records on a device. Deleting server records does not remove those copies. Your own device backups may contain copies.</p>
 
+      <h2 id="contact">Contact and abuse reports</h2>
+      <p>You can <a href="../contact/index.html">contact us</a> or <a href="../contact/index.html#report-abuse">report abuse</a> without signing in. General inquiries require a reply email. For abuse reports, a safe reply email, plate and state are optional. Please leave out passwords, payment details and precise locations.</p>
+      <p>We store your answers, message, reference number, timestamps and staff review notes to investigate and respond. Abuse reports are stored separately from general messages with separate staff permissions. Submissions stay on file until authorized staff delete them. The form does not send automatic emails or notify a person named in a report.</p>
+      <p>The contact page does not load our website analytics. We use a security cookie to verify submissions and a code derived from your IP address to limit requests for an hour. The form does not add your IP address to your report. Hosting access logs are separate.</p>
       <h2>Questions and updates</h2>
       <p>If you contact us, we use your email and the details you send to handle your request. For privacy questions, including concerns about a child’s data, contact <a href="mailto:hello@curbwatch.io">hello@curbwatch.io</a>. We’ll post changes here with a new date and request consent where required.</p>
     </main>

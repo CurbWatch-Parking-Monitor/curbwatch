@@ -127,10 +127,14 @@ class AgentClient(models.Model):
 
 @receiver(pre_delete, sender="core.Vehicle")
 def forget_results(sender, instance, **kwargs):
+    sender.objects.select_for_update().only("pk").get(pk=instance.pk)
+    clear_vehicle_results(instance)
+
+
+def clear_vehicle_results(instance):
     # Retain the attempt count for the daily budget, never the ticket snapshot.
     from .checks import finish
 
-    sender.objects.select_for_update().only("pk").get(pk=instance.pk)
     jobs = RequestedCheck.objects.filter(vehicle=instance)
     for job_id in jobs.filter(finished=None).values_list("pk", flat=True):
         finish(job_id, "cancelled")

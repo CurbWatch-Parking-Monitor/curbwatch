@@ -96,16 +96,15 @@ import Testing
         #expect(remaining.map(\.id) == ["parking.ended"])
     }
 
-    @MainActor @Test func reminderChoiceSurvivesRelaunchAndSettingsSwitch() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let parking = ParkingStore(defaults: defaults, notifications: TestNotifications()) { try ParkingHistory(inMemory: true) }
+    @MainActor @Test func reminderChoiceComesFromTheAccount() {
+        let parking = ParkingStore(notifications: TestNotifications())
         #expect(parking.remindersOn)
         #expect(parking.reminderLead == .fifteen)
         parking.setRemindersOn(true, lead: .thirty)
         parking.setRemindersOn(false)
-        let reopened = ParkingStore(defaults: defaults, notifications: TestNotifications()) { try ParkingHistory(inMemory: true) }
+        let reopened = ParkingStore(notifications: TestNotifications())
+        #expect(reopened.remindersOn && reopened.reminderLead == .fifteen)
+        reopened.restore(nil, preferences: DriverPreferences(remind: false, lead: 30))
         #expect(!reopened.remindersOn)
         reopened.setRemindersOn(true)
         #expect(reopened.reminderLead == .thirty)
@@ -151,13 +150,10 @@ struct ParkingStoreTests {
     }
 
     @Test func returningFromSettingsRestoresTheCurrentStayOnce() async throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let center = TestNotifications()
-        let store = ParkingStore(defaults: defaults, notifications: center) { try ParkingHistory(inMemory: true) }
+        let store = ParkingStore(notifications: center)
         let stay = session()
-        store.park(stay)
+        store.restore(AccountStay(stay, city: "us-ny-syracuse"), preferences: DriverPreferences())
         let reminder = ParkingReminder(id: "parking.ended", date: stay.end, title: "End", body: "")
         await store.refreshAlerts { [reminder] }
         #expect(store.alerts == .denied)
@@ -179,29 +175,26 @@ struct ParkingStoreTests {
     }
 
     @Test func foregroundNeverPromptsOrRevivesDisabledExpiredOrEndedTimers() async throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let center = TestNotifications()
-        let store = ParkingStore(defaults: defaults, notifications: center) { try ParkingHistory(inMemory: true) }
+        let store = ParkingStore(notifications: center)
         var rebuilds = 0
         let build = { () -> [ParkingReminder] in
             rebuilds += 1
             return []
         }
-        store.park(session())
+        store.restore(AccountStay(session(), city: "us-ny-syracuse"), preferences: DriverPreferences())
         center.permission = .unknown
         await store.refreshAlerts(reminders: build)
         store.setRemindersOn(false)
         center.permission = .allowed
         await store.refreshAlerts(reminders: build)
         store.setRemindersOn(true)
-        store.park(session(start: .now.addingTimeInterval(-10800)))
+        store.restore(AccountStay(session(start: .now.addingTimeInterval(-10800)), city: "us-ny-syracuse"), preferences: DriverPreferences())
         center.permission = .denied
         await store.refreshAlerts(reminders: build)
         center.permission = .allowed
         await store.refreshAlerts(reminders: build)
-        store.leave()
+        store.restore(nil, preferences: DriverPreferences())
         center.permission = .denied
         await store.refreshAlerts(reminders: build)
         center.permission = .allowed
@@ -210,63 +203,52 @@ struct ParkingStoreTests {
         #expect(center.prompts == 0)
     }
 
-    @Test func extendingRestartingAndLeavingRetainSeparateStays() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let history = try ParkingHistory(inMemory: true)
-        let store = ParkingStore(defaults: defaults, notifications: TestNotifications()) { history }
-        var first = session(start: Date.now.addingTimeInterval(-14400))
-        first.source = .blockCenter
-        store.park(first)
-        store.extend(byHours: 1)
-        let resumed = ParkingStore(defaults: defaults, notifications: TestNotifications()) { history }
-        #expect(resumed.session?.hours == 3)
-        var second = session()
-        second.source = .gps
-        resumed.park(second)
-        resumed.leave()
-        #expect(resumed.session == nil)
-        let records = try history.records()
-        try #require(records.count == 2)
-        #expect(records[0].hours == 3)
-        #expect(records[0].leftAt == nil)
-        #expect(records[0].locationSource == "blockCenter")
-        #expect(records[1].leftAt != nil)
-        #expect(records[1].session == second)
-        #expect(records.allSatisfy { !$0.isCurrent })
+    @Test func extendingRestartingAndLeavingUseConfirmedStays() async throws {
+        let store = ParkingStore(signedIn: { 1 }, saveChange: { $0 }, notifications: TestNotifications())
+        let first = AccountStay(session(), city: "us-ny-syracuse")
+        store.restore(first, preferences: DriverPreferences(), owner: 1)
+        var extended = first
+        extended.hours += 1
+        store.submit(extended)
+        while store.writing { await Task.yield() }
+        #expect(store.active?.client_id == first.client_id)
+        #expect(store.session?.hours == 3)
+        var second = AccountStay(session(), city: first.city)
+        second.replaces = first.client_id
+        store.submit(second)
+        while store.writing { await Task.yield() }
+        #expect(store.active?.client_id == second.client_id)
+        second.current = false
+        second.left_at = Date.now.ISO8601Format()
+        store.submit(second)
+        while store.writing { await Task.yield() }
+        #expect(store.session == nil)
     }
 
-    @Test func oldTimerMigratesOnceAndLosesOnlyItsPin() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    @Test func expiredPinDismissalDoesNotReportDeparture() async {
+        let store = ParkingStore(signedIn: { 1 }, saveChange: { change in
+            #expect(!change.current)
+            #expect(change.left_at == nil)
+            return change
+        }, notifications: TestNotifications())
         let old = session(start: Date(timeIntervalSince1970: 1_700_000_000))
-        defaults.set(try JSONEncoder().encode(old), forKey: "parking.session")
-        let history = try ParkingHistory(inMemory: true)
-        for _ in 0..<2 {
-            let restored = ParkingStore(defaults: defaults, notifications: TestNotifications()) { history }
-            #expect(restored.session == nil)
-            #expect(!restored.historyUnavailable)
-        }
-        #expect(defaults.data(forKey: "parking.session") == nil)
-        let records = try history.records()
-        try #require(records.count == 1)
-        #expect(records[0].session == old)
-        #expect(records[0].locationSource == "unknown")
-        #expect(records[0].leftAt == nil)
+        store.restore(AccountStay(old, city: "us-ny-syracuse"), preferences: DriverPreferences(), owner: 1)
+        store.dismissOldPin()
+        while store.writing { await Task.yield() }
+        #expect(store.session == nil)
     }
 
-    @Test func databaseFailurePreservesTheLegacyPin() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let data = try JSONEncoder().encode(session())
-        defaults.set(data, forKey: "parking.session")
-        let store = ParkingStore(defaults: defaults, notifications: TestNotifications()) {
-            throw CocoaError(.fileReadNoPermission)
-        }
-        #expect(store.historyUnavailable)
-        #expect(defaults.data(forKey: "parking.session") == data)
+    @Test func failedSaveNeverBecomesAStayOnRelaunch() async {
+        let store = ParkingStore(signedIn: { 1 }, saveChange: { _ in
+            throw URLError(.notConnectedToInternet)
+        }, notifications: TestNotifications())
+        store.restore(nil, preferences: DriverPreferences(), owner: 1)
+        store.submit(AccountStay(session(), city: "us-ny-syracuse"))
+        while store.writing { await Task.yield() }
+        #expect(store.saveNotice != nil)
+        #expect(store.session == nil)
+        let reopened = ParkingStore(signedIn: { 1 }, notifications: TestNotifications())
+        reopened.restore(nil, preferences: DriverPreferences(), owner: 1)
+        #expect(reopened.session == nil && !reopened.writing)
     }
 }

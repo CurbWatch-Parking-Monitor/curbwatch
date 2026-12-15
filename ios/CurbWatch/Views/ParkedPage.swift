@@ -22,6 +22,8 @@ struct ParkedPage: View {
                     .transition(.move(edge: .leading))
             }
         }
+        .disabled(model.parking.writing)
+        .overlay { if model.parking.writing { ProgressView("Saving…").padding().background(.regularMaterial, in: .capsule) } }
         .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: outlook != nil)
     }
 
@@ -30,10 +32,11 @@ struct ParkedPage: View {
             header(outlook: outlook)
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                if model.parking.historyUnavailable {
-                    Text("Couldn’t access parking history. Your change wasn’t saved. Try again or reopen CurbWatch.")
+                if let notice = model.parking.saveNotice {
+                    Text(notice)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.secondary)
+                    Button("Reload parking") { Task { await model.reloadAccount() } }
                 }
                 // As tall as the risk page's summary, so the panel keeps its size when
                 // you switch pages and the summary's last row meets the rail's foot.
@@ -98,7 +101,7 @@ struct ParkedPage: View {
         } else if model.focusedBlock != nil && model.parking.session == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RemindersRow(model: model)
-                Text("Saving a spot keeps its location and times in your parking history on this iPhone. Account saving also sends new stays to CurbWatch when enabled. Ending a timer clears the pin and keeps the history.")
+                Text("Saving your spot sends its location and times to your account. Ending a timer clears the pin. Your history has no automatic deletion date.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -360,7 +363,7 @@ private struct ParkedDetails: View {
                     }
                 }
                 RemindersRow(model: model)
-                Text("Historical activity comes from \(model.city?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
+                Text("Historical activity comes from \(model.parkingMap?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)

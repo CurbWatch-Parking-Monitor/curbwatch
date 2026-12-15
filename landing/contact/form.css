@@ -1,0 +1,108 @@
+.contact main {
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+  max-width: 1050px;
+  align-items: start;
+  gap: clamp(48px, 8vw, 132px);
+  padding-block: clamp(40px, 8vh, 100px);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.contact-intro > p { margin-top: 20px; font-size: 1.125rem; line-height: 1.55; color: var(--muted); }
+.contact fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.contact legend, .contact form label { font-size: .96rem; font-weight: 610; color: var(--ink); }
+.contact legend { padding: 0; margin-bottom: 8px; }
+#choice { margin-top: 32px; display: grid; gap: 10px; }
+#choice legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#choice label {
+  position: relative;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 18px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--control);
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+}
+#choice label:hover { border-color: var(--blue); }
+#choice label:has(:checked) {
+  color: var(--link);
+  border-color: var(--blue);
+  background: light-dark(#edf4ff, #192947);
+  box-shadow: inset 0 0 0 .5px var(--blue);
+}
+#choice label:has(:focus-visible) { outline: 3px solid var(--link); outline-offset: 3px; }
+#choice label input { margin: 0 0 0 auto; order: 1; }
+#choice svg { width: 23px; height: 23px; stroke-width: 1.8; }
+.contact input[type=radio] { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
+.contact-intro p.safety { font-size: .94rem; color: var(--ink); }
+.contact-content {
+  background: light-dark(#fff, #191d26);
+  box-shadow: 0 12px 45px light-dark(#1733720c, #0002);
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  padding: clamp(24px, 3vw, 40px);
+}
+.contact form { display: grid; gap: 20px; }
+.contact form label { display: block; }
+.contact label span { font-weight: 420; color: var(--muted); }
+.contact :is(input:not([type=radio]), select, textarea) {
+  display: block;
+  font: 440 1rem/1.4 Inter, system-ui, sans-serif;
+  letter-spacing: -.015em;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 7px;
+  color: var(--ink);
+  background-color: var(--control);
+  width: 100%;
+  min-width: 0;
+}
+.contact textarea { resize: vertical; min-height: 110px; }
+.contact :is(textarea, input)::placeholder { color: var(--muted); opacity: .88; }
+.contact small, .contact .privacy { font-size: .87rem; color: var(--muted); }
+.contact small { margin-top: -13px; }
+.contact .privacy { margin-top: 18px; }
+.contact .primary { width: 100%; padding-block: .88em; font-size: 1rem; }
+.contact .primary:disabled { cursor: progress; opacity: .7; }
+.contact .ongoing { display: flex; flex-wrap: wrap; column-gap: 24px; }
+.contact .ongoing label { display: flex; align-items: center; gap: 7px; min-height: 36px; cursor: pointer; font-weight: 480; }
+.contact .ongoing input { margin: 0; }
+.vehicle-fields { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; }
+.vehicle-fields input { text-transform: uppercase; }
+.contact .error { color: light-dark(#ad2336, #ff9faa); font-size: .95rem; }
+#receipt svg { width: 44px; height: 44px; stroke-width: 1.6; color: var(--blue); }
+#receipt h2 { margin: 14px 0; }
+#receipt .primary { margin-top: 24px; }
+#reference { font-size: .9rem; font-variant-numeric: tabular-nums; user-select: all; }
+@media (max-width: 850px) {
+  .contact main { display: block; max-width: 580px; padding-block: 32px 48px; }
+  .contact-intro > p { font-size: 1rem; margin-top: 14px; }
+  #choice { grid-template-columns: 1fr 1fr; margin-block: 22px; }
+  #choice label { justify-content: center; padding: 13px 5px; gap: 7px; font-size: .92rem; }
+  #choice label input { position: absolute; opacity: 0; }
+  #choice label svg { width: 20px; height: 20px; }
+  .contact-intro .safety { margin-bottom: 24px; }
+}
+@media (max-width: 560px) {
+  .contact-content { border: 0; background: none; padding: 0; box-shadow: none; }
+  .contact form { gap: 18px; }
+  .contact .ongoing { justify-content: space-between; gap: 8px; }
+  .vehicle-fields { grid-template-columns: auto 38%; gap: 12px; }
+  .vehicle-fields label { font-size: .87rem; }
+  .contact main { padding-block: 20px 36px; }
+}
+@media (max-width: 365px) {
+  #choice label svg { display: none; }
+  .vehicle-fields { grid-template-columns: 1fr; }
+}

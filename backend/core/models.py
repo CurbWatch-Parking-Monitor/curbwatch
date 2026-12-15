@@ -40,6 +40,10 @@ class User(AbstractUser):
 
 
 class Session(models.Model):
+    def __str__(self):
+        # The default representation exposes the digest in admin cascade previews.
+        return "Browser session" if self.browser else "Mobile session"
+
     digest = models.CharField(max_length=64, primary_key=True)
     browser = models.BooleanField(default=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -69,12 +73,27 @@ class City(Refreshable):
     revision = models.CharField(max_length=64)
     snapshot = models.BinaryField()
     summary = models.JSONField()
+    archive_state = models.JSONField(default=dict, editable=False)
 
     class Meta:
         verbose_name_plural = "cities"
 
     def __str__(self):
         return self.code
+
+
+class ActivitySlice(models.Model):
+    """Disposable map totals for a calendar month or a clipped boundary month."""
+
+    city = models.ForeignKey(City, on_delete=models.CASCADE)
+    start = models.DateField()
+    end = models.DateField()
+    totals = models.BinaryField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["city", "start"], name="activity_slice_start")
+        ]
 
 
 class Block(models.Model):
@@ -161,14 +180,23 @@ class Vehicle(Refreshable):
     plate = models.CharField(max_length=12)
     state = models.CharField(max_length=2)
     license_type = models.CharField(max_length=3, blank=True, default="")
+    notifications_enabled = models.BooleanField(default=True)
     source_updated_at = models.DateTimeField(null=True, blank=True)
     confirmed_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.state} {self.plate}"
+        # One plate may have multiple city subscriptions and multiple owners.
+        kind = f" {self.license_type}" if self.license_type else ""
+        return f"{self.state} {self.plate}{kind} · {self.city_id} · Account {self.user_id}"
 
     class Meta:
         verbose_name = "monitored vehicle"
+        indexes = [
+            models.Index(fields=["city", "plate", "state", "license_type"], name="vehicle_lookup"),
+            models.Index(
+                fields=["lease"], condition=models.Q(lease__isnull=False), name="vehicle_lease"
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "city", "state", "plate", "license_type"],
@@ -178,15 +206,121 @@ class Vehicle(Refreshable):
         ordering = ["-confirmed_at", "id"]
 
 
+class ContactSubmission(models.Model):
+    """Shared workflow fields only. Each inbox has its own table and permissions."""
+
+    class Status(models.TextChoices):
+        NEW = "new", "New"
+        REVIEW = "review", "In review"
+        RESOLVED = "resolved", "Resolved"
+        SPAM = "spam", "Spam"
+
+    reference = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    message = models.TextField(max_length=4000)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.NEW)
+    internal_notes = models.TextField(blank=True)
+
+    class Meta:
+        abstract = True
+        ordering = ["-submitted_at"]
+
+    def __str__(self):
+        # Appears in admin logs and recent actions. Never use the message or email here.
+        return f"{self._meta.verbose_name.title()} {self.reference}"
+
+
+class ContactInquiry(ContactSubmission):
+    class Topic(models.TextChoices):
+        GENERAL = "general", "General question"
+        SUPPORT = "support", "Account or app help"
+        PRIVACY = "privacy", "Privacy or data request"
+        FEEDBACK = "feedback", "Feedback or suggestion"
+        OTHER = "other", "Something else"
+
+    topic = models.CharField(max_length=12, choices=Topic.choices)
+    email = models.EmailField("reply email")
+
+    class Meta(ContactSubmission.Meta):
+        verbose_name_plural = "contact inquiries"
+
+
+class AbuseReport(ContactSubmission):
+    class Category(models.TextChoices):
+        MONITORING = "monitoring", "Unwanted vehicle monitoring"
+        HARASSMENT = "harassment", "Stalking or harassment"
+        ACCOUNT = "account", "Account misuse"
+        PRIVACY = "privacy", "Exposure of private information"
+        OTHER = "other", "Something else"
+
+    class Ongoing(models.TextChoices):
+        YES = "yes", "Yes"
+        NO = "no", "No"
+        UNSURE = "unsure", "Unsure"
+
+    category = models.CharField(max_length=12, choices=Category.choices)
+    ongoing = models.CharField("still happening", max_length=6, choices=Ongoing.choices)
+    plate = models.CharField(max_length=18, blank=True)
+    state = models.CharField("registration state", max_length=2, blank=True)
+    email = models.EmailField("safe reply email", blank=True)
+
+
+class PlateActivity(models.Model):
+    """Short-lived counters independent of a monitored vehicle's lifetime."""
+
+    class Kind(models.TextChoices):
+        ADD = "add", "Added registration"
+        STOP = "stop", "Stopped registration"
+        LOOKUP = "lookup", "Unmonitored lookup"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    digest = models.CharField(max_length=64, blank=True, editable=False)
+    occurred_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "occurred_at"], name="plate_activity_window")]
+
+
+class PlateReview(models.Model):
+    """Staff review queue. A flag never changes an account's permissions."""
+
+    class Reason(models.TextChoices):
+        CHURN = "churn", "Repeated additions and stops"
+        ADDITIONS = "additions", "Many different plates added"
+        LOOKUPS = "lookups", "Many different unmonitored plates checked"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    reason = models.CharField(max_length=12, choices=Reason.choices)
+    flagged_at = models.DateTimeField(db_index=True)
+    reviewed_at = models.DateTimeField(null=True)
+    additions = models.PositiveIntegerField()
+    stops = models.PositiveIntegerField()
+    distinct_added = models.PositiveIntegerField()
+    distinct_checked = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "reason"], name="one_plate_review_per_reason")
+        ]
+        ordering = ["-flagged_at"]
+
+    def __str__(self):
+        return f"Account {self.user_id} · {self.get_reason_display()}"
+
+
 class Ticket(models.Model):
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE)
     number = models.CharField(max_length=80)
+    badge_number = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    officer_id = models.CharField(max_length=64, null=True, blank=True, editable=False)
     details = models.JSONField()
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return self.number
+        return f"{self.number} · {self.vehicle}"
 
     class Meta:
         verbose_name = "vehicle ticket"
@@ -197,6 +331,9 @@ class Ticket(models.Model):
 
 
 class Notification(models.Model):
+    def __str__(self):
+        return f"{self.event.title()} · Ticket #{self.ticket_id} · Notification #{self.pk}"
+
     ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE)
     event = models.CharField(max_length=16)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -211,6 +348,8 @@ class PublicViolation(models.Model):
 
     city = models.ForeignKey(City, on_delete=models.PROTECT)
     ticket_number = models.TextField()
+    badge_number = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    officer_id = models.CharField(max_length=64, null=True, blank=True, editable=False)
     issued_on = models.DateField(null=True)
     status = models.TextField(null=True)
     feature = models.JSONField()

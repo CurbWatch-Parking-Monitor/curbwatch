@@ -23,6 +23,7 @@ final class VehicleDraft: Hashable {
 
     var state: PlateState? = .newYork
     var licenseType = "PAS"
+    var notificationsEnabled = true
     private(set) var saving = false
     var nickname = ""
     /// "I checked the plate text and want to save it even though no tickets were found."
@@ -121,13 +122,27 @@ final class VehicleDraft: Hashable {
         guard case .checked(let lookup) = check, lookup.plate == normalizedPlate else {
             throw VehicleStoreError.lookupRequired
         }
-        _ = try store.validatedTickets(lookup, confirmedNoTickets: confirmedNoTickets)
+        let tickets = try store.validatedTickets(lookup, confirmedNoTickets: confirmedNoTickets)
         saving = true
         defer { saving = false }
-        let registration = GarageRegistration(plate: lookup.plate, state: state.code, license_type: licenseType)
+        let candidate = Vehicle(id: UUID(), plate: lookup.plate, state: state,
+                                nickname: Vehicle.normalizedNickname(nickname), kind: .car,
+                                addedAt: lookup.checkedAt, lastChecked: lookup.checkedAt, lastSuccess: lookup.checkedAt)
+        let car = AccountCar(candidate, state: state, license: licenseType,
+                             history: tickets.map { SavedTicket($0, seenAt: lookup.checkedAt) })
+        let registration = GarageRegistration(plate: lookup.plate, state: state.code, license_type: licenseType,
+                                              notifications_enabled: notificationsEnabled, car: car)
         let name = nickname
         let confirmed = confirmedNoTickets
         try await enroll(registration)
+        if store.accountBacked {
+            let account = try await AccountStorage.load()
+            guard let saved = account.cars.first(where: { $0.plate == lookup.plate && $0.state == state }) else {
+                throw URLError(.badServerResponse)
+            }
+            store.apply(saved)
+            return saved.vehicle
+        }
         return try store.add(lookup, kind: .car, nickname: name, state: state,
                              confirmedNoTickets: confirmed)
     }

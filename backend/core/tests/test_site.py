@@ -22,6 +22,7 @@ class PublicSiteTests(SimpleTestCase):
                 self.assertIn("monitoring.js", html)
                 self.assertIn("privacy/index.html", html)
                 self.assertIn("terms/index.html", html)
+                self.assertIn("contact/index.html", html)
                 if path != "/":
                     self.assertIn("mailto:hello@curbwatch.io", html)
                 else:
@@ -44,13 +45,15 @@ class PublicSiteTests(SimpleTestCase):
 
     def test_static_links_and_assets(self):
         # The same relative links work on disk and through WhiteNoise.
-        for page in ("", "privacy/", "terms/", "support/"):
+        for page in ("", "privacy/", "terms/", "support/", "contact/"):
             with self.subTest(page=page):
                 url = f"/{page}index.html"
                 response = self.client.get(url)
                 self.assertIn(response.status_code, (301, 302))
                 self.assertEqual(urljoin(url, response["Location"]), f"/{page}")
         for asset in (
+            "contact/form.js",
+            "contact/form.css",
             "style.css",
             "theme.js",
             "demo.js",
@@ -60,6 +63,14 @@ class PublicSiteTests(SimpleTestCase):
         ):
             with self.subTest(asset=asset):
                 self.assertEqual(self.client.head(f"/{asset}").status_code, 200)
+
+    def test_contact_page_omits_analytics(self):
+        response = self.client.get("/contact/")
+        self.assertEqual(response.status_code, 200)
+        html = b"".join(response.streaming_content).decode()
+        self.assertIn("<h1>Contact us</h1>", html)
+        self.assertIn("Report abuse", html)
+        self.assertNotIn("monitoring.js", html)
 
     @patch.dict(os.environ, {"SENTRY_DSN": "server-only", "SENTRY_AUTH_TOKEN": "private"})
     def test_browser_monitoring_only_exposes_public_settings(self):
@@ -117,7 +128,26 @@ class PublicSiteTests(SimpleTestCase):
                 with self.subTest(dsn=invalid), patch.dict(os.environ, SENTRY_WEB_DSN=invalid):
                     self.assertEqual(self.client.get("/web-config.json").json(), {})
 
+    def test_missing_page_links_work_from_nested_paths(self):
+        response = self.client.get("/missing/parking/spot/")
+        self.assertContains(response, "You’ve been<br><span>curbstopped.</span>", status_code=404)
+        self.assertContains(response, "We’ll let you off with a warning.", status_code=404)
+        self.assertContains(response, "<strong>404</strong>", status_code=404)
+        for link in (
+            'href="/"',
+            'href="/style.css"',
+            'src="/theme.js"',
+            'href="/privacy/"',
+            'href="/terms/"',
+        ):
+            self.assertContains(response, link, status_code=404)
+
+    def test_non_html_request_skips_the_website(self):
+        response = self.client.get("/missing/", HTTP_ACCEPT="application/json")
+        self.assertNotContains(response, "curbstopped", status_code=404)
+
     def test_site_does_not_replace_api_routes(self):
-        self.assertEqual(self.client.get("/api/v1/unknown/").status_code, 404)
+        for url in ("/api/v1/unknown/", "/api/v1/web/unknown/", "/api/public/v1/unknown/"):
+            self.assertNotContains(self.client.get(url), "curbstopped", status_code=404)
         self.assertEqual(self.client.get("/backend/config/settings.py").status_code, 404)
         self.assertEqual(self.client.get("/admin/").status_code, 302)

@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['web/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
   pull_request:
-    paths: ['web/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'landing/**', 'ios/CurbWatch/Resources/**', '.github/workflows/web.yml']
 permissions:
   contents: read
 jobs:

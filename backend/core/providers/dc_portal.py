@@ -9,6 +9,7 @@ import httpx
 
 from .capsolver import solve_image
 from .syracuse_portal import PortalError
+from .ticket_diagnostics import Stage, monitor_ticket_parse
 
 BASE = "https://prodpci.etimspayments.com"
 INPUT = "/pbw/include/dc_parking/input.jsp?ticketType=P"
@@ -99,16 +100,31 @@ def money(value):
 
 
 def tickets(page, plate, state):
+    if page.errors == [CAPTCHA_ERROR]:
+        raise PortalError("DC rejected the ticket lookup")
+    # DC parsing is still under development. We need a positive result from an
+    # authorized real plate to verify the table layout. An error means the
+    # response could not be verified, never that the driver has no tickets.
+    with monitor_ticket_parse("DC") as counts:
+        counts.returned = len(page.fields.get("ticketTotalPayment", [])) or None
+        return _read_tickets(page, plate, state, counts)
+
+
+def _read_tickets(page, plate, state, counts):
     if page.errors:
         # Only this exact, explicit response establishes an empty lookup.
         if (
             page.errors == ["Plate is not found"]
             and "inputForm" in page.closed
+            and "selectForm" not in page.closed
+            and not page.rows
+            and not counts.returned
             and page.fields.get("plateNumber") == [plate]
             and page.fields.get("statePlate") == [state]
         ):
             return []
         raise PortalError("DC rejected the ticket lookup")
+    counts.stage = Stage.IDENTITY
     identity = re.search(
         r"Inquiring Document: Plate\s+([A-Z]{2})([A-Z0-9]+)\b", clean("".join(page.text))
     )
@@ -119,7 +135,9 @@ def tickets(page, plate, state):
         or identity.groups() != (state, plate)
     ):
         raise PortalError("DC returned an unrecognized plate response")
+    counts.matched = True
     result = []
+    counts.stage = Stage.LAYOUT
     header_found = False
     for cells in page.rows:
         values = [clean("".join(cell["text"])) for cell in cells]
@@ -128,6 +146,7 @@ def tickets(page, plate, state):
             continue
         if not header_found or len(cells) != len(HEADERS):
             continue
+        counts.stage = Stage.ROW
         number, issued, description, location, amount = values
         number = number.lstrip("*")
         if not re.fullmatch(r"\d+", number):
@@ -161,11 +180,14 @@ def tickets(page, plate, state):
                 "status": status,
             }
         )
+        counts.parsed = len(result)
+    if not result:
+        raise PortalError("DC returned no recognizable ticket rows")
+    counts.stage = Stage.TOTALS
     balances = [money(value) for value in page.fields.get("ticketTotalPayment", [])]
     total = page.fields.get("allTotalPayment", [])
     if (
-        not result
-        or len({row["ticket_number"] for row in result}) != len(result)
+        len({row["ticket_number"] for row in result}) != len(result)
         or balances != [row["balance_cents"] for row in result]
         or len(total) != 1
         or money(total[0]) != sum(balances)

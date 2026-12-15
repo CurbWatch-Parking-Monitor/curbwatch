@@ -28,7 +28,12 @@ struct MobileAPI: Sendable {
         let errorDescription: String?
         init(_ status: Int, _ data: Data) {
             self.status = status
-            if status == 400, let fields = try? JSONDecoder().decode([String: [String]].self, from: data),
+            if status == 409 || status == 429,
+               let fields = try? JSONDecoder().decode([String: String].self, from: data),
+               let code = fields["code"], ["garage_capacity", "plate_capacity", "plate_add_limit"].contains(code),
+               let detail = fields["detail"] {
+                errorDescription = detail
+            } else if status == 400, let fields = try? JSONDecoder().decode([String: [String]].self, from: data),
                let message = fields.values.compactMap({ $0.first }).first {
                 errorDescription = message
             } else if status == 400 || status == 401 {

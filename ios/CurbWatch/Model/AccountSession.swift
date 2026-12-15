@@ -30,8 +30,11 @@ struct AccountKeychain: AccountVault {
             guard status == errSecSuccess || status == errSecItemNotFound else { throw AccountError.storage }
             return
         }
+        // Persist only session credentials and the ID needed to validate /me.
+        var credentials = grant
+        credentials.user = AccountUser(id: grant.user.id, firstName: "", lastName: "", email: "")
         let values: [String: Any] = [
-            kSecValueData as String: try JSONEncoder().encode(grant),
+            kSecValueData as String: try JSONEncoder().encode(credentials),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
@@ -51,8 +54,6 @@ final class AccountSession {
     private var grant: AccountGrant? {
         didSet {
             guard oldValue?.user.id != grant?.user.id else { return }
-            let preferences = UserDefaults.standard
-            saveParking = grant.map { preferences.bool(forKey: "syncParking.\($0.user.id)") } ?? false
             push.restore(grant)
         }
     }
@@ -76,12 +77,7 @@ final class AccountSession {
         message = nil
         defer { busy = false }
         do {
-            guard let documents = AccountDocuments.bundled else {
-                throw AccountError.invalid("The account documents could not be loaded. Please update CurbWatch.")
-            }
-            var result = try await api.authenticate(form)
-            result.localAcceptance = LegalAcceptance(privacy: documents.privacy.version,
-                                                     terms: documents.terms.version, date: .now)
+            let result = try await api.authenticate(form)
             do {
                 try vault.store(result)
             } catch {
@@ -141,11 +137,16 @@ final class AccountSession {
             if grant?.token == current.token { invalidate() }
             throw AccountError.unauthorized
         }
-        // Only the authenticated endpoint's 204 confirms deletion. Device-only
-        // records are shared across logins and have no account owner.
+        // Remove only the confirmed account's phone copy. Earlier shared files
+        // cannot safely be attributed to this driver.
         guard grant?.token == current.token else { return }
         grant = nil
         message = nil
+        do {
+            try AccountParking.erase(owner: current.user.id)
+        } catch {
+            message = "Your account was deleted. Couldn’t remove its parking copy from this iPhone."
+        }
         do {
             try vault.store(nil)
         } catch {
@@ -177,14 +178,6 @@ final class AccountSession {
 
     let push: TicketPush
     var signedIn: Bool { token != nil }
-    private(set) var saveParking = false
-    var parkingOwner: Int? { saveParking ? user?.id : nil }
-
-    func enableParking(_ value: Bool) {
-        guard let user else { return }
-        saveParking = value
-        UserDefaults.standard.set(value, forKey: "syncParking.\(user.id)")
-    }
 
     func privateRequest(_ path: String, method: String = "GET", body: Data? = nil,
                         query: [URLQueryItem] = []) async throws -> Data {

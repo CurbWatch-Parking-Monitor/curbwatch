@@ -4,6 +4,10 @@ import { firstValueFrom } from "rxjs";
 import { openDB } from "idb";
 import { Point, hr } from "./risk.ts";
 
+export const garageLimit = 5;
+export const garageFull =
+  "This garage holds five vehicles. Remove one from your garage to save another. Account monitoring is managed separately in Settings.";
+
 export interface User {
   id: number;
   email: string;
@@ -53,6 +57,7 @@ export interface Car {
   plate: string;
   name: string;
   state: string;
+  retryAt?: number;
   checked: number;
   success: number;
   error?: string;
@@ -70,6 +75,7 @@ export interface Profile {
   remote: boolean;
 }
 export interface Enrolled {
+  notifications_enabled: boolean;
   id: string;
   city: string;
   plate: string;
@@ -109,10 +115,23 @@ export type History = {
 export function end(s: Stay) {
   return s.start + s.hours * hr;
 }
+export function reminderTimes(s: Stay) {
+  return {
+    rise: (s.rise || 0) - 900000,
+    ending: end(s) - 900000,
+    ended: end(s),
+  };
+}
 export function message(e: unknown): string {
   if (e instanceof HttpErrorResponse) {
     if (e.status === 0)
       return "No connection. Check your network and try again.";
+    if (
+      (e.status === 409 || e.status === 429) &&
+      ["garage_capacity", "plate_capacity", "plate_add_limit"].includes(e.error?.code) &&
+      typeof e.error?.detail === "string"
+    )
+      return e.error.detail;
     if (e.status === 429)
       return (
         "Too many checks. Try again in " +
@@ -144,9 +163,12 @@ export function merge(previous: Ticket[], fresh: Ticket[]) {
 export function owed(c: Car) {
   return c.tickets.reduce((a, t) => a + Math.max(0, t.balance_cents ?? 0), 0);
 }
+export function isPaid(t: Ticket) {
+  return t.status_id === 19 || t.status === "Paid in full";
+}
 export function paid(c: Car) {
   return c.tickets
-    .filter((t) => t.status_id === 19 || t.status === "Paid in full")
+    .filter(isPaid)
     .reduce(
       (a, t) =>
         a +
@@ -191,6 +213,7 @@ export class Store {
   expiresAt = 0;
   pushKey = "";
   ticketPush = false;
+  requestingNotifications = false;
   service = false;
   profile = defaultProfile();
   cars: Car[] = [];
@@ -533,9 +556,10 @@ export class Store {
     else if (s.id === this.current?.id) this.stays = [];
     this.channel?.postMessage("data");
   }
-  async enroll(car: Car, importing = false) {
+  async enroll(car: Car, importing = false, notifications_enabled?: boolean) {
     const result = await this.private<Enrolled[]>("vehicles/garage/", "POST", {
       importing,
+      notifications_enabled,
       plate: car.plate,
       state: car.state,
       license_type: car.license_type,
@@ -554,6 +578,7 @@ export class Store {
     if (!saved?.id || this.loadError)
       throw Error("Could not verify the saved vehicle. Reload your account.");
     this.channel?.postMessage("data");
+    return result[0];
   }
   async garage(plate: string, car: Car | undefined, expected: Car) {
     if (!expected.id || !expected.revision || !this.cars.includes(expected))
@@ -569,12 +594,36 @@ export class Store {
     this.seq++;
     this.channel?.postMessage("data");
   }
-  async subscription(interactive = true) {
+  get notificationPermission() {
+    return window.isSecureContext &&
+      typeof window.Notification?.requestPermission === "function"
+      ? Notification.permission
+      : "unavailable";
+  }
+  async requestNotifications() {
     if (
-      !this.pushKey ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window)
+      this.notificationPermission !== "default" ||
+      this.requestingNotifications
     )
+      return;
+    this.requestingNotifications = true;
+    try {
+      await Notification.requestPermission();
+    } catch {
+      this.notify(
+        "Couldn’t request permission. Check your browser’s site settings.",
+      );
+    } finally {
+      this.requestingNotifications = false;
+    }
+  }
+  get supportsPush() {
+    return (
+      !!this.pushKey && "serviceWorker" in navigator && "PushManager" in window
+    );
+  }
+  async subscription(interactive = true) {
+    if (!this.supportsPush)
       throw Error(
         "Web Push is unavailable. On iPhone or iPad, add CurbWatch to the Home Screen first.",
       );
@@ -611,11 +660,7 @@ export class Store {
     const events: Record<string, string> = {};
     const s = this.current;
     if (enabled && s && this.profile.remind) {
-      for (const [key, stamp] of Object.entries({
-        ending: end(s) - 900000,
-        ended: end(s),
-        rise: (s.rise || 0) - 900000,
-      })) {
+      for (const [key, stamp] of Object.entries(reminderTimes(s))) {
         if (stamp > Date.now()) events[key] = new Date(stamp).toISOString();
       }
     }

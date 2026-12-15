@@ -33,6 +33,7 @@ import {
   AreaResult,
   Point,
   SYR,
+  MONTGOMERY,
   places,
   parts,
   clock,
@@ -77,6 +78,7 @@ export class App {
   places = Object.entries(places).filter(([code]) => code === SYR);
   overview = false;
   syr = SYR;
+  montgomery = MONTGOMERY;
   end = end;
   city!: City;
   offline!: City;

@@ -1,16 +1,12 @@
 import re
-import time
 from uuid import UUID
 
 from django.conf import settings
-from django.core.cache import cache
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.utils.crypto import salted_hmac
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
-from rest_framework.exceptions import Throttled
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -28,16 +24,15 @@ from .models import (
     User,
     Vehicle,
 )
-from .plate_checks import SYRACUSE, PlateLookup
 from .providers import (
     buffalo,
     enabled_checkers,
+    montgomery,
+    montgomery_portal,
     new_york_city,
     nyc_finance,
-    syracuse_portal,
     washington_dc,
 )
-from .providers.issuers import ticket_details
 from .public import Coordinates, Timestamp
 
 
@@ -188,54 +183,6 @@ def enroll_vehicle(user, plate, state, **fields):
     )
 
 
-class LookupRequest(serializers.Serializer):
-    plate = serializers.RegexField(r"^[a-zA-Z0-9]{1,10}\Z", trim_whitespace=False)
-    confirmed = ExplicitConsent()
-
-    def validate_plate(self, value):
-        # DRF otherwise accepts numbers and silently loses leading zeroes.
-        if not isinstance(self.initial_data["plate"], str):
-            raise serializers.ValidationError("Confirm a valid plate.")
-        return value.upper()
-
-
-class LookupResult(serializers.Serializer):
-    tickets = serializers.ListField(child=serializers.DictField())
-
-
-class Lookup(APIView):
-    """One Syracuse lookup for a signed-in account, without enrolling the plate."""
-
-    # Keep the existing counters and digest namespace shared by both clients.
-    throttle_scope = "web_lookup"
-    cooldown = 120
-
-    @extend_schema(request=LookupRequest, responses=LookupResult)
-    def post(self, request):
-        if not settings.ENABLE_CHECKS:
-            return Response({"detail": "Ticket checks are disabled."}, status=503)
-        form = LookupRequest(data=request.data)
-        form.is_valid(raise_exception=True)
-        plate = form.validated_data["plate"]
-        # Reserve the full window before contacting the portal, even if the check fails.
-        key = "lookup:" + salted_hmac("web-lookup", plate).hexdigest()
-        now = time.time()
-        if not cache.add(key, now + self.cooldown, timeout=self.cooldown):
-            deadline = cache.get(key, now + 1)
-            raise Throttled(wait=max(1, deadline - now))
-        with PlateLookup(SYRACUSE, plate).lock(wait=False) as acquired:
-            if not acquired:
-                raise Throttled(wait=self.cooldown)
-            plate_limits.note_lookup(request.user, plate)
-            try:
-                tickets = syracuse_portal.check(plate)
-                return Response({"tickets": [ticket_details(row) for row in tickets]})
-            except (syracuse_portal.PortalError, ValueError, TypeError, KeyError):
-                return Response(
-                    {"detail": "Syracuse could not verify this plate. Try again later."}, status=503
-                )
-
-
 class VehicleData(serializers.ModelSerializer):
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.only("code"))
     state = serializers.RegexField(r"^[A-Z]{2}$")
@@ -283,6 +230,11 @@ class VehicleData(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"plate": "Check the registration state and plate."}
                 )
+        elif data["city"].pk == montgomery.CODE and (
+            data["state"] not in montgomery_portal.STATES
+            or not montgomery_portal.valid_plate(data["plate"])
+        ):
+            raise serializers.ValidationError({"plate": "Check the registration state and plate."})
         elif data["city"].pk == buffalo.CODE and (
             data["state"] not in nyc_finance.STATES or not nyc_finance.valid_plate(data["plate"])
         ):
@@ -487,6 +439,8 @@ class GarageMonitoring(APIView):
         importing = fields.pop("importing")
         # Do not silently enroll drivers in future cities outside the save disclosure.
         supported = {"us-ny-syracuse", washington_dc.CODE, new_york_city.CODE, buffalo.CODE}
+        if fields["state"] in montgomery_portal.STATES:
+            supported.add(montgomery.CODE)
         enabled = supported.intersection(enabled_checkers()) if settings.ENABLE_CHECKS else set()
         cities = City.objects.filter(pk__in=enabled).order_by("pk").values_list("pk", flat=True)
         vehicles = []

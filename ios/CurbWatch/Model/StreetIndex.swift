@@ -75,7 +75,7 @@ final class StreetIndex {
         var streets: [StreetEntry] = []
         var code: String?
         try query("""
-            SELECT city, key, lines, slots, street, number, first, last, tickets, fine, categories
+            SELECT city, key, lines, slots, street, number, first, last, tickets, fine, categories, weekdays
             FROM extent JOIN ink USING(id) JOIN details USING(id)
             WHERE x0 <= ? AND x1 >= ? AND y0 <= ? AND y1 >= ?
             ORDER BY street, number, id
@@ -101,7 +101,9 @@ final class StreetIndex {
                 from: row.text(6), to: row.text(7), lines: paths, ticketCount: row.integer(8),
                 typicalFine: sqlite3_column_type(row.statement, 9) == SQLITE_NULL ? nil : row.integer(9),
                 topCategories: try JSONDecoder().decode([String].self, from: Data(row.text(10).utf8)),
-                masks: masks, key: row.text(1)
+                masks: masks, key: row.text(1),
+                weekdays: sqlite3_column_type(row.statement, 11) == SQLITE_NULL
+                    ? nil : try JSONDecoder().decode([Int].self, from: Data(row.text(11).utf8))
             ))
         }
         guard let code, let city = cities[code] else { return nil }

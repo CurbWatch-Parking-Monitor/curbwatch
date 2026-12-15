@@ -30,6 +30,7 @@ targets:
           - "$(SRCROOT)/CurbWatch/Resources/syracuse-risk.json"
           - "$(SRCROOT)/../backend/seeds/new-york-city.json.gz"
           - "$(SRCROOT)/../backend/seeds/washington-dc.json.gz"
+          - "$(SRCROOT)/../backend/seeds/montgomery-county.json.gz"
         outputFiles:
           - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/streets.sqlite"
         script: |

@@ -2,6 +2,7 @@ import {
   BUFFALO,
   colors,
   DC,
+  MONTGOMERY,
   NYC,
   places,
   SYR,
@@ -101,7 +102,7 @@ export function overview(width: number, height: number) {
   const landscape = height <= 470;
   const left = width < 730 ? 80 : 150;
   const right = width < 730 && height < 830 ? 141 : 90;
-  const bottom = landscape ? 95 : 180;
+  const bottom = landscape ? 95 : 285;
   const paddingTop = landscape ? 70 : 110;
   const scale = Math.min(
     Math.max(20, (width - left - right) / (east - west)),
@@ -118,6 +119,8 @@ export function overview(width: number, height: number) {
 const coverage: Record<string, Bounds> = {
   [SYR]: { west: -76.22, east: -76.06, south: 42.97, north: 43.1 },
   [BUFFALO]: { west: -78.93, east: -78.78, south: 42.81, north: 42.98 },
+  // Downtown Bethesda overlaps the broader DC bounds.
+  [MONTGOMERY]: { west: -77.103, east: -77.085, south: 38.975, north: 38.995 },
   [DC]: { west: -77.13, east: -76.89, south: 38.8, north: 39.01 },
   [NYC]: { west: -74.27, east: -73.69, south: 40.48, north: 40.93 },
 };

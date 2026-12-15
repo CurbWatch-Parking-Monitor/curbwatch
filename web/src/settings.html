@@ -219,7 +219,7 @@
         <label
           >City<select
             [(ngModel)]="code"
-            (ngModelChange)="plate = ''; state = code === dc ? 'DC' : 'NY'"
+            (ngModelChange)="plate = ''; state = code === dc ? 'DC' : code === montgomery ? 'MD' : 'NY'"
           >
             @for (c of cities; track c.code) {
               <option [value]="c.code">{{ names[c.code].name }}</option>
@@ -247,7 +247,7 @@
         }
         <label
           >Registration state<select [(ngModel)]="state">
-            @for (s of states; track s) {
+            @for (s of (code === montgomery ? countyStates : states); track s) {
               <option>{{ s }}</option>
             }
           </select></label
@@ -266,6 +266,12 @@
             type are sent to NYC Open Data.
           </p>
         }
+        @if (code === montgomery) {
+          <p class="fine">
+            Montgomery County receives your plate and state. Tickets can take up to seven days to appear.
+            Verify balances with the <a href="https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp" target="_blank" rel="noreferrer">county portal</a>.
+          </p>
+        }
         @if (code === buffalo) {
           <p class="fine">
             BuffaloNYBillPay receives your plate and registration state.
@@ -280,7 +286,7 @@
         }
         <p class="fine">
           Enroll only vehicles you are authorized to monitor. The first check
-          establishes a baseline. Buffalo, DC and Syracuse checks run about hourly.
+          establishes a baseline. Buffalo, DC, Syracuse and Montgomery County checks run about hourly.
         </p>
         <button
           class="primary"
@@ -317,40 +323,47 @@
         <p>No enrolled vehicles.</p>
       }
     }
-    @if (page === "tickets") {
-      @if (selected; as v) {
-        <h2>{{ v.plate }}</h2>
-        <cw-vehicle-notifications [registration]="v" />
+    @if (page === "tickets") { @if (selected; as v) {
+    <h2>{{ v.state }} {{ v.plate }}</h2>
+    <p>{{ names[v.city]?.name }}</p>
+    @if (v.failures) {
+      <p class="fine">Latest check failed. Showing saved history.</p>
+    } @else if (!v.last_success) {
+      <p class="fine">Waiting for the first scheduled check.</p>
+    }
+    @if (ticketCount) { <p>{{ tickets.length }} of {{ ticketCount }} saved tickets</p> }
+    <cw-vehicle-notifications [registration]="v" />
+    } @for (t of tickets; track t.number) {
+    <article>
+      <div class="ticket-meta">
+        <h3>{{ t.number }}</h3>
+        <cw-ticket-status [ticket]="t.details" [full]="true" />
+      </div>
+      <p>{{ t.details.description }} {{ t.details.location_name }}</p>
+      <p>
+        {{ t.details.issue_day || t.details.issued_on || (t.details.issued_at |
+        date: "medium") }}
+      </p>
+      <p>
+        Fine {{ money(t.details.fine_cents) }} · Balance {{
+        money(t.details.balance_cents) }}
+      </p>
+      @if (selected?.city === nyc) {
+      <p>
+        Penalties {{ money(t.details.penalty_cents) }} · Interest {{
+        money(t.details.interest_cents) }} · Paid {{ money(t.details.paid_cents)
+        }}
+      </p>
       }
-      @for (t of tickets; track t.number) {
-        <article>
-          <div class="ticket-meta">
-            <h3>{{ t.number }}</h3>
-            <cw-ticket-status [ticket]="t.details" [full]="true" />
-          </div>
-          <p>{{ t.details.description }} {{ t.details.location_name }}</p>
-          <p>
-            {{
-              t.details.issue_day ||
-                t.details.issued_on ||
-                (t.details.issued_at | date: "medium")
-            }}
-          </p>
-          <p>
-            Fine {{ money(t.details.fine_cents) }} · Balance
-            {{ money(t.details.balance_cents) }}
-          </p>
-          @if (selected?.city === nyc) {
-            <p>
-              Penalties {{ money(t.details.penalty_cents) }} · Interest
-              {{ money(t.details.interest_cents) }} · Paid
-              {{ money(t.details.paid_cents) }}
-            </p>
-          }
-        </article>
-      } @empty {
-        <p>No tickets reported yet.</p>
-      }
+    </article>
+    } @empty {
+    @if (!busy && !error && selected?.last_success) { <p>No tickets reported yet.</p> }
+    }
+    @if (nextTicketPage) {
+      <button class="soft" [disabled]="busy" (click)="moreTickets()">
+        {{ busy ? "Loading…" : error ? "Retry" : "Load more tickets" }}
+      </button>
+    }
     }
     @if (page === "inbox") {
       @for (m of messages; track m.id) {

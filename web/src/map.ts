@@ -14,6 +14,7 @@ import {
   Block,
   BUFFALO,
   City,
+  DC,
   Point,
   colors,
   nearest,
@@ -58,6 +59,7 @@ type Shape = [string, number[], string];
         @for (p of cityPins; track p.code) {
           <button
             class="city-pin"
+            [class.dc]="p.code === dc"
             [class.buffalo]="p.code === buffalo"
             [class.syracuse]="p.code === syracuse"
             [class.current]="city.code === p.code"
@@ -101,7 +103,7 @@ type Shape = [string, number[], string];
     }
     <small class="credits">
       @if (wide) {
-        Natural Earth · Buffalo, Syracuse, DC &amp; NYC Open Data
+        Natural Earth · Buffalo, Syracuse, DC, Montgomery County &amp; NYC Open Data
       } @else {
         {{ city.data.attribution }}
         @if (city.code === syr) {
@@ -145,6 +147,7 @@ export class StreetMap {
   @ViewChild("labels") labels!: ElementRef<HTMLDivElement>;
   @ViewChild("surface") surface!: ElementRef<HTMLCanvasElement>;
   syr = SYR;
+  dc = DC;
   sign?: Point;
   pin?: Point;
   dot?: Point;
@@ -724,6 +727,7 @@ export class StreetMap {
       }
       const a = local.rate(b, win.day, win.start, win.count);
       if (a) groups[a.level].push(b);
+      else if (b.weekdays && b.tickets) groups[3].push(b);
     }
     g.globalAlpha = wide ? 0.85 : this.classic ? 0.78 : 0.7;
     groups.forEach((blocks, i) => {
@@ -748,7 +752,7 @@ export class StreetMap {
       const focus = selected === b,
         isTicket = this.ticket.includes(b);
       const a = this.city.rate(b, win.day, win.start, win.count);
-      const color = isTicket ? "#2e6bff" : a ? colors[a.level] : "#999da5";
+      const color = isTicket || (b.weekdays && b.tickets) ? "#2e6bff" : a ? colors[a.level] : "#999da5";
       g.beginPath();
       b.lines.forEach(path);
       if (focus || isTicket) {

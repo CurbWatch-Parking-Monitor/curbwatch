@@ -12,6 +12,8 @@ from .providers import (
     buffalo,
     buffalo_source,
     dc_source,
+    montgomery,
+    montgomery_source,
     new_york_city,
     nyc_source,
     syracuse,
@@ -322,6 +324,36 @@ def nyc_download(city, full, since):
             raise ValueError("NYC data changed during download")
 
     return Download(rows(), streets, result, ranges, end, undated=early, pending=pending)
+
+
+def montgomery_download(city=None, full=False):
+    """Reconcile only the published fiscal year, preserving earlier county releases."""
+    source = montgomery_source
+    versions = source.revisions()
+    previous = city.archive_state.get("versions", {}) if city else {}
+    if any(versions[key] < v for key, v in previous.items()):
+        raise ValueError("Stale Montgomery County release")
+    if not full and previous == versions:
+        return None
+    days = source.inventory()
+    start, end = source.coverage(days)
+    if city and end < city.coverage_end:
+        raise ValueError("Refusing older Montgomery County coverage")
+    streets = montgomery.StreetIndex(*source.roads())
+    if city and len(streets.lines) < 0.9 * city.summary["blocks"]:
+        raise ValueError("Bethesda street inventory shrank unexpectedly")
+    return Download(
+        streets.features(source.tickets(days, versions)),
+        streets,
+        dict(
+            versions=versions,
+            map_start=str(start),
+            through=str(end),
+            expected_rows=sum(days.values()),
+        ),
+        [(start, end)],
+        end,
+    )
 
 
 def buffalo_download(city=None, full=False):

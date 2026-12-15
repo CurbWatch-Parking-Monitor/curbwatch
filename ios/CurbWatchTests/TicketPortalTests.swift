@@ -348,15 +348,12 @@ import Testing
         #expect(!after.contains { $0.value.hasPrefix("simulation") })
     }
 
-    // MARK: New plates
+    // MARK: Registration match
 
-    @Test func newPlateLookupNeedsEveryTicketToNameThePlate() async throws {
+    @Test func savedVehicleAcceptsAbsentPlateField() async throws {
         PortalStub.install(Self.simulation)
         let portal = portal(spacing: .zero)
-        await #expect(throws: PortalError.missingPlate) { try await portal.lookUp(plate: "NOPLATE1") }
-        // A saved car's re-check accepts the same answer.
         #expect(try await portal.search(plate: "NOPLATE1").map(\.number) == ["TEST001"])
-        #expect(try await portal.lookUp(plate: "TEST123").map(\.number) == ["TEST001"])
     }
 
     @Test func refusesATicketForAnotherPlate() async {
@@ -366,7 +363,6 @@ import Testing
                 : Self.simulation(seen)
         }
         let portal = portal(spacing: .zero)
-        await #expect(throws: PortalError.differentPlate) { try await portal.lookUp(plate: "OTHER123") }
         await #expect(throws: PortalError.differentPlate) { try await portal.search(plate: "OTHER123") }
     }
 

@@ -61,6 +61,7 @@ import Testing
         for (lat, lon) in [(40.687, -73.978), (40.861, -73.891), (40.749, -73.883), (40.641, -74.077)] {
             #expect(try count(lat, lon, radius: 500) > 0)
         }
+        #expect(try count(38.988, -77.097, radius: 500) > 0)
         #expect(try count(38.898, -77.026, radius: 500) > 0)
         #expect(try count(43.0445, -76.144, radius: 500) > 0)
         #expect(try count(41.5, -74, radius: 500) == 0)
@@ -81,6 +82,19 @@ import Testing
         #expect(model.focusedBlock?.key != nil)
         #expect(model.ticketCity == "us-ny-syracuse")
         #expect(model.parkingOutlook?.block == home)
+        let bethesda = CLLocationCoordinate2D(latitude: 38.988, longitude: -77.097)
+        let (code, county) = try #require(try StreetIndex().neighborhood(at: bethesda))
+        #expect(code == MontgomeryTicketServices.code)
+        let street = try #require(county.blocks.first(where: { $0.ticketCount > 0 }))
+        let days = try #require(street.weekdays)
+        #expect(days.count == 7)
+        #expect(days.reduce(0, +) == street.ticketCount)
+        #expect(model.selectBlock(near: street.lines[0][0]) != nil)
+        #expect(model.displayedCityCode == code)
+        #expect(model.hourlyRisk(for: street).isEmpty)
+        #expect(model.ticketCity == "us-ny-syracuse")
+        let parked = try #require(model.parkingOutlook)
+        #expect(model.hourlyRisk(for: home, highlighting: parked.window).count == 24)
         #expect(model.selectBlock(near: home.lines[0][0]) != nil)
         #expect(!model.inspectingMap)
     }

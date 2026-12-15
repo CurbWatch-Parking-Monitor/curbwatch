@@ -3,6 +3,25 @@ import Testing
 @testable import CurbWatch
 
 @Suite struct MobileAPITests {
+    @Test func weekdayHistoryCannotProduceAnHourlyEstimate() throws {
+        let body = """
+        {"code":"us-md-montgomery-county","truncated":false,"snapshot":{
+          "version":2,"city":"Montgomery County, MD","timeZone":"America/New_York","weeks":0,
+          "coverageStart":"2025-07-01","coverageEnd":"2026-06-30","attribution":"Test",
+          "categories":[],"streets":[{"name":"Example","blocks":[{"key":"stable","block":100,
+          "from":"","to":"","lines":[[-77.096,38.988,-77.097,38.988]],"tickets":3,"weekdays":[1,2,0,0,0,0,0]}]}]}}
+        """
+        let area = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(body.utf8))
+        let map = try #require(try area.map())
+        #expect(area.code == MontgomeryTicketServices.code)
+        #expect(map.blocks[0].weekdays == [1, 2, 0, 0, 0, 0, 0])
+        let window = HourWindow(weekday: 0, startHour: 1, hourCount: 1)
+        #expect(map.activity(for: map.blocks[0], in: window) == nil)
+        let bad = body.replacingOccurrences(of: "[1,2,0,0,0,0,0]", with: "[1,2]")
+        let malformed = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(bad.utf8))
+        #expect(throws: CityRiskMap.LoadError.self) { try malformed.map() }
+    }
+
     @Test func publicLegalPages() {
         #expect(MobileAPI.privacyURL.absoluteString == "https://api.curbwatch.io/privacy/")
         #expect(MobileAPI.termsURL.absoluteString == "https://api.curbwatch.io/terms/")

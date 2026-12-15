@@ -12,6 +12,8 @@ The scanner uses [Tesseract.js](https://github.com/naptha/tesseract.js), its Web
 
 The website bundles Inter under the [SIL Open Font License 1.1](landing/fonts/Inter.txt). The interactive demo uses aggregate counts from [City of Syracuse Open Data](https://services6.arcgis.com/bdPqSfflsdgFRVVM/ArcGIS/rest/services/Parking_Violations_2023_Present/FeatureServer/0) via the [iPhone snapshot](ios/CurbWatch/Resources/syracuse-risk.json). Its street map is illustrative.
 
+The Bethesda map uses Montgomery County [DOT Parking Tickets](https://data.montgomerycountymd.gov/d/uyb2-cfmc), [street centerlines](https://data.montgomerycountymd.gov/d/9fzp-duv8) and [urban district boundaries](https://data.montgomerycountymd.gov/d/wqcs-ewvy). CurbWatch matches block addresses and calculates weekday counts.
+
 The Buffalo map uses City of Buffalo [Parking Summonses](https://data.buffalony.gov/Transportation/Parking-Summonses/yvvn-sykd) and [Highways and Roadways](https://data.buffalony.gov/Infrastructure/Highways-and-Roadways/dbwm-jgtt) from OpenData Buffalo. CurbWatch matches street segments and computes historical activity. The public map contains no license plates or payment outcomes.
 
 The bundled Washington, DC map uses Open Data DC [parking violations](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2026/MapServer), [Master Address Repository blocks and addresses](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location_WebMercator/FeatureServer) and [DDOT street centerlines](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_APPS/DDOT_TOPS/MapServer/5). CurbWatch computes the matches and historical activity estimates.

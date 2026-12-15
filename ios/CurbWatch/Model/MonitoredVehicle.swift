@@ -18,11 +18,17 @@ struct MonitoredVehicle: Decodable, Identifiable {
         case NYCTicketServices.code: "NYC"
         case BuffaloTicketServices.code: "Buffalo"
         case DCTicketServices.code: "DC"
+        case MontgomeryTicketServices.code: "Montgomery County, MD"
         case "us-ny-syracuse": "Syracuse"
         default: city
         }
         return [place, state, plate, license_type ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
+}
+
+enum MontgomeryTicketServices {
+    static let code = "us-md-montgomery-county"
+    static let lookup = URL(string: "https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp")!
 }
 
 enum BuffaloTicketServices {
@@ -58,7 +64,8 @@ struct MonitoredTicket: Decodable, Identifiable {
     let details: Details
 }
 
-private struct AccountPage<Item: Decodable>: Decodable {
+struct AccountPage<Item: Decodable>: Decodable {
+    let count: Int
     let results: [Item]
     let next: String?
 }
@@ -107,13 +114,17 @@ extension AccountSession {
         }
     }
 
-    func monitoredTickets(vehicle: UUID, page: Int) async throws -> (tickets: [MonitoredTicket], hasMore: Bool) {
-        let data = try await privateRequest("tickets/", query: [
+    func ticketPage(vehicle: UUID, page: Int) async throws -> Data {
+        try await privateRequest("tickets/", query: [
             URLQueryItem(name: "vehicle", value: vehicle.uuidString.lowercased()),
             URLQueryItem(name: "page", value: String(page))
         ])
+    }
+
+    func monitoredTickets(vehicle: UUID, page: Int) async throws -> (tickets: [MonitoredTicket], hasMore: Bool, count: Int) {
+        let data = try await ticketPage(vehicle: vehicle, page: page)
         let result = try JSONDecoder().decode(AccountPage<MonitoredTicket>.self, from: data)
         guard result.results.allSatisfy({ $0.vehicle == vehicle }) else { throw URLError(.badServerResponse) }
-        return (result.results, result.next != nil)
+        return (result.results, result.next != nil, result.count)
     }
 }

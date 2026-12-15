@@ -186,6 +186,7 @@ final class RiskModel {
     private(set) var truncated = false
     private var noCoverage = false
     private var cityCode: String?
+    var isMontgomery: Bool { cityCode == MontgomeryTicketServices.code }
     var isBuffalo: Bool { cityCode == BuffaloTicketServices.code }
     var isWashingtonDC: Bool { cityCode == DCTicketServices.code }
     var isNewYorkCity: Bool { cityCode == NYCTicketServices.code }
@@ -378,7 +379,8 @@ final class RiskModel {
     /// One-hour risk for every hour of today, highlighting the hours of `window`,
     /// or of the stay you're planning.
     func hourlyRisk(for block: StreetBlock, highlighting window: HourWindow? = nil) -> [HourRisk] {
-        guard let city = window == nil ? city : parkingMap, let clock, let stayWindow = window ?? stayWindow else { return [] }
+        guard let city = window == nil ? city : parkingMap, city.weeks >= 4,
+              let clock, let stayWindow = window ?? stayWindow else { return [] }
         let today = clock.weekday(of: now)
         return (0..<24).map { hour in
             let result = city.risk(for: block, in: HourWindow(weekday: today, startHour: hour, hourCount: 1))

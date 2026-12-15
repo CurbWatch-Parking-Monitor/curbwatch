@@ -28,6 +28,7 @@ x-app: &app
     ENABLE_CHECKS: ${ENABLE_CHECKS:-true}
     ENABLE_NYC_CHECKS: ${ENABLE_NYC_CHECKS:-true}
     ENABLE_DC_CHECKS: ${ENABLE_DC_CHECKS:-true}
+    ENABLE_MONTGOMERY_CHECKS: ${ENABLE_MONTGOMERY_CHECKS:-true}
   depends_on:
     init: {condition: service_completed_successfully}
     broker: {condition: service_healthy}
@@ -91,6 +92,7 @@ services:
         python manage.py import_city us-ny-syracuse seeds/syracuse.json --if-empty
         python manage.py import_city us-ny-buffalo seeds/buffalo.json.gz --if-empty
         python manage.py import_city us-dc-washington seeds/washington-dc.json.gz --if-empty
+        python manage.py import_city us-md-montgomery-county seeds/montgomery-county.json.gz --if-empty
         python manage.py import_city us-ny-new-york-city seeds/new-york-city.json.gz --if-empty
   api:
     <<: *app

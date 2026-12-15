@@ -23,7 +23,22 @@ struct VehiclesPage: View {
     @State private var showingSyracuse = false
 
     var body: some View {
-        if model.isNewYorkCity && !showingSyracuse {
+        if model.isMontgomery && !showingSyracuse {
+            PanelPage(obstruction: obstruction) {
+                PanelTitle(symbol: "licenseplate.fill", caption: "Montgomery County, MD", title: "Parking tickets") {
+                    EmptyView()
+                }
+            } content: {
+                VStack(alignment: .leading, spacing: 18) {
+                    CitySubscriptions(code: MontgomeryTicketServices.code, name: "Montgomery County")
+                        .id(AccountSession.shared.user?.id)
+                    Text("New tickets can take up to seven days to appear. Verify balances with the county.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Link("Check with Montgomery County", destination: MontgomeryTicketServices.lookup)
+                    Button("View Syracuse vehicles") { showingSyracuse = true }
+                }
+            }
+        } else if model.isNewYorkCity && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "New York City", title: "Parking tickets") {
                     Button("Add") { panel.openAddForm() }
@@ -82,7 +97,9 @@ struct VehiclesPage: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                if model.isWashingtonDC {
+                if model.isMontgomery {
+                    Button("Back to Montgomery County tickets") { showingSyracuse = false }
+                } else if model.isWashingtonDC {
                     Button("Back to DC tickets") { showingSyracuse = false }
                 } else if model.isBuffalo {
                     Button("Back to Buffalo tickets") { showingSyracuse = false }
@@ -126,10 +143,7 @@ struct VehiclesPage: View {
     }
 
     private var sourceNote: LocalizedStringKey {
-        if !model.shouldRefreshSyracuseVehicles {
-            return "These are saved Syracuse vehicles. Check Now sends plates through CurbWatch to the City of Syracuse ticket site (mvb.syr.gov). Times are Eastern Time."
-        }
-        return "Tickets come from the City of Syracuse's public ticket site (mvb.syr.gov). CurbWatch checks when you open Vehicles, at most once an hour, or when you tap Check Now. Your account stores your vehicles and tickets. Manage recurring checks in Settings → Ticket monitoring. Times are Eastern Time."
+        "Refresh history loads the latest saved Syracuse tickets from your account. Automatic checks run on schedule. Times are Eastern Time."
     }
 }
 
@@ -153,7 +167,9 @@ private struct VehiclesHeader: View {
                     .font(.title2.weight(.bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                if showsDetail {
+                if showsDetail && garage.lastSuccess == nil {
+                    detail.font(.footnote).foregroundStyle(.secondary)
+                } else if showsDetail {
                     let tickets = Text("^[\(totals.ticketCount) ticket](inflect: true) on record")
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 7) {
@@ -215,7 +231,7 @@ private struct VehiclesHeader: View {
             HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.mini)
-                Text("Checking with Syracuse…")
+                Text("Refreshing history…")
             }
         } else if failed > 0 {
             Label {
@@ -229,6 +245,8 @@ private struct VehiclesHeader: View {
                     .foregroundStyle(VehicleStyle.warningInk)
             }
             .labelStyle(CompactLabelStyle())
+        } else if garage.lastSuccess == nil {
+            Text("Waiting for the first scheduled check.")
         } else {
             Text(verbatim: VehicleFormat.checked(garage.lastSuccess, now: .now))
         }
@@ -252,9 +270,11 @@ private struct VehiclesSummary: View {
     var body: some View {
         let totals = garage.totals
         VStack(alignment: .leading, spacing: 16) {
-            FactRow {
-                BalanceOwedFact(cents: totals.balanceCents, outstanding: totals.outstandingTicketCount)
-                TotalPaidFact(cents: totals.totalPaidCents)
+            if garage.lastSuccess != nil {
+                FactRow {
+                    BalanceOwedFact(cents: totals.balanceCents, outstanding: totals.outstandingTicketCount)
+                    TotalPaidFact(cents: totals.totalPaidCents)
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {

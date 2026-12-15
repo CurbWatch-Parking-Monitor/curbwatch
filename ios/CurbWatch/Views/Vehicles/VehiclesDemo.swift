@@ -159,13 +159,9 @@ enum VehiclesDemo {
 
 /// Answers from the canned tickets after a short pause, like a quick portal; never the network.
 private actor CannedPortal: TicketSearching {
-    func search(plate: String) async throws -> [PortalTicket] {
+    func history(for vehicle: Vehicle) async throws -> MonitoredHistory? {
         try await Task.sleep(for: .milliseconds(900))
-        return VehiclesDemo.tickets(for: plate)
-    }
-
-    func lookUp(plate: String) async throws -> [PortalTicket] {
-        try await search(plate: plate)
+        return MonitoredHistory(tickets: VehiclesDemo.tickets(for: vehicle.plate), lastSuccess: .now)
     }
 
     func endSession() {}

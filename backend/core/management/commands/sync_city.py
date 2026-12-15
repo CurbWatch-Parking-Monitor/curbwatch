@@ -5,7 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from core.archive import synchronize
 from core.models import City
-from core.providers import IMPORTERS, new_york_city, washington_dc
+from core.providers import IMPORTERS, montgomery, new_york_city, washington_dc
 
 
 class Command(BaseCommand):
@@ -29,7 +29,10 @@ class Command(BaseCommand):
         )
 
     def handle(self, code, full, since, **options):
-        if code != washington_dc.CODE and not City.objects.filter(pk=code).exists():
+        if (
+            code not in (washington_dc.CODE, montgomery.CODE)
+            and not City.objects.filter(pk=code).exists()
+        ):
             raise CommandError("Initialize the city with import_city first.")
         if since and (
             IMPORTERS[code] not in (new_york_city, washington_dc)

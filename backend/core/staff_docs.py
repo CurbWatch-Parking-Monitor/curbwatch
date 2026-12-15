@@ -56,7 +56,6 @@ def _browser_only(route, method):
                 "additionalProperties": {"type": "string", "format": "date-time"},
             },
         ),
-        "lookup/": _object(plate=string, confirmed={"type": "boolean", "enum": [True]}),
         "profile/api-key/": {
             "type": "object",
             "required": ["action"],
@@ -78,7 +77,6 @@ def _browser_only(route, method):
             unrated=string, low=string, moderate=string, high=string, weekday=string
         ),
         "streets/viewport/": {"$ref": "#/components/schemas/NearbyResult"},
-        "lookup/": _object(tickets={"type": "array", "items": {"type": "object"}}),
     }
     op = {
         "operationId": "web_" + route.strip("/").replace("/", "_").replace("-", "_") + "_" + method
@@ -153,7 +151,6 @@ def _group(route):
         "streets": "Maps",
         "garage-cars": "Vehicles",
         "vehicles": "Vehicles",
-        "lookup": "Tickets",
         "profile": "Developer settings",
         "devices": "Notifications",
         "push": "Notifications",

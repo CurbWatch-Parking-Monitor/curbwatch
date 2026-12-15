@@ -171,6 +171,12 @@ cw-map {
   font-weight: 650;
   box-shadow: var(--shadow);
 }
+.city-pin.dc {
+  transform: translate(-50%, 12px);
+}
+.city-pin.dc::after {
+  top: -12px;
+}
 /* Keep nearby city labels apart while their dots stay on the map coordinates. */
 @media (max-width: 480px), (max-height: 570px) {
   .city-pin {
@@ -984,14 +990,23 @@ input[role="switch"]:disabled {
   font-size: 1.2rem;
 }
 .city-picker .cities {
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
 }
-@media (max-width: 400px) and (min-height: 471px) {
-  .city-picker .cities {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-  }
+.weekday-counts {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  gap: 2px;
+  margin: 14px 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.86rem;
 }
+.weekday-counts b {
+  display: block;
+  margin-top: 4px;
+}
+
 .city-picker .soft {
   flex: 1 1 auto;
   min-height: 42px;
@@ -1300,7 +1315,7 @@ cw-bug-report {
     pointer-events: none;
   }
   .choosing .rail {
-    bottom: calc(var(--foot) + 150px);
+    bottom: calc(var(--foot) + 238px);
     right: var(--right);
   }
   .content {
@@ -1424,6 +1439,7 @@ cw-bug-report {
     display: none;
   }
   .city-picker .cities {
+    display: flex;
     flex: 1;
   }
   .rail {

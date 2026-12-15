@@ -272,6 +272,7 @@ class PlateActivity(models.Model):
     class Kind(models.TextChoices):
         ADD = "add", "Added registration"
         STOP = "stop", "Stopped registration"
+        # Historical activity expires under the existing retention schedule.
         LOOKUP = "lookup", "Unmonitored lookup"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -289,6 +290,7 @@ class PlateReview(models.Model):
     class Reason(models.TextChoices):
         CHURN = "churn", "Repeated additions and stops"
         ADDITIONS = "additions", "Many different plates added"
+        # Retain earlier review reasons until the flags expire.
         LOOKUPS = "lookups", "Many different unmonitored plates checked"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE)

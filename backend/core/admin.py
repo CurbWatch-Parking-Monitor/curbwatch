@@ -777,8 +777,10 @@ class DeliveryAdmin(RecordAdmin):
     ordering = ("-created_at",)
 
     def has_change_permission(self, request, obj=None):
-        # A password reset can only be issued through the recovery flow.
-        return super().has_change_permission(request, obj) and not (obj and obj.challenge_id)
+        # Only the corresponding account flow can issue or replace one-time codes.
+        return super().has_change_permission(request, obj) and not (
+            obj and (obj.challenge_id or obj.verification_id)
+        )
 
     @admin.display
     def channel(self, obj):

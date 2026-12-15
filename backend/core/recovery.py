@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 
 from .auth import digest, verified_account
 from .delivery import queue_event, reset_code
-from .models import PasswordChallenge, Session, User
+from .models import EmailChallenge, PasswordChallenge, Session, User
 
 
 class RequestForm(serializers.Serializer):
@@ -99,6 +99,7 @@ def replace_password(user, new_password):
     user.set_password(new_password)
     user.save(update_fields=["password"])
     revoke(user)
+    EmailChallenge.objects.filter(user=user).delete()
     PasswordChallenge.objects.filter(user=user).delete()
     Session.objects.filter(user=user).delete()
     queue_event(user, "password_changed")

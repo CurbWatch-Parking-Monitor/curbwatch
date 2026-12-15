@@ -42,18 +42,28 @@ MESSAGES = {
 }
 
 
-def reset_code(challenge):
+def _code(purpose, challenge):
     # Reproducible by the worker without storing the short secret or putting it on RabbitMQ.
-    mac = hmac.digest(
-        settings.SECRET_KEY.encode(), b"password-reset:" + challenge.nonce.bytes, hashlib.sha256
-    )
+    mac = hmac.digest(settings.SECRET_KEY.encode(), purpose + challenge.nonce.bytes, hashlib.sha256)
     return f"{int.from_bytes(mac, 'big') % 100_000_000:08d}"
 
 
-def queue_event(user, event, *, notification=None, challenge=None):
+def reset_code(challenge):
+    return _code(b"password-reset:", challenge)
+
+
+def verification_code(challenge):
+    return _code(b"email-verification:", challenge)
+
+
+def queue_event(user, event, *, notification=None, challenge=None, verification=None):
     if settings.MAIL_ENABLED:
         Delivery.objects.create(
-            user=user, event=event, notification=notification, challenge=challenge
+            user=user,
+            event=event,
+            notification=notification,
+            challenge=challenge,
+            verification=verification,
         )
     if notification:
         for device in PushDevice.objects.filter(
@@ -170,7 +180,18 @@ def transmit(item):
         or now - item.created_at > timedelta(minutes=2)
     ):
         return "cancelled"
-    if item.challenge_id:
+    if item.verification_id:
+        verification = item.verification
+        if item.device_id or not verification.usable(user, now):
+            return "cancelled"
+        title = "Verify your CurbWatch email"
+        body = (
+            "Welcome to CurbWatch!\n\n"
+            f"Enter {verification_code(verification)} in CurbWatch to verify your email address. "
+            "The code expires 15 minutes after your request. Never share this code. "
+            "If you didn't request it, ignore this email."
+        )
+    elif item.challenge_id:
         challenge = item.challenge
         if (
             challenge.expires_at <= now
@@ -207,7 +228,7 @@ def flush_deliveries(limit=30):
         with transaction.atomic():
             item = (
                 Delivery.objects.select_for_update(skip_locked=True, of=("self",))
-                .select_related("user", "challenge", "device__session")
+                .select_related("user", "challenge", "verification", "device__session")
                 .filter(state="pending", due__lte=timezone.now())
                 .order_by("due")
                 .first()

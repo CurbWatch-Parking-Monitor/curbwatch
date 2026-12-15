@@ -56,7 +56,7 @@ Signup returns 201 and login returns 200 with the same response structure.
 {
   "token": "<opaque token>",
   "expires_at": "2027-01-12T18:00:00Z",
-  "user": {"id": 1, "email": "alex@example.invalid", "first_name": "Alex", "last_name": "Example"}
+  "user": {"id": 1, "email": "alex@example.invalid", "email_verified": false, "first_name": "Alex", "last_name": "Example"}
 }
 ~~~
 
@@ -65,6 +65,24 @@ Store the token in Keychain. Send `Authorization: Bearer <token>` with private r
 - **GET auth/me/** returns the user object directly. On 401, clear the invalid token and ask the user to sign in.
 - **POST auth/logout/** takes no body, revokes only the current token and returns 204. Clear Keychain and account-specific cached data on sign-out.
 - Display field-specific lists on 400, e.g. `{"email":["An account with this email already exists."]}`. Invalid login returns 401 with detail. Signup and login share a limit of 10 requests per minute per client IP. Respect Retry-After on 429.
+
+### Email verification
+
+Read the boolean `email_verified` on the user returned by signup, login, **GET auth/me/** and browser bootstrap. It applies to the account’s current email address. New and existing accounts start unverified. Signup queues the first code in the welcome email when mail delivery is available. Login preserves the current code. Sign-in, sessions and account access continue during verification.
+
+After signup, prompt for the code without immediately requesting another one. For a returning unverified user, offer to send a code. Both actions below require a signed-in account. The server gets the address from the session. Send the native bearer token or use the browser cookie and current `X-CSRFToken`. On the web, include `X-CurbWatch-Owner` with the current account ID to detect a change of account in another tab.
+
+| Action | Native POST | Browser POST | JSON body |
+| --- | --- | --- | --- |
+| Send or resend | `auth/email-verification/` | `web/auth/email-verification/` | `{}` |
+| Confirm | `auth/email-verification/confirm/` | `web/auth/email-verification/confirm/` | `{"code":"01234567"}` |
+
+- **Send** returns **202** when queued, **204** if already verified and **503** if mail delivery is unavailable. Allow 60 seconds between sends, including the signup email. A new code replaces the previous one.
+- **Confirm** requires a string of eight digits, including leading zeros. A code expires after 15 minutes or five incorrect guesses. A **204** consumes it. Refresh **GET auth/me/** or **GET web/auth/me/** to get the updated user. Keep the current session.
+- **400** gives a `code` field error for malformed input or `{"detail":"Invalid or expired code."}` for an unusable code. If confirmation may already have succeeded on another device, refresh the user before requesting another code. Keep codes out of URLs, local storage, analytics and logs.
+- **401** requires sign-in. On browser **403**, refresh bootstrap and check the current account and CSRF token. On **429**, wait for the `Retry-After` interval. Both endpoints share the signed-in authentication limit of 10 requests per minute per account.
+
+Password recovery uses separate codes. Changing or resetting a password invalidates outstanding verification codes and preserves a previously verified address. A different address requires a new verification.
 
 ### Permanently delete the signed-in account
 

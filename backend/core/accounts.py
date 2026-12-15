@@ -16,12 +16,15 @@ from rest_framework.views import APIView
 from .auth import digest, verified_account
 from .delivery import queue_event
 from .models import DriverSettings, Session, Stay, User
+from .verification import queue_verification
 
 
 class Profile(serializers.ModelSerializer):
+    email_verified = serializers.BooleanField(read_only=True)
+
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name"]
+        fields = ["id", "email", "email_verified", "first_name", "last_name"]
 
 
 class Credentials(serializers.Serializer):
@@ -69,7 +72,10 @@ def issue_session(user, code, browser_request=None, *, documents=None):
         expires_at=timezone.now() + timedelta(days=30),
         password_tag=user.get_session_auth_hash(),
     )
-    queue_event(user, "signup" if code == 201 else "login")
+    if code == status.HTTP_201_CREATED:
+        queue_verification(user)
+    else:
+        queue_event(user, "login")
     if browser_request is not None:
         old = browser_request.COOKIES.get(WEB_COOKIE)
         if old:

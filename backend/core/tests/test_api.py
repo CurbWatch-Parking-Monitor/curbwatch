@@ -60,6 +60,7 @@ def fixture():
 class Accounts(APITestCase):
     def setUp(self):
         cache.clear()
+        self.addCleanup(cache.clear)
 
     def test_signup_login_logout(self):
         result = self.client.post(AUTH + "signup/", PROFILE, format="json")

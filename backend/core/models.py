@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
@@ -25,6 +26,7 @@ class UserManager(BaseUserManager):
 class User(AbstractUser):
     username = None
     email = models.EmailField(unique=True)
+    verified_email_digest = models.CharField(max_length=64, default="", editable=False)
     first_name = models.CharField(max_length=150)
     last_name = models.CharField(max_length=150)
     USERNAME_FIELD = "email"
@@ -34,8 +36,26 @@ class User(AbstractUser):
     class Meta:
         constraints = [models.UniqueConstraint(Lower("email"), name="unique_normalized_email")]
 
+    @property
+    def email_digest(self):
+        return hashlib.sha256(self.email.encode()).hexdigest()
+
+    @property
+    def email_verified(self):
+        # Proof belongs to the address, even if an update bypasses save().
+        return self.verified_email_digest == self.email_digest
+
     def save(self, *args, **kwargs):
         self.email = self.email.strip().lower()
+        fields = kwargs.get("update_fields")
+        if (
+            (fields is None or "email" in fields)
+            and self.verified_email_digest
+            and not self.email_verified
+        ):
+            self.verified_email_digest = ""
+            if fields is not None:
+                kwargs["update_fields"] = {*fields, "verified_email_digest"}
         super().save(*args, **kwargs)
 
 
@@ -457,8 +477,33 @@ class PasswordChallenge(models.Model):
     password_tag = models.CharField(max_length=64)
 
 
+class EmailChallenge(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    email_digest = models.CharField(max_length=64)
+    password_tag = models.CharField(max_length=64)
+    nonce = models.UUIDField(default=uuid.uuid4)
+    requested_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(db_index=True)
+    failures = models.PositiveSmallIntegerField(default=0)
+
+    def matches(self, user):
+        return (
+            self.user_id == user.pk
+            and self.email_digest == user.email_digest
+            and self.password_tag == user.get_session_auth_hash()
+        )
+
+    def usable(self, user, now):
+        return (
+            self.expires_at > now
+            and self.failures < 5
+            and not user.email_verified
+            and self.matches(user)
+        )
+
+
 class Delivery(models.Model):
-    """Persistent outbox. No passwords, reset codes, plate numbers or GPS coordinates."""
+    """Persistent outbox. No passwords, one-time codes, plate numbers or GPS coordinates."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -466,6 +511,7 @@ class Delivery(models.Model):
     notification = models.ForeignKey(Notification, on_delete=models.CASCADE, null=True)
     device = models.ForeignKey(PushDevice, on_delete=models.CASCADE, null=True)
     challenge = models.ForeignKey(PasswordChallenge, on_delete=models.CASCADE, null=True)
+    verification = models.ForeignKey(EmailChallenge, on_delete=models.CASCADE, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     due = models.DateTimeField(default=timezone.now, db_index=True)
     attempts = models.PositiveSmallIntegerField(default=0)

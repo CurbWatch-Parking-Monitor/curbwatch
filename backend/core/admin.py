@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.admin import GroupAdmin, UserAdmin
 from django.contrib.auth.models import Group
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection
 from django.http import Http404, HttpResponseRedirect
@@ -55,6 +56,7 @@ from .models import (
 )
 from .monitoring import inspect_workers
 from .private import registration_rows, set_notifications
+from .providers.ticket_diagnostics import AWAITING_VERIFICATION, REVIEW_CITIES, review_key
 
 
 class RelatedRecords:
@@ -402,6 +404,44 @@ class StayAdmin(RecordAdmin):
     search_fields = ("user__email", "block_key", "client_id")
 
 
+class TicketParserReview(admin.SimpleListFilter):
+    """Sentry carries only the signal name. Resolve the recent example locally."""
+
+    title = "Ticket parser review (24 hours)"
+    parameter_name = "parser_review"
+
+    def lookups(self, request, model_admin):
+        if not settings.ENABLE_CHECKS or not request.user.has_perms(
+            ("core.view_vehicle", "core.view_ticket")
+        ):
+            return []
+        choices = []
+        for city in REVIEW_CITIES:
+            if city in AWAITING_VERIFICATION and getattr(settings, f"ENABLE_{city}_CHECKS", False):
+                choices.append((f"{city}_TICKET_PARSE_SUCCESS", f"{city} · First parsed result"))
+                choices.append((f"{city}_TICKET_PARSE_FAILED", f"{city} · Unverified result"))
+                if city == "NYC":
+                    choices.append(("NYC_UNKNOWN_VIOLATION", "NYC · Unknown violation"))
+        return choices
+
+    def queryset(self, request, queryset):
+        signal = self.value()
+        if not signal:
+            return queryset
+        if signal not in dict(self.lookup_choices):
+            return queryset.none()
+        candidate = cache.get(review_key(signal))
+        if not candidate:
+            return queryset.none()
+        pk, confirmed = candidate
+        return queryset.filter(
+            pk=pk,
+            confirmed_at=confirmed,
+            city_id=REVIEW_CITIES[signal.partition("_")[0]],
+            user__is_active=True,
+        )
+
+
 @admin.register(Vehicle)
 class VehicleAdmin(RelatedRecords, RecordAdmin):
     form = VehicleForm
@@ -438,8 +478,17 @@ class VehicleAdmin(RelatedRecords, RecordAdmin):
         "failures",
     )
     list_select_related = ("user",)
-    list_filter = ("city", "state", "confirmed_at")
+    list_filter = ("city", "state", "confirmed_at", TicketParserReview)
     search_fields = ("plate", "user__email", "id")
+
+    def lookup_allowed(self, lookup, value, request=None):
+        # Only accept the exact choices visible to this staff member, even for
+        # a manually entered filter URL. Keep the field allowlist for all others.
+        if lookup == TicketParserReview.parameter_name:
+            return request is not None and value in dict(
+                TicketParserReview(request, {}, self.model, self).lookup_choices
+            )
+        return super().lookup_allowed(lookup, value, request)
 
     def get_fieldsets(self, request, obj=None):
         if obj and not self.has_change_permission(request, obj):

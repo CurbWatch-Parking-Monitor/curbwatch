@@ -8,6 +8,7 @@ from django.core.cache import cache
 
 from . import nyc_source
 from .new_york_city import ZONE
+from .ticket_diagnostics import Stage, monitor_ticket_parse
 
 DATASET = "nc67-uf89"
 PAGE = 250
@@ -85,12 +86,15 @@ def cents(value):
         raise ValueError("Invalid NYC amount") from None
 
 
+def is_camera(text):
+    return any(
+        word in text for word in ("CAMERA", "PHTO", "PHOTO", "MOBILE BUS", "MTA", "RED LIGHT")
+    )
+
+
 def normalize(row):
     text = (row.get("violation") or "").strip().upper()
-    # Finance also publishes blank labels. Skip unclassified rows without losing other tickets.
-    if not PARKING.match(text) or any(
-        word in text for word in ("CAMERA", "PHTO", "PHOTO", "MOBILE BUS", "MTA")
-    ):
+    if not PARKING.match(text) or is_camera(text):
         return None
     due = cents(row.get("amount_due"))
     status = (row.get("violation_status") or "").strip()
@@ -135,6 +139,19 @@ def check(plate, *, state, license_type):
     if not valid_plate(plate) or state not in STATES or license_type not in LICENSE_TYPES:
         raise ValueError("Invalid NYC registration")
     identity = dict(plate=plate, state=state, license_type=license_type)
+    # NYC parsing is still under development. We need a real, authorized plate
+    # with tickets to verify the Finance fields and parking filter. Report only
+    # after checking every page so a partial release cannot signal success.
+    with monitor_ticket_parse("NYC") as counts:
+        result = _read_tickets(identity, counts)
+    if counts.unknown and not result:
+        # A new label may be a parking ticket. Never establish an empty baseline
+        # from ambiguous rows, but keep known parking tickets in mixed releases.
+        raise ValueError("NYC returned unclassified violations without a verified parking result")
+    return result
+
+
+def _read_tickets(identity, counts):
     result = []
     seen = set()
 
@@ -146,18 +163,27 @@ def check(plate, *, state, license_type):
         return body
 
     def count():
-        return int(query(**{"$select": "count(*) as n"})[0]["n"])
+        rows = query(**{"$select": "count(*) as n"})
+        if len(rows) != 1 or not re.fullmatch("[0-9]+", str(rows[0]["n"])):
+            raise ValueError("Invalid NYC ticket count")
+        return int(rows[0]["n"])
 
+    counts.stage = Stage.COUNT
     total = count()
     if not 0 <= total <= 10000:
         raise ValueError("Unexpected NYC history size")
+    counts.returned = total
+    has_violation_field = False
     for offset in range(0, total, PAGE):
+        counts.stage = Stage.PAGE
         page = query(
             **{"$select": FIELDS, "$order": "summons_number", "$limit": PAGE, "$offset": offset}
         )
         if len(page) != min(PAGE, total - offset):
             raise ValueError("Incomplete NYC ticket page")
         for row in page:
+            counts.stage = Stage.IDENTITY
+            counts.matched = False
             number = str(row.get("summons_number", ""))
             if (
                 any(row.get(k) != v for k, v in identity.items())
@@ -165,9 +191,19 @@ def check(plate, *, state, license_type):
                 or number in seen
             ):
                 raise ValueError("NYC ticket identity mismatch")
+            counts.matched = True
             seen.add(number)
+            counts.stage = Stage.ROW
+            has_violation_field |= "violation" in row
             if ticket := normalize(row):
                 result.append(ticket)
+                counts.parsed = len(result)
+            elif not is_camera((row.get("violation") or "").strip().upper()):
+                counts.unknown += 1
+    counts.stage = Stage.TOTALS
     if total and count() != total:
         raise ValueError("NYC release changed during lookup")
+    if total and not has_violation_field:
+        counts.stage = Stage.LABEL
+        raise ValueError("NYC response missing violation field")
     return result

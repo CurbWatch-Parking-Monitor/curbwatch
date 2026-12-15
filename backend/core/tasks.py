@@ -24,6 +24,7 @@ from .partitions import maintain_archive
 from .plate_checks import PlateLookup, claim_due
 from .providers import CHECKERS, IMPORTERS, enabled_checkers, new_york_city, nyc_finance
 from .providers.issuers import officer_fields, ticket_details
+from .providers.ticket_diagnostics import review_registration
 from .schedule import next_night, nightly_window
 
 log = logging.getLogger(__name__)
@@ -228,9 +229,13 @@ def refresh_group(task, lookup, matches, claim, requested):
         if lookup.city == new_york_city.CODE:
             release = nyc_finance.release_time()
             options["license_type"] = lookup.license_type
-        if any(needs_lookup(v, release, v.requested, now) for v in targets):
+        candidate = next((v for v in targets if needs_lookup(v, release, v.requested, now)), None)
+        if candidate:
             time.sleep(1.1)
-            rows = CHECKERS[lookup.city](lookup.plate, **options)
+            # Associate a matching diagnostic with one due registration locally.
+            # Keep the registration out of Sentry.
+            with review_registration(candidate):
+                rows = CHECKERS[lookup.city](lookup.plate, **options)
             now = timezone.now()
     except Exception as exc:
         failure = exc

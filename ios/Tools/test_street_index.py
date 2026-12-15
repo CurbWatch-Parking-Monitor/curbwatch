@@ -46,8 +46,8 @@ class StreetIndexTests(unittest.TestCase):
         maps.build(self.output, revision)
         db = sqlite3.connect(self.output)
         try:
-            self.assertEqual(db.execute("SELECT count(*) FROM directory").fetchone()[0], 3)
-            self.assertEqual(db.execute("SELECT count(*) FROM named").fetchone()[0], 6)
+            self.assertEqual(db.execute("SELECT count(*) FROM directory").fetchone()[0], 1 + len(maps.REMOTE))
+            self.assertEqual(db.execute("SELECT count(*) FROM named").fetchone()[0], 2 * (1 + len(maps.REMOTE)))
             return dict(db.execute("SELECT city, count(payload.id) FROM tile LEFT JOIN payload USING(id) GROUP BY city"))
         finally:
             db.close()

@@ -36,7 +36,7 @@ class CityForm(forms.ModelForm):
     map_file = forms.FileField(
         label="Public map",
         required=False,
-        help_text="Upload a CurbWatch v1 JSON or JSON.gz snapshot. A replacement updates all street blocks.",
+        help_text="Upload a v1 hourly or v2 weekday JSON or JSON.gz snapshot. A replacement updates all street blocks.",
     )
 
     class Meta:
@@ -138,7 +138,8 @@ class BlockForm(forms.ModelForm):
         label="Block data",
         help_text=(
             'Use the v1 block format, e.g. {"block":100,"from":"A","to":"B",'
-            '"lines":[[-76.1,43,-76.1,43.01]]}. Changes update the published map.'
+            '"lines":[[-76.1,43,-76.1,43.01]]}. For v2 include seven Monday–Sunday counts in '
+            '"weekdays" and omit "slots". Changes update the published map.'
         ),
     )
 

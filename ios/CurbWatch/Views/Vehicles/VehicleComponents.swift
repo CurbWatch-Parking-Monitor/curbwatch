@@ -62,9 +62,10 @@ enum VehicleText {
 
     /// The last check, as rows and cards show it.
     static func lastCheck(_ vehicle: Vehicle, isChecking: Bool, now: Date) -> String {
-        if isChecking { return String(localized: "Checking with Syracuse…") }
+        if isChecking { return String(localized: "Refreshing history…") }
         if vehicle.lastError != nil { return String(localized: "Last check failed") }
-        return VehicleFormat.checked(vehicle.lastSuccess ?? vehicle.lastChecked, now: now)
+        guard let checked = vehicle.lastSuccess else { return String(localized: "Waiting for the first scheduled check.") }
+        return VehicleFormat.checked(checked, now: now)
     }
 
     /// "Plate A B C 1 2 3 4, New York", led by the nickname when there is one.
@@ -267,10 +268,10 @@ struct VehicleCard: View {
                         Text(verbatim: VehicleText.stateName(vehicle.state))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        if showsAmounts {
+                        if showsAmounts && vehicle.lastSuccess != nil {
                             amounts
                         }
-                        if isChecking || vehicle.lastError != nil {
+                        if isChecking || vehicle.lastError != nil || vehicle.lastSuccess == nil {
                             CheckLine(vehicle: vehicle, isChecking: isChecking, now: now)
                         }
                     }
@@ -287,7 +288,7 @@ struct VehicleCard: View {
         }
         .buttonStyle(PressableCardStyle())
         .accessibilityLabel(VehicleText.spokenName(vehicle))
-        .accessibilityValue(VehicleText.spokenMoney(summary, status: spokenStatus(now: now)))
+        .accessibilityValue(vehicle.lastSuccess == nil ? Text(verbatim: spokenStatus(now: now)) : VehicleText.spokenMoney(summary, status: spokenStatus(now: now)))
         .accessibilityHint(Text("Shows this vehicle's balance, payments and tickets"))
     }
 
@@ -544,18 +545,18 @@ struct VehicleCheckButton<Content: View>: View {
     }
 
     private func title(_ seconds: Int) -> Text {
-        if busy { return Text("Checking…") }
+        if busy { return Text("Refreshing…") }
         if seconds > 0 {
             let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
-            return Text("Check again in \(time)")
+            return Text("Refresh again in \(time)")
         }
-        return retry ? Text("Try Again") : Text("Check Now")
+        return retry ? Text("Try Again") : Text("Refresh History")
     }
 }
 
 /// The state of one vehicle's checks, with the button that checks it again: a spinner while
 /// it's checked, the error and "Try Again" after a failure, else when it was last checked
-/// and "Check Now" once the cooldown ends.
+/// and "Refresh History" once the cooldown ends.
 struct CheckStatusRow: View {
     let vehicle: Vehicle
     let garage: VehicleStore
@@ -619,7 +620,7 @@ struct CheckStatusRow: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 if isChecking {
-                    Text("Checking with Syracuse…")
+                    Text("Refreshing history…")
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let error = vehicle.lastError {
@@ -637,7 +638,7 @@ struct CheckStatusRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(verbatim: VehicleFormat.checked(vehicle.lastSuccess ?? vehicle.lastChecked, now: now))
+                    Text(verbatim: VehicleText.lastCheck(vehicle, isChecking: false, now: now))
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     if isUpToDate {
@@ -653,7 +654,7 @@ struct CheckStatusRow: View {
         }
     }
 
-    /// Check Now, or Try Again after a failure.
+    /// Refresh History, or Try Again after a failure.
     @ViewBuilder
     private func button(isChecking: Bool) -> some View {
         if !isChecking {
@@ -675,6 +676,8 @@ struct CheckStatusRow: View {
             case .checked(let new, let updated):
                 if new + updated > 0 { changes += 1 }
                 announceForVoiceOver(RefreshReport(outcomes: [id: outcome]).message)
+            case .pending:
+                announceForVoiceOver(String(localized: "Waiting for the first scheduled check."))
             case .skipped:
                 isUpToDate = true
                 announceForVoiceOver(String(localized: "Already up to date"))

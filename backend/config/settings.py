@@ -96,7 +96,6 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth": "10/min",
         "vehicles": "10/hour",
-        "web_lookup": "20/hour",
         "web_reminders": "60/hour",
         "private": "120/min",
         "push_test": "3/min",
@@ -111,6 +110,15 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    "ENUM_NAME_OVERRIDES": {
+        "FriendshipState": ["sent", "received", "friends"],
+        "MembershipState": ["invited", "joined", "owner"],
+        "ChallengeState": ["invited", "scheduled", "active", "finished", "incomplete"],
+        "ChallengeKind": ["ticket_free_month", "streak_race"],
+        "GarageKind": ["car", "plate"],
+        "SharedMetric": "core.friends.sharing.METRICS",
+        "GroupMetric": ["counts", "fines", "payments", "streaks", "categories", "badges"],
+    },
 }
 CELERY_BROKER_URL = (
     "amqp://curbwatch:" + quote(os.environ["BROKER_PASSWORD"], safe="") + "@broker:5672//"
@@ -121,6 +129,11 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_SOFT_TIME_LIMIT = 1500
 CELERY_TASK_TIME_LIMIT = 1560
 CELERY_BEAT_SCHEDULE = {
+    "friends-activity": {
+        "task": "core.tasks.social_activity",
+        "schedule": 3600.0,
+        "options": {"expires": 3500},
+    },
     "archive-partitions": {
         "task": "core.tasks.maintain_partitions",
         "schedule": 86400.0,
@@ -132,6 +145,7 @@ SYNC_PUBLIC = os.getenv("SYNC_PUBLIC", "true").lower() == "true"
 ENABLE_CHECKS = os.getenv("ENABLE_CHECKS", "true").lower() == "true"
 ENABLE_NYC_CHECKS = os.getenv("ENABLE_NYC_CHECKS", "true").lower() == "true"
 ENABLE_DC_CHECKS = os.getenv("ENABLE_DC_CHECKS", "true").lower() == "true"
+ENABLE_MONTGOMERY_CHECKS = os.getenv("ENABLE_MONTGOMERY_CHECKS", "true").lower() == "true"
 
 # Only the delivery worker receives the actual provider credentials.
 MAIL_ENABLED = os.getenv("MAIL_ENABLED", "false").lower() == "true"

@@ -10,7 +10,7 @@ export WEB_PUSH_PRIVATE_KEY='' WEB_PUSH_PUBLIC_KEY=''
 export PORT=0 MCP_PORT=0 SYNC_PUBLIC=false SENTRY_LANDING_DSN=''
 # Exercise Compose defaults without inheriting local overrides. The isolated
 # database has no enrolled vehicles and provider tests use synthetic responses.
-export ENABLE_CHECKS='' ENABLE_NYC_CHECKS='' ENABLE_DC_CHECKS=''
+export ENABLE_CHECKS='' ENABLE_NYC_CHECKS='' ENABLE_DC_CHECKS='' ENABLE_MONTGOMERY_CHECKS=''
 export NYC_APP_TOKEN='' CAPSOLVER_API_KEY=''
 compose() {
     docker compose -p "$project" "$@"
@@ -30,6 +30,8 @@ from core.models import City, PublicViolation
 points = {"us-ny-syracuse": (43.042, -76.136), "us-dc-washington": (38.898, -77.026)}
 nyc = "us-ny-new-york-city"
 points[nyc] = (40.754, -73.986)
+points["us-md-montgomery-county"] = (38.988, -77.097)
+points["us-ny-buffalo"] = (42.890, -78.874)
 assert set(City.objects.values_list("code", flat=True)) == set(points)
 assert not PublicViolation.objects.exists()
 client = Client(HTTP_HOST="127.0.0.1")
@@ -60,5 +62,5 @@ for borough, lat, lon in [
     assert area["code"] == nyc and any(s["name"].endswith(borough) and any(b["tickets"] for b in s["blocks"]) for s in area["snapshot"]["streets"]), borough
 PY
 compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api python manage.py import_city us-ca-example /input/us-ca-example.json
-compose exec -T api python manage.py shell -c 'from core.models import City; assert City.objects.count()==4'
-compose -f compose.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput
+compose exec -T api python manage.py shell -c 'from core.models import City; from core.providers import IMPORTERS; assert City.objects.count()==len(IMPORTERS)+1'
+compose -f compose.yaml -f compose.override.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput

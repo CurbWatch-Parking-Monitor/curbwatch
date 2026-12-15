@@ -22,6 +22,8 @@ struct RiskSnapshot: Decodable, Sendable {
         /// [[slot, mask], …]. Slot = weekday (Monday = 0) × 24 + hour. Bit i of the
         /// mask = a ticket on the i-th most recent comparable date for that weekday.
         let slots: [[Int]]?
+        /// v2 carries historical counts from Monday through Sunday, without hour masks.
+        let weekdays: [Int]?
     }
 
     let version: Int
@@ -47,6 +49,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     let lines: [[CLLocationCoordinate2D]]
     let center: CLLocationCoordinate2D
     let ticketCount: Int
+    let weekdays: [Int]?
     let typicalFine: Int?
     let topCategories: [String]
     /// 168 weekday-hour slots, Monday 00:00 first.
@@ -57,7 +60,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     init(
         id: Int, streetID: Int, streetName: String, number: Int, from: String, to: String,
         lines: [[CLLocationCoordinate2D]], ticketCount: Int, typicalFine: Int?,
-        topCategories: [String], masks: [UInt64], key: String? = nil
+        topCategories: [String], masks: [UInt64], key: String? = nil, weekdays: [Int]? = nil
     ) {
         self.id = id
         self.key = key
@@ -68,6 +71,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
         self.to = to
         self.lines = lines
         self.ticketCount = ticketCount
+        self.weekdays = weekdays
         self.typicalFine = typicalFine
         self.topCategories = topCategories
         self.masks = masks
@@ -159,6 +163,14 @@ struct CityRiskMap: Sendable {
         for street in snapshot.streets {
             var ids: [Int] = []
             for raw in street.blocks {
+                if snapshot.version == 2 {
+                    guard snapshot.weeks == 0, raw.slots == nil, let days = raw.weekdays,
+                          days.count == 7, days.allSatisfy({ (0...Int.max / 7).contains($0) }),
+                          days.reduce(0, +) == (raw.tickets ?? 0)
+                    else { throw LoadError.invalid }
+                } else if raw.weekdays != nil {
+                    throw LoadError.invalid
+                }
                 let lines = raw.lines
                     .map { flat in
                         stride(from: 0, to: flat.count - 1, by: 2).map {
@@ -181,7 +193,7 @@ struct CityRiskMap: Sendable {
                     id: blocks.count, streetID: streets.count, streetName: street.name,
                     number: raw.block, from: raw.from, to: raw.to, lines: lines,
                     ticketCount: raw.tickets ?? 0, typicalFine: raw.fine,
-                    topCategories: categories, masks: masks, key: raw.key
+                    topCategories: categories, masks: masks, key: raw.key, weekdays: raw.weekdays
                 )
                 ids.append(block.id)
                 blocks.append(block)

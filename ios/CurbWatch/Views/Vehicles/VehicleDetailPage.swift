@@ -81,10 +81,12 @@ struct VehicleDetailPage: View {
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
-            FactRow {
-                BalanceOwedFact(cents: summary.balanceCents, outstanding: summary.outstandingTicketCount)
-                TotalPaidFact(cents: summary.totalPaidCents)
-                TicketsOnRecordFact(count: summary.ticketCount)
+            if vehicle.lastSuccess != nil {
+                FactRow {
+                    BalanceOwedFact(cents: summary.balanceCents, outstanding: summary.outstandingTicketCount)
+                    TotalPaidFact(cents: summary.totalPaidCents)
+                    TicketsOnRecordFact(count: summary.ticketCount)
+                }
             }
             if garage.saveFailed {
                 Text("Couldn’t save your changes. Reload your account in Settings and try again.")
@@ -95,13 +97,13 @@ struct VehicleDetailPage: View {
                     .id(owner)
             }
             CheckStatusRow(vehicle: vehicle, garage: garage)
-            if tickets.isEmpty {
+            if tickets.isEmpty && vehicle.lastSuccess != nil {
                 Text("No tickets on record for \(vehicle.plate).")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6)
-            } else {
+            } else if !tickets.isEmpty {
                 RowGroup(title: "Tickets", items: tickets) { ticket in
                     Button {
                         panel.showVehicles(.ticket(TicketRef(vehicleID: vehicle.id, number: ticket.id)))

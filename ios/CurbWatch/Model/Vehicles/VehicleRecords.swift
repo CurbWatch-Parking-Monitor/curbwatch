@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Records
 
-/// Artwork only. A theme never changes the saved jurisdiction or the lookup text.
+/// Artwork only. A theme never changes the saved jurisdiction or the plate text.
 enum PlateTheme: String, Codable, Sendable {
     case standard, virginia
 }
@@ -29,7 +29,7 @@ struct Vehicle: Identifiable, Hashable, Sendable, Codable {
     let addedAt: Date
     /// When a check last finished, successfully or not.
     var lastChecked: Date?
-    /// When a check last succeeded. Set at add time from the lookup.
+    /// When a check last succeeded. Nil until monitoring returns the first result.
     var lastSuccess: Date?
     /// The last check's user-facing failure, cleared by a successful check.
     var lastError: String?
@@ -181,24 +181,6 @@ struct VehicleSummary: Equatable, Sendable {
         if let newer = rhs.newestIssuedAt, newer > (sum.newestIssuedAt ?? .distantPast) { sum.newestIssuedAt = newer }
         return sum
     }
-}
-
-/// A new plate's ticket search, before anything is saved. Saving needs a fresh one for
-/// exactly that plate (not the state: the state is never sent to the portal, so changing
-/// it doesn't need a second request to the city).
-struct PlateLookup: Equatable, Sendable {
-    /// How long a lookup can authorize a save (the backend's LOOKUP_TTL_SECONDS).
-    static let lifetime: TimeInterval = 600
-
-    let plate: String
-    /// Normalized, every one naming this plate.
-    let tickets: [PortalTicket]
-    let checkedAt: Date
-
-    var foundTickets: Bool { !tickets.isEmpty }
-    var summary: VehicleSummary { VehicleSummary(tickets) }
-
-    func isFresh(at now: Date) -> Bool { now.timeIntervalSince(checkedAt) <= Self.lifetime }
 }
 
 // MARK: - Saved form (migration-safe)

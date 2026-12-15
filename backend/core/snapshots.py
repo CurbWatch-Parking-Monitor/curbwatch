@@ -72,8 +72,9 @@ def prepare(code, data):
         == set(
             "version city timeZone weeks coverageStart coverageEnd generatedAt attribution categories streets".split()
         )
-        and data["version"] == 1,
-        "Expected a public v1 snapshot",
+        and type(data["version"]) is int
+        and data["version"] in (1, 2),
+        "Expected a public v1 or v2 snapshot",
     )
     require(
         data["city"].endswith(", " + state)
@@ -85,11 +86,14 @@ def prepare(code, data):
     start, end = date.fromisoformat(data["coverageStart"]), date.fromisoformat(data["coverageEnd"])
     generated = datetime.fromisoformat(data["generatedAt"])
     weeks = data["weeks"]
+    # v2 is a calendar-period histogram. Zero comparable weeks prevents even
+    # clients unaware of weekday counts from calculating a spurious 0% score.
+    daily = data["version"] == 2
+    days = (end - start).days + 1
     require(
         timezone.is_aware(generated)
         and type(weeks) is int
-        and 1 <= weeks <= 52
-        and (end - start).days + 1 == weeks * 7,
+        and (weeks == 0 and 1 <= days <= 366 if daily else 1 <= weeks <= 52 and days == weeks * 7),
         "Invalid date coverage",
     )
     categories = data["categories"]
@@ -104,10 +108,9 @@ def prepare(code, data):
     for street in data["streets"]:
         require(set(street) == {"name", "blocks"} and street["name"].strip(), "Invalid street")
         for b in street["blocks"]:
-            require(
-                set(b) <= set("block from to lines tickets fine cats slots segment".split()),
-                "Unexpected block data",
-            )
+            allowed = {"block", "from", "to", "lines", "tickets", "fine", "cats", "segment"}
+            allowed.add("weekdays" if daily else "slots")
+            require(set(b) <= allowed, "Unexpected block data")
             number = b["block"]
             require(
                 type(number) is int and all(isinstance(b[x], str) for x in ("from", "to")),
@@ -125,9 +128,18 @@ def prepare(code, data):
             )
             slots = pairs(b.get("slots", []), 168, (1 << weeks) - 1)
             counts = pairs(b.get("cats", []), len(categories), tickets)
+            if daily:
+                weekdays = b.get("weekdays")
+                require(
+                    isinstance(weekdays, list)
+                    and len(weekdays) == 7
+                    and all(type(n) is int and n >= 0 for n in weekdays)
+                    and sum(weekdays) == tickets,
+                    "Invalid weekday counts",
+                )
             require(
                 sum(counts.values()) <= tickets
-                and bool(slots) == bool(tickets)
+                and (daily or bool(slots) == bool(tickets))
                 and sum(mask.bit_count() for mask in slots.values()) <= tickets,
                 "Inconsistent ticket counts",
             )
@@ -142,6 +154,7 @@ def prepare(code, data):
                     tickets=tickets,
                     slots=slots,
                     map_details={
+                        **({"weekdays": weekdays} if daily else {}),
                         "from": b["from"],
                         "to": b["to"],
                         "fine": b.get("fine"),
@@ -152,6 +165,7 @@ def prepare(code, data):
     require(blocks, "Empty street collection")
     total = sum(b.tickets for b in blocks)
     summary = {
+        **({"granularity": "weekday"} if daily else {}),
         "blocks": len(blocks),
         "tickets": total,
         "categories": {name: totals[i] for i, name in enumerate(categories)},

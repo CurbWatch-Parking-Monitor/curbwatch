@@ -1,0 +1,28 @@
+# Compose loads this file automatically in a source checkout. Keep local
+# builds separate from the published tags in the standalone compose.yaml.
+x-app: &local-app
+  image: ${COMPOSE_PROJECT_NAME}-api
+  pull_policy: never
+x-postgres: &local-postgres
+  image: ${COMPOSE_PROJECT_NAME}-postgres
+  pull_policy: never
+
+services:
+  db:
+    <<: *local-postgres
+    build: ./backend/postgres
+  extensions: *local-postgres
+  init:
+    <<: *local-app
+    build: {context: ., dockerfile: backend/Dockerfile}
+  api: *local-app
+  mcp: *local-app
+  webhooks: *local-app
+  imports: *local-app
+  checks: *local-app
+  delivery: *local-app
+  scheduler: *local-app
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web
+    pull_policy: never
+    build: {context: ., dockerfile: web/Dockerfile}

@@ -70,8 +70,9 @@ import Testing
         #expect(!board.loading && board.usingSnapshot)
         let index = try StreetIndex()
         let codes = Set(board.cities.map(\.code))
-        #expect(codes == Set(StreetIndex.Coverage.all.map(\.code)))
-        #expect(codes.contains(uri))
+        // Bethesda has weekday totals only. It cannot supply a dated weekly ranking.
+        #expect(codes == Set([uri, "us-ny-new-york-city", "us-dc-washington"]))
+        #expect(codes.isSubset(of: Set(StreetIndex.Coverage.all.map(\.code))))
         for city in board.cities {
             #expect(city.period != nil)
             #expect(city.most.count == 3 && city.fewest.count == 3)

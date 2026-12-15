@@ -173,7 +173,7 @@ private struct ReadySummary: View {
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 18)
             } else {
-                Text("Insufficient data for this block")
+                Text(block.weekdays == nil ? "Insufficient data for this block" : "Only weekday counts are available here")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 18)
             }
@@ -393,6 +393,11 @@ private struct Advice {
             color = RiskLevel.high.color
             title = String(localized: "Your stay is over")
             detail = String(localized: "Move your car, or start your timer again if you're staying.")
+        } else if outlook.block.weekdays != nil {
+            symbol = "calendar"
+            color = .secondary
+            title = String(localized: "Weekday counts only")
+            detail = String(localized: "Hourly activity is unavailable. Check posted signs for current restrictions.")
         } else if outlook.stay == nil {
             symbol = "chart.bar"
             color = .secondary

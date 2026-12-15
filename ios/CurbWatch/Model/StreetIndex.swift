@@ -200,6 +200,7 @@ final class StreetIndex {
         let number, tickets: Int
         let fine: Int?
         let categories: [String]
+        let weekdays: [Int]?
     }
 
     private func readMap(code: String, rect: MKMapRect? = nil, street: String? = nil) throws -> CityRiskMap? {
@@ -232,7 +233,8 @@ final class StreetIndex {
             blocks.append(StreetBlock(
                 id: blocks.count, streetID: streetID, streetName: details.name, number: details.number,
                 from: details.start, to: details.end, lines: paths, ticketCount: details.tickets,
-                typicalFine: details.fine, topCategories: details.categories, masks: masks, key: key
+                typicalFine: details.fine, topCategories: details.categories, masks: masks, key: key,
+                weekdays: details.weekdays
             ))
         }
         let city = try metadata(code)

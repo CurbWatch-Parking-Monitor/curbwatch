@@ -101,7 +101,6 @@ final class SleepRecorder: Sendable {
 actor ScriptedPortal: TicketSearching {
     enum Call: Equatable, Sendable {
         case search(String)
-        case lookUp(String)
     }
 
     private var answers: [String: [Result<[PortalTicket], any Error>]] = [:]
@@ -143,12 +142,14 @@ actor ScriptedPortal: TicketSearching {
         }
     }
 
-    func search(plate: String) async throws -> [PortalTicket] {
-        try await answer(.search(plate), plate: plate)
-    }
+    let clock: TestClock?
 
-    func lookUp(plate: String) async throws -> [PortalTicket] {
-        try await answer(.lookUp(plate), plate: plate)
+    init(clock: TestClock? = nil) { self.clock = clock }
+
+    func history(for vehicle: Vehicle) async throws -> MonitoredHistory? {
+        let tickets = try await answer(.search(vehicle.plate), plate: vehicle.plate)
+        let checked = await clock?.now
+        return MonitoredHistory(tickets: tickets, lastSuccess: checked ?? .now)
     }
 
     func endSession() {

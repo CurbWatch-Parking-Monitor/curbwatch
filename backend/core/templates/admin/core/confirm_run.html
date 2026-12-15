@@ -1,0 +1,47 @@
+{% extends "admin/base_site.html" %}
+{% load admin_urls %}
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    #content-main { max-width: 44rem; }
+    #content-main form { display: flex; align-items: center; gap: 18px; margin-top: 20px; }
+  </style>
+{% endblock %}
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+    <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a> &rsaquo;
+    {{ label }}
+  </div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+  {% if operation == "full" %}
+    <p>Recheck the entire available public ticket archive and rebuild the city map. Large imports can take hours and run in batches.</p>
+    <p>The current map stays live until the new one passes validation. This does not check private plates.</p>
+  {% else %}
+    {% if vehicle %}
+      <p>Check <strong>{{ vehicle.state }} {{ vehicle.plate }}{% if vehicle.license_type %} {{ vehicle.license_type }}{% endif %}</strong> for {{ vehicle.user.email }}.</p>
+    {% else %}
+      <p><strong>{{ count }} eligible monitor{{ count|pluralize }}</strong> on active accounts. Checks already queued or running are skipped.</p>
+    {% endif %}
+    <p>New or changed tickets can trigger the driver's usual alerts.{% if paid_provider %} This provider may charge for each lookup.{% endif %}</p>
+  {% endif %}
+  {% if count %}
+    <p>The scheduler picks up requests every minute.</p>
+    <form method="post">
+      {% csrf_token %}
+      {% if vehicle %}<input type="hidden" name="enrollment" value="{{ vehicle.confirmed_at.isoformat }}">{% endif %}
+      <input class="default" type="submit" value="{{ label }}">
+      <a href="{{ cancel_url }}">Cancel</a>
+    </form>
+  {% else %}
+    {% if operation == "full" %}
+      <p>An import is already queued or running.</p>
+    {% elif vehicle %}
+      <p>This account is inactive or a check is already queued or running.</p>
+    {% endif %}
+    <a href="{{ cancel_url }}">Back to {{ opts.verbose_name }}</a>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,5 +1,6 @@
-"""Count-only Sentry diagnostics for ticket parsers awaiting live verification."""
+"""Count-only diagnostics for ticket parsers awaiting live verification."""
 
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -11,12 +12,17 @@ from django.core.cache import cache
 from .syracuse_portal import PortalError
 
 # Remove a city after verifying a consenting driver's result against the source.
-AWAITING_VERIFICATION = {"DC", "NYC", "BUFFALO"}
+AWAITING_VERIFICATION = {"DC", "NYC", "BUFFALO", "MONTGOMERY"}
 # Bump only when a changed parser needs a new positive sample.
-PARSER_VERSION = {"DC": 1, "NYC": 1, "BUFFALO": 1}
+PARSER_VERSION = {"DC": 1, "NYC": 1, "BUFFALO": 1, "MONTGOMERY": 1}
 # Keep the shared worker context limited to a signal code. Never pass
 # vehicle identifiers or account details to a parser.
-REVIEW_CITIES = {"DC": "us-dc-washington", "NYC": "us-ny-new-york-city", "BUFFALO": "us-ny-buffalo"}
+REVIEW_CITIES = {
+    "DC": "us-dc-washington",
+    "NYC": "us-ny-new-york-city",
+    "BUFFALO": "us-ny-buffalo",
+    "MONTGOMERY": "us-md-montgomery-county",
+}
 _review_signal = ContextVar("ticket_review_signal", default=None)
 SIGNALS = {
     "TICKET_PARSE_SUCCESS": (
@@ -57,11 +63,12 @@ class ParseCounts:
     parsed: int = 0
     unknown: int = 0
     matched: bool = False
+    visible_rows: bool = False
 
     @property
     def has_rows(self):
-        # DC can still show ticket rows after a change to its payment fields.
-        return bool(self.returned or self.parsed)
+        # eTIMS may still show ticket rows after a change to its payment fields.
+        return bool(self.returned or self.parsed or self.visible_rows)
 
 
 def review_key(signal: str):
@@ -91,9 +98,9 @@ def review_registration(vehicle):
 
 
 def _report(city: str, signal: str, counts: ParseCounts):
-    """Send a fixed description and counts without inheriting the worker's Sentry scope."""
+    """Report counts without inheriting the worker's Sentry scope."""
     try:
-        if not sentry_sdk.is_initialized() or not isinstance(counts.stage, Stage):
+        if not isinstance(counts.stage, Stage):
             return
         if any(type(n) is not int or n < 0 for n in (counts.parsed, counts.unknown)):
             return
@@ -101,11 +108,35 @@ def _report(city: str, signal: str, counts: ParseCounts):
             type(counts.returned) is not int or counts.returned < 0
         ):
             return
-        client = sentry_sdk.get_client()
         version = PARSER_VERSION[city]
         level, explanation = SIGNALS[signal]
+        if city == "BUFFALO" and signal == "TICKET_PARSE_SUCCESS":
+            # Flag the first live sample for review while Buffalo's fields are provisional.
+            level = "error"
         code = f"{city}_{signal}"
         stage = counts.stage.value
+        candidate = (
+            counts.matched
+            and counts.has_rows
+            and city in AWAITING_VERIFICATION
+            and _review_signal.get() is not None
+        )
+        ttl = None if signal == "TICKET_PARSE_SUCCESS" else 3600
+        if not sentry_sdk.is_initialized():
+            # Keep local verification available on installations without Sentry.
+            # A later Sentry deployment should still receive its first sample.
+            key = f"ticket-parser-log:{code}:v{version}:{counts.stage.name}"
+            if candidate and cache.add(key, True, timeout=ttl):
+                _review_signal.set(code)
+                logging.getLogger(__name__).warning(
+                    "%s returned=%s parsed=%s unknown=%s",
+                    code,
+                    counts.returned,
+                    counts.parsed,
+                    counts.unknown,
+                )
+            return
+        client = sentry_sdk.get_client()
         key = f"ticket-parser:{client.options['environment']}:{code}:v{version}:{counts.stage.name}"
         # Claim across workers. A crash before capture must not suppress future samples.
         if not cache.add(key, True, timeout=60):
@@ -133,13 +164,8 @@ def _report(city: str, signal: str, counts: ParseCounts):
             }
         )
         if event_id:
-            cache.set(key, True, timeout=None if signal == "TICKET_PARSE_SUCCESS" else 3600)
-            if (
-                counts.matched
-                and counts.has_rows
-                and city in AWAITING_VERIFICATION
-                and _review_signal.get() is not None
-            ):
+            cache.set(key, True, timeout=ttl)
+            if candidate:
                 _review_signal.set(code)
     except Exception:
         # A cache or telemetry outage must never mask a parser error or lose a ticket.

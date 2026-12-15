@@ -188,7 +188,9 @@ import Testing
 /// The shape a store test's fake portal takes.
 private actor FakePortal: TicketSearching {
     var searched: [String] = []
-    func search(plate: String) async throws -> [PortalTicket] { searched.append(plate); return [] }
-    func lookUp(plate: String) async throws -> [PortalTicket] { searched.append(plate); return [] }
+    func history(for vehicle: Vehicle) async throws -> MonitoredHistory? {
+        searched.append(vehicle.plate)
+        return MonitoredHistory(tickets: [], lastSuccess: .now)
+    }
     func endSession() {}
 }

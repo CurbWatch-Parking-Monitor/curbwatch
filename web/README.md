@@ -25,12 +25,12 @@ Open [localhost:4200](http://localhost:4200/). The Angular development server pr
 
 ## Data and device behavior
 
-- Zoom out from a block to choose a city. The map uses the same available cities as Search. Select a city on the map or in the panel to return to street level. **Show all** brings the region into view. The [regional map](../THIRD_PARTY_NOTICES.md) is cached with the app and does not request external tiles. Its simplified streets are for orientation. DC and NYC block activity requires a connection.
-- At street level, panning or zooming out keeps your selected block. In a connected area the app sends the visible map bounds rounded outward to three decimal places to [the web API](../backend/API.md#browser-sessions) as needed. The cached street grid provides context while detailed activity loads. The bundled Syracuse map works without these requests.
+- Pan or zoom to see activity across the visible street grid. Click a street in the city overview to open its block details, or select a city to visit its center. **Show all** fits all supported cities on the [regional map](../THIRD_PARTY_NOTICES.md). At that scale the street grid and activity colors are hidden.
+- The app keeps the selected block while loading the visible area. It sends [the web API](../backend/API.md#browser-sessions) padded map bounds rounded outward to three decimal places. The city overview requests street lines grouped by activity for the selected hours. Small pans reuse a canvas with a 96 px margin. Longer overlapping pans request exposed strips, with a full refresh after three extensions or when the selected hours change. Dense city views use one backing pixel per CSS pixel. Street-level views retain high-DPI detail within a five-megapixel canvas budget. Street level loads full block details. The cached map provides context while requests finish and uses no external tiles. The bundled Syracuse map works offline.
 - Each launch or reload requires a connection to verify the browser session. Once verified, the app can keep using its local Syracuse map and timer offline until the session expires. The app offers an update when a new worker finishes installing. Close other tabs before accepting an update. The worker never saves API responses. Local storage may be evicted by the browser.
-- The initial selection is the 100 block of Marshall St in Syracuse. Use the locate control to share a fix with the app. Use Settings → Nearby streets for location-based server queries. Search always includes Syracuse. It also offers Washington, DC and New York City when the server lists their snapshots. A remote area needs a connection. The offline map draws streets from the same snapshots and includes additional [OpenStreetMap](../THIRD_PARTY_NOTICES.md) context around University Hill. Other areas show the streets in the loaded data.
+- The initial selection is the 100 block of Marshall St in Syracuse. Use the locate control to share a fix with the app. Use Settings → Nearby streets for location-based server queries. Search always includes Syracuse. It also offers Buffalo, Washington, DC and New York City when the server lists their snapshots. A remote area needs a connection. The offline map draws streets from the same snapshots and includes additional [OpenStreetMap](../THIRD_PARTY_NOTICES.md) context around University Hill. Other areas show the streets in the loaded data.
 - PostgreSQL stores the garage, parking history and current timer, profile, photo and preferences. The app restores these on sign-in and foreground. Private saves require connectivity. In Settings, review earlier browser data and choose **Import and monitor**. Only the signed-in account’s previous database is read. Import removes a record from browser storage after a successful server response.
-- [Server ticket checks](../backend/README.md#private-ticket-checks) are enabled by default. One-time checks and refreshes relay a confirmed plate to the city. Saving a vehicle starts monitoring in enabled cities. Monitoring notifications start on and can be changed on the vehicle. Check Now is limited to one attempt every two minutes per plate. Open Settings → API & MCP to manage developer access. The scanner loads its worker and English model from this origin on demand. Camera access requires permission. A close-up photo or typed plate is also supported.
+- [Server ticket checks](../backend/README.md#private-ticket-checks) are enabled by default. Saving a vehicle starts monitoring in enabled cities, including Montgomery County for eligible states. Monitoring notifications start on and can be changed on the vehicle. Refresh reads paginated account history. The initial scheduled check establishes the baseline. Open Settings → API & MCP to manage developer access. The scanner loads its worker and English model from this origin on demand. Camera access requires permission. A close-up photo or typed plate is also supported.
 - Enabling reminders offers browser notification permission. Foreground reminders use the saved timestamps and still work in the app if permission is denied. Background alerts require Web Push configuration, browser support and explicit opt-in. On iPhone or iPad, install with Add to Home Screen and open from the installed icon. An offline change cannot cancel a previously scheduled server alert until the browser reconnects. Delivery times are best effort. Plan choices are account previews with no billing.
 
 ## Deploy
@@ -42,6 +42,8 @@ Open [localhost:4200](http://localhost:4200/). The Angular development server pr
 5. Verify the manifest, launch icons, offline use after login, locked offline restart, HTTPS sign-in, denied permissions, app updates and closed-app delivery on actual target devices. To roll back the web frontend, redeploy its previous build at the same origin. Keep the additive database migration and the native API running.
 
 ## Web error reporting
+
+Open **Report a bug** from the bug icon on the map or from **Settings**. The signed-in web app also accepts `/#settings/report`. When you send a report, CurbWatch includes the description, account ID, first and last names, and sign-in email in Sentry Feedback. Support can use the contact email to follow up. The app omits the page URL and screenshots. It confirms delivery after Sentry accepts the report and keeps the description in the open form if delivery fails. If reporting is unavailable, the form links to the support email.
 
 Set `SENTRY_WEB_DSN` to the **curbwatch-web** public client DSN in the ignored root `.env` or the deployment environment. Leave it empty to disable reporting. Set `SENTRY_WEB_RELEASE` to a build identifier if desired. The API uses the shared `SENTRY_ENVIRONMENT`, which defaults to `development`. Set it to `production` only in production.
 
@@ -60,5 +62,26 @@ WEBKIT=1 npm run e2e
 ```
 
 The browser test starts a temporary static server, uses synthetic tickets and a generated plate image, and exercises signup, login, deep links, cross-tab logout, the installed worker, map, panel, offline stay, profile, chart and garage. Set `CW_SHOTS` to a temporary directory to capture screenshots. For Chromium integration checks only, set `PWA_URL` to a **disposable** local Compose web service with mail, push and external providers disabled. This creates a test account and a parking record. Run `sh backend/test.sh` from the repository root for the separate API and migration checks.
+
+## NYC map performance tests
+
+See [database and Redis results](tests/performance/backend.md) for the cross-account HTTP test and measurements.
+
+Use a disposable local API with the NYC seed and the web dependencies and Chromium installed as above. Run from the repository root. These tests are opt-in because they read the full city repeatedly. They keep the generated data, timings and optional screenshots in a temporary directory.
+
+```sh
+out=$(mktemp -d)
+docker compose exec -T api python manage.py shell --no-imports < web/tests/performance/profile.py > "$out/nyc.jsonl"
+cd web
+SHOTS=1 node tests/performance/run.mjs "$out/nyc.jsonl" "$out/main"
+SHOTS=1 node tests/performance/summary.mjs "$out/main"
+EXTRA=1 SHOTS=1 CPU=1 FRAMES=10 node tests/performance/run.mjs "$out/nyc.jsonl" "$out/extra"
+node tests/performance/summary.mjs "$out/extra"
+```
+
+- `profile.py` times the overview handler through JSON rendering for a Tuesday morning. It compares the PostGIS path with Redis bypassed, the previous per-block Python method with and without scoring, and a prototype that counts blocks within projected grid cells. It verifies the complete set of paths in each activity group. The Python and grid input queries also have separate `EXPLAIN ANALYZE` timings. Gzip size estimates exclude headers. This stage excludes HTTP, authentication, network latency and compression time.
+- `run.mjs` replays those responses through the map canvas at two zooms. It compares the base map alone, the current street renderer, CSS blur, a cached activity overlay, the area grid and translating a single padded canvas. `EXTRA=1` compares the original uncapped strokes with the current dense-layer settings, flat line ends and area colors with high-activity markers. Blur and area colors exist only in the test. The camera pans within the 96 px margin. The test isolates drawing from MapLibre, DOM markers, Angular change detection, fetching, zooming and cache replacement.
+- The default is three runs of 30 measured frame intervals per case after warmup. Set `RUNS`, `FRAMES`, `CPU=1,4` or `CHROMIUM_PATH` to override the replay defaults. Chromium CPU throttling and viewport dimensions simulate part of the load on slower devices. Check real devices before setting a release threshold.
+- `summary.mjs` pools animation frame intervals and reports mean and p95. Main time comes from Chromium task duration. CPU time sums browser processes and can exceed wall time across cores. Build time includes JSON parsing and constructing paths or buffers. Time to two subsequent animation frames includes that setup and the first draw. Neither measures physical display latency. With `SHOTS=1` on both commands the summary also checks that the two caches look closer to normal streets than to a blank activity layer.
 
 [Design and feature plan](../docs/web-pwa-plan.md) · [Data and license notices](../THIRD_PARTY_NOTICES.md)

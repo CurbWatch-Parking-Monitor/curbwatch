@@ -9,3 +9,5 @@ RUN mkdir /extension && cp pg_partman.control /extension/ && \
 
 FROM postgis/postgis:17-3.5
 COPY --from=partman /extension/ /usr/share/postgresql/17/extension/
+COPY db-init.sql /docker-entrypoint-initdb.d/99-app.sql
+COPY enable.sql /enable.sql

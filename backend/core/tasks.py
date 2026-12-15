@@ -18,11 +18,21 @@ from .developer import checks as manual
 from .developer import hooks
 from .developer.models import RequestedCheck
 from .developer.queries import ticket_data
+from .friends import buddy, feed, stats
+from .friends import service as friends
 from .models import City, Notification, PasswordChallenge, Session, Ticket, Vehicle
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
 from .plate_checks import PlateLookup, claim_due
-from .providers import CHECKERS, IMPORTERS, enabled_checkers, new_york_city, nyc_finance
+from .providers import (
+    CHECKERS,
+    IMPORTERS,
+    buffalo,
+    enabled_checkers,
+    montgomery,
+    new_york_city,
+    nyc_finance,
+)
 from .providers.issuers import officer_fields, ticket_details
 from .providers.ticket_diagnostics import review_registration
 from .schedule import next_night, nightly_window
@@ -36,11 +46,11 @@ def enqueue_imports(queryset):
         targets = []
         for target in (
             queryset.select_for_update(skip_locked=True)
-            .only("pk", "timezone")
+            .only("pk", "timezone", "admin_requested_at")
             .order_by("next_check")[:20]
         ):
             now = timezone.now()
-            if not nightly_window(now, target.timezone):
+            if not target.admin_requested_at and not nightly_window(now, target.timezone):
                 target.next_check = next_night(now, target.timezone)
                 target.lease = None
                 target.save(update_fields=["next_check", "lease"])
@@ -61,6 +71,8 @@ def dispatch(self):
     plate_limits.expire(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
+    friends.expire(now)
+    buddy.expire(now)
     manual.maintain(now)
     imports = checks = 0
     if settings.SYNC_PUBLIC:
@@ -79,20 +91,50 @@ def dispatch(self):
 
 
 def reconcile(vehicle, rows):
+    # The worker holds this enrollment's row lock for the whole reconciliation.
+    # Load a county history once, including when hundreds of unchanged tickets
+    # are returned together. The parser has already checked unique numbers.
+    saved = None
+    if vehicle.city_id == montgomery.CODE and rows:
+        saved = {t.number: t for t in Ticket.objects.filter(vehicle=vehicle).order_by()}
+        if not saved and not vehicle.last_success:
+            tickets = Ticket.objects.bulk_create(
+                [
+                    Ticket(
+                        vehicle=vehicle,
+                        number=row["ticket_number"],
+                        details=ticket_details(row),
+                        **officer_fields(row),
+                    )
+                    for row in rows
+                ],
+                batch_size=500,
+            )
+            if vehicle.notifications_enabled:
+                Notification.objects.bulk_create(
+                    [Notification(ticket=ticket, event="new") for ticket in tickets], batch_size=500
+                )
+            # Only the developer check receipt has a 50-change preview limit.
+            return dict(
+                new=len(tickets), changed=0, changes=tickets[:50], truncated=len(tickets) > 50
+            )
     result = {"new": 0, "changed": 0, "changes": [], "truncated": False}
     for source in rows:
         row = ticket_details(source)
         identifiers = officer_fields(source)
         number = row["ticket_number"]
-        ticket, created = Ticket.objects.get_or_create(
-            vehicle=vehicle, number=number, defaults={"details": row, **identifiers}
-        )
+        if saved is not None and number in saved:
+            ticket, created = saved[number], False
+        else:
+            ticket, created = Ticket.objects.get_or_create(
+                vehicle=vehicle, number=number, defaults={"details": row, **identifiers}
+            )
         status_changed = any(
             ticket.details.get(field) != row.get(field) for field in ("status", "status_id")
         )
         status_event = status_changed
         balance_event = ticket.details.get("balance_cents") != row.get("balance_cents")
-        if vehicle.city_id == new_york_city.CODE:
+        if vehicle.city_id in (new_york_city.CODE, montgomery.CODE, buffalo.CODE):
             status_changed |= ticket.details.get("balance_cents") != row.get("balance_cents")
         if not created:
             changed = {k: v for k, v in identifiers.items() if getattr(ticket, k) != v}
@@ -113,6 +155,7 @@ def reconcile(vehicle, rows):
         if vehicle.last_success:
             if created:
                 hooks.emit(vehicle, "ticket.created", ticket.public_id)
+                feed.new_ticket(vehicle, ticket)
             else:
                 if status_event:
                     hooks.emit(vehicle, "ticket.status_changed", ticket.public_id)
@@ -145,18 +188,22 @@ def refresh_import(task, pk, claim):
     if not settings.SYNC_PUBLIC:
         return
     query = City.objects.filter(pk=pk, lease=claim)
-    target = query.defer("snapshot").first()
+    target = query.only("timezone", "admin_requested_at", "failures").first()
     if not target:
         return
     try:
         now = timezone.now()
-        if not nightly_window(now, target.timezone):
+        full = target.admin_requested_at is not None
+        if not full and not nightly_window(now, target.timezone):
             task.outcome(State.SKIPPED, "Outside the nightly import window")
             query.update(lease=None, next_check=next_night(now, target.timezone))
             return
-        result = synchronize(pk, claim=claim)
+        result = synchronize(pk, claim=claim, full=full)
         if result is not None:
-            detail = "Saved archive batch for" if result.get("pending") else "Imported"
+            if result.get("pending"):
+                detail = "Saved full import batch for" if full else "Saved archive batch for"
+            else:
+                detail = "Completed full import for" if full else "Imported"
             task.outcome(State.SUCCESS, f"{detail} {target.code}")
     except Exception as exc:
         retry_later(task, query, target, exc)
@@ -165,6 +212,8 @@ def refresh_import(task, pk, claim):
 def needs_lookup(vehicle, release, requested, now):
     if release and vehicle.source_updated_at and release < vehicle.source_updated_at:
         return False
+    if vehicle.admin_requested_at:
+        return True
     if release is None or vehicle.source_updated_at != release or not vehicle.last_success:
         return True
     return not requested and now - vehicle.last_success >= timedelta(days=7)
@@ -180,7 +229,7 @@ def save_check(query, rows, release, requested, now):
     if release and current.source_updated_at and release < current.source_updated_at:
         raise ValueError("Stale NYC release")
     interval = timedelta(hours=6 if current.city_id == new_york_city.CODE else 1)
-    updates = dict(lease=None, next_check=now + interval, failures=0)
+    updates = dict(lease=None, next_check=now + interval, failures=0, admin_requested_at=None)
     if not needs_lookup(current, release, requested, now):
         query.update(**updates)
         if requested:
@@ -196,6 +245,7 @@ def save_check(query, rows, release, requested, now):
     if rows is None:
         raise ValueError("Missing lookup result")
     result = reconcile(current, rows)
+    stats.record_check(current, now)
     query.update(**updates, last_success=now, source_updated_at=release)
     if requested:
         from .developer.contracts import TicketInfo
@@ -261,6 +311,10 @@ def refresh_group(task, lookup, matches, claim, requested):
                 continue
             except Exception as exc:
                 error = exc
+        with transaction.atomic():
+            active = query.select_for_update(of=("self",)).first()
+            if active:
+                stats.record_check(active, now, success=False)
         if requested:
             manual.finish(target.lease, "failed")
             task.outcome(State.FAILED, "On-demand check failed", error)
@@ -309,3 +363,8 @@ def deliver(self):
         State.FAILED if counts["failed"] else State.RETRY if counts["pending"] else State.SUCCESS
     )
     self.outcome(state, summary or "No deliveries due")
+
+
+@shared_task
+def social_activity():
+    feed.publish()

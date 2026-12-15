@@ -15,10 +15,26 @@ from psycopg.types.json import Jsonb
 from . import leaderboards
 from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
-from .providers import IMPORTERS, dc_source, new_york_city, nyc_source, syracuse, washington_dc
+from .providers import (
+    IMPORTERS,
+    buffalo,
+    dc_source,
+    montgomery,
+    new_york_city,
+    nyc_source,
+    syracuse,
+    washington_dc,
+)
 from .providers.issuers import identifier, officer_fields, ticket_details
 from .providers.rollups import Activity
-from .public_imports import DAY, dc_download, nyc_download, syracuse_download
+from .public_imports import (
+    DAY,
+    buffalo_download,
+    dc_download,
+    montgomery_download,
+    nyc_download,
+    syracuse_download,
+)
 from .schedule import next_night
 from .snapshots import prepare, publish
 
@@ -65,7 +81,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                             feature["attributes"] = ticket_details(feature["attributes"])
                     copy.write_row((number, day, status, Jsonb(feature), badge, officer))
         except IntegrityError as exc:
-            if provider in (washington_dc, new_york_city):
+            if provider in (washington_dc, new_york_city, montgomery, buffalo):
                 raise ValueError("Duplicate ticket in municipal download") from exc
             raise
         cursor.execute("ANALYZE incoming")
@@ -228,6 +244,29 @@ def summarize(city, provider, batch, start, end, moved):
 
 def rebuild(city, provider, batch, moved, counts):
     end = batch.end
+    if provider is montgomery:
+        # A county release is a complete fiscal year, without hourly masks.
+        start = date.fromisoformat(batch.state["map_start"])
+        if any(not day or not start <= day <= end for day in moved):
+            raise ValueError("Montgomery County ticket number reused across fiscal years")
+        features = (
+            PublicViolation.objects.filter(city=city, in_feed=True, issued_on__range=(start, end))
+            .values_list("feature", flat=True)
+            .iterator(chunk_size=2000)
+        )
+        snapshot, report = provider.build(
+            batch.streets, features, start, end, batch.state["versions"]
+        )
+        if report["rows"] != batch.state["expected_rows"]:
+            raise ValueError("Montgomery County archive count differs from the release")
+        values, blocks = prepare(city.pk, snapshot)
+        summary = values["summary"]
+        summary["placement"] = report
+        summary["history"] = counts | dict(
+            window_total=report["rows"], window_unmapped=report["rows"] - report["mapped"]
+        )
+        publish(city.pk, (values, blocks))
+        return summary
     if provider is syracuse:
         if not counts["last_issued"]:
             raise ValueError("Missing Syracuse issue dates")
@@ -236,7 +275,11 @@ def rebuild(city, provider, batch, moved, counts):
         end = latest - DAY
         if latest - date.fromisoformat(counts["first_issued"]) < timedelta(weeks=52):
             raise ValueError("Source does not span the required history")
-    start = end - timedelta(days=363)
+    start = (
+        date.fromisoformat(batch.state["map_start"])
+        if provider is buffalo
+        else end - timedelta(days=363)
+    )
     if (
         city.coverage_end == end
         and city.coverage_start == start
@@ -263,6 +306,13 @@ def rebuild(city, provider, batch, moved, counts):
                 if str(start) <= day <= str(end)
             )
             report["methods"]["excluded_code"] = report["rows"] - report["eligible"]
+    elif provider is buffalo:
+        # Uniqueness within one download cannot detect a summons repeated in
+        # another year. Compare all active records with the city inventory.
+        if counts["published"] != batch.state["expected_rows"]:
+            raise ValueError("Buffalo archive disagrees with the source inventory")
+        snapshot, report = buffalo.build(batch.streets, totals, start, end, batch.state["versions"])
+        report.pop("daily")
     elif provider is washington_dc:
         report = {}
         snapshot = provider.build(batch.streets, totals, start, end, report)
@@ -272,7 +322,7 @@ def rebuild(city, provider, batch, moved, counts):
         snapshot = provider.build(batch.streets, totals, start, end)
     values, blocks = prepare(city.pk, snapshot)
     summary = values["summary"]
-    if provider is new_york_city:
+    if provider in (new_york_city, buffalo):
         summary["placement"] = report
     summary["history"] = counts | dict(
         window_total=totals.rows, window_unmapped=totals.rows - summary["tickets"]
@@ -310,8 +360,19 @@ def sync_batch(code, claim, full, since):
                 leaderboards.publish_leaderboards(code, provider)
             City.objects.filter(pk=code).update(lease=None, next_check=timezone.now(), failures=0)
             return {"pending": True}
+    # A partial nightly plan can omit unchanged ranges. Start a full plan from
+    # the beginning, then resume only its own checkpoints on subsequent leases.
+    previous_state = current.archive_state if current else {}
+    if full and previous_state.get("pending") and not previous_state.get("full"):
+        current.archive_state = previous_state.copy()
+        current.archive_state.pop("pending")
+        current.archive_state.pop("remaining", None)
     if provider is new_york_city:
         batch = nyc_download(current, full, since)
+    elif provider is montgomery:
+        batch = montgomery_download(current, full)
+    elif provider is buffalo:
+        batch = buffalo_download(current, full)
     elif provider is washington_dc:
         batch = dc_download(current, full, since)
     else:
@@ -330,15 +391,16 @@ def sync_batch(code, claim, full, since):
             if city and (
                 not current
                 or city.revision != current.revision
-                or city.archive_state != current.archive_state
+                or city.archive_state != previous_state
+                or city.admin_requested_at != current.admin_requested_at
             ):
                 raise ValueError("City changed during download, retry")
             if not city:
-                if current or provider is not washington_dc:
+                if current or provider not in (washington_dc, montgomery):
                     raise ValueError("Initialize city before importing")
-                # DC also supports a standalone first installation.
-                if batch.pending:
-                    path = settings.BASE_DIR / "seeds" / "washington-dc.json.gz"
+                if batch.pending or provider is montgomery:
+                    seed_name = "montgomery-county" if provider is montgomery else "washington-dc"
+                    path = settings.BASE_DIR / "seeds" / f"{seed_name}.json.gz"
                     with gzip.open(path, "rb") as seed:
                         publish(code, prepare(code, json.load(seed)))
                     city = City.objects.defer("snapshot").get(pk=code)
@@ -359,6 +421,8 @@ def sync_batch(code, claim, full, since):
                     )
                 counts = history(city, batch, moved)
                 if batch.pending:
+                    if full:
+                        batch.state["full"] = True
                     # Resolve this month now. The final batch only combines
                     # completed summaries and validates the finished map.
                     if batch.end is not None:
@@ -376,11 +440,14 @@ def sync_batch(code, claim, full, since):
                 city.archive_state = batch.state
                 leaderboards.publish_leaderboards(code, provider)
             now = timezone.now()
+            # A concurrent incremental command cannot consume a requested full run.
+            outstanding = city.admin_requested_at if not full else None
             City.objects.filter(pk=code).update(
                 archive_state=city.archive_state,
                 lease=None,
                 failures=0,
                 last_success=now,
-                next_check=next_night(now, city.timezone),
+                admin_requested_at=outstanding,
+                next_check=now if outstanding else next_night(now, city.timezone),
             )
             return summary

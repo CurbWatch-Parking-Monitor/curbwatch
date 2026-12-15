@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCAL = "us-ny-syracuse"
 REMOTE = {
     "us-ny-new-york-city": "new-york-city.json.gz",
+    "us-md-montgomery-county": "montgomery-county.json.gz",
     "us-dc-washington": "washington-dc.json.gz",
 }
 GRID = 32768  # about 3.7 km in the Northeast
@@ -46,7 +47,8 @@ def record(code, street, block, categories):
     slots = b"".join(struct.pack("<BQ", slot, mask) for slot, mask in block.get("slots", []))
     info = json.dumps(dict(name=street, number=block["block"], start=block["from"], end=block["to"],
                            tickets=block.get("tickets", 0), fine=block.get("fine"),
-                           categories=[categories[i] for i, _ in block.get("cats", [])]),
+                           categories=[categories[i] for i, _ in block.get("cats", [])],
+                           **({"weekdays": block["weekdays"]} if "weekdays" in block else {})),
                       separators=(",", ":")).encode()
     bounds = min(xs), max(xs), min(ys), max(ys)
     # Fixed-size header allows drawing to skip details and offscreen geometry.
@@ -58,13 +60,24 @@ def make_tiles(code, path):
     with (gzip.open if path.suffix == ".gz" else open)(path, "rb") as f:
         city = json.load(f)
     streets = city.pop("streets")
-    if city["version"] != 1 or city["timeZone"] != "America/New_York":
+    daily = city["version"] == 2 and city["weeks"] == 0
+    if not daily and city["version"] != 1:
+        raise ValueError("Unsupported street snapshot")
+    if city["timeZone"] != "America/New_York":
         raise ValueError("Update the map clock before adding a new time zone")
     city["streets"] = []
     groups = defaultdict(list)
     for street in streets:
         name = street["name"]
         for block in street["blocks"]:
+            weekdays = block.get("weekdays")
+            if daily:
+                if (not isinstance(weekdays, list) or len(weekdays) != 7
+                        or not all(type(n) is int and n >= 0 for n in weekdays)
+                        or sum(weekdays) != block.get("tickets", 0) or "slots" in block):
+                    raise ValueError("Invalid weekday counts")
+            elif weekdays is not None:
+                raise ValueError("Unexpected weekday counts in hourly snapshot")
             bounds, data = record(code, name, block, city["categories"])
             x0, x1, y0, y1 = bounds
             # Each block belongs to exactly one tile. Index actual bounds, including

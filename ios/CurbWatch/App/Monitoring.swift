@@ -91,14 +91,44 @@ enum Monitoring {
         if environment.allowsReplay { SentrySDK.replay.pauseTouchTracking() }
     }
 
-    static func configureBugReport(_ form: SentryUserFeedbackFormConfiguration) {
-        form.formTitle = String(localized: "Report a bug")
-        form.messagePlaceholder = String(localized: "What happened? What did you expect? Leave out plates, ticket numbers and personal details.")
-        form.submitButtonLabel = String(localized: "Send report")
-        form.useSentryUser = false
-        form.showName = false
-        form.showEmail = false
-        form.enableScreenshot = false
+    struct BugReport {
+        static let messageLimit = 4_096
+        let feedback: SentryFeedback
+        let scope = Scope()
+
+        static func validMessage(_ message: String) -> Bool {
+            // Sentry counts Unicode scalars and treats the ASCII separators as whitespace.
+            message.unicodeScalars.count <= messageLimit && message.unicodeScalars.contains {
+                !$0.properties.isWhitespace && !(0x1C...0x1F).contains($0.value)
+            }
+        }
+
+        init?(message: String, account: AccountUser?) {
+            guard Self.validMessage(message) else { return nil }
+            let reporter = account.map { account in
+                let user = User(userId: String(account.id))
+                let first = account.firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let last = account.lastName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let email = account.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                // Restored sessions have only an ID until the account refresh succeeds.
+                let name = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
+                if !name.isEmpty {
+                    user.name = name
+                    user.data = ["first_name": first, "last_name": last].filter { !$0.value.isEmpty }
+                }
+                if !email.isEmpty { user.email = email }
+                return user
+            }
+            feedback = SentryFeedback(message: message, name: reporter?.name, email: reporter?.email, source: .custom)
+            scope.setUser(reporter)
+        }
+
+        func send() {
+            // Sentry 9's feedback API has no scope argument. Keep identity local to this capture.
+            SentrySDK.internal.scope.withCurrentScope(scope) {
+                SentrySDK.capture(feedback: feedback)
+            }
+        }
     }
 
     static func operation(for url: URL?) -> String {

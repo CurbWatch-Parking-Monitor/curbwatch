@@ -24,31 +24,35 @@
       <p>
         {{ store.cars.length }}
         {{ store.cars.length === 1 ? "vehicle" : "vehicles" }} · {{ tickets }}
-        {{ tickets === 1 ? "ticket" : "tickets" }} · {{ money(total) }} owed
+        {{ tickets === 1 ? "ticket" : "tickets" }} @if (hasHistory) { · {{ money(total) }} owed }
       </p>
     }
   </div>
-  @if (page === "list") {
+  @if (page === "list" && (localGarage || city !== montgomery || cityChecks)) {
     <button class="soft" [disabled]="busy" (click)="addPage()">Add</button>
   }
 </header>
 <div class="content list">
   @if (page === "list") {
     @if (!localGarage) {
-      <h2>{{ city === dc ? "Washington, DC" : "New York City" }}</h2>
-      @if (city === nyc) {
+      <h2>{{ names[city]?.name }}</h2>
+      @if (city === nyc || city === buffalo || (city === montgomery && cityChecks)) {
         <button class="soft" (click)="configure.emit('monitor')">
-          NYC ticket history
+          {{ city === nyc ? "NYC" : city === buffalo ? "Buffalo" : "Montgomery County" }} ticket history
         </button>
       }
-      <p>Add a vehicle to start automatic ticket monitoring.</p>
+      @if (city === montgomery && !cityChecks) {
+        <p>Montgomery County ticket checks are unavailable. Street activity and parking timers are still available.</p>
+      } @else {
+        <p>Add a vehicle to start automatic ticket monitoring.</p>
+      }
       <button class="row" (click)="local = true; refresh(true)">
         View Syracuse vehicles <cw-icon name="right" />
       </button>
     } @else {
       @if (city !== syr) {
         <button class="bare" (click)="local = false">
-          Back to {{ city === dc ? "DC" : "NYC" }} tickets
+          Back to {{ city === dc ? "DC" : city === nyc ? "NYC" : names[city]?.name }} tickets
         </button>
       }
       @for (c of store.cars; track c.plate) {
@@ -60,11 +64,15 @@
               c.state === "NY" ? "Empire State" : c.state
             }}</small></span
           ><span
-            ><b>{{ c.name || c.plate }}</b
-            ><small>{{ money(owed(c)) }} owed</small
-            ><small>{{ money(paid(c)) }} paid</small>
+            ><b>{{ c.name || c.plate }}</b>
+            @if (c.success) {
+              <small>{{ money(owed(c)) }} owed</small>
+              <small>{{ money(paid(c)) }} paid</small>
+            } @else if (!c.error) {
+              <small>Waiting for first check</small>
+            }
             @if (c.error) {
-              <small class="error">Last check failed</small>
+              <small class="error">{{ c.error }}</small>
             }</span
           ><cw-icon name="right" />
         </button>
@@ -78,13 +86,7 @@
         </div>
       }
       @if (store.cars.length) {
-        <button
-          cwCheckNow
-          class="soft"
-          [busy]="busy"
-          [availableAt]="nextGarageCheck"
-          (click)="refresh()"
-        ></button>
+        <button class="soft" [disabled]="busy" (click)="refresh()">Refresh history</button>
       }
     }
     <button class="row" (click)="configure.emit('monitor')">
@@ -121,7 +123,6 @@
     <label
       >Plate number<input
         [(ngModel)]="plate"
-        (ngModelChange)="emptyPlate = ''"
         maxlength="14"
         autocapitalize="characters"
         placeholder="Enter plate"
@@ -133,18 +134,15 @@
       <small>{{ c.state === "NY" ? "New York" : c.state }}</small>{{ c.plate
       }}<small>{{ c.state === "NY" ? "Empire State" : c.state }}</small>
     </div>
-    <h2>{{ money(owed(c)) }} owed · {{ money(paid(c)) }} paid</h2>
-    <p class="fine">
-      Paid totals include charges on tickets marked paid in full. Last checked
-      {{ c.success | date: "medium" }}.
-    </p>
-    <button
-      cwCheckNow
-      class="soft"
-      [busy]="busy"
-      [availableAt]="nextCheck(c)"
-      (click)="refresh(false, c)"
-    ></button>
+    @if (c.success) {
+      <h2>{{ money(owed(c)) }} owed · {{ money(paid(c)) }} paid</h2>
+      <p class="fine">Paid totals include charges on tickets marked paid in full.
+        Last checked {{ c.success | date: "medium" }}.</p>
+    } @else if (!c.error) {
+      <p>Waiting for the first scheduled check.</p>
+    }
+    @if (c.error) { <p class="error">{{ c.error }}</p> }
+    <button class="soft" [disabled]="busy" (click)="refresh(false, c)">Refresh history</button>
     <cw-vehicle-notifications [registration]="justEnrolled ?? c" />
     @for (t of c.tickets; track t.ticket_number) {
       <button
@@ -161,7 +159,7 @@
         </span>
       </button>
     } @empty {
-      <p>No tickets on record.</p>
+      @if (c.success) { <p>No tickets on record.</p> }
     }
   }
   @if (page === "detail" || page === "add") {
@@ -202,25 +200,12 @@
         />
       </label>
       <p class="fine">
-        Only check vehicles you own or have permission to manage. You can save
+        Saving starts checks in enabled cities. Montgomery County and BuffaloNYBillPay receive your plate and state when enabled. Only monitor vehicles you own or have permission to manage. You can save
         five vehicles and monitor five plates. Add up to three per hour and
         five in 24 hours. Re-adding a plate after stopping all checks counts again.
       </p>
-      @if (emptyPlate) {
-        <p>No tickets found. Confirm that {{ emptyPlate }} is correct.</p>
-      }
-      <button
-        class="primary"
-        [disabled]="!plate.trim() || busy || scanning"
-        (click)="add()"
-      >
-        {{
-          busy
-            ? "Checking…"
-            : emptyPlate
-              ? "Confirm, save and monitor"
-              : "Check, save and monitor"
-        }}
+      <button class="primary" [disabled]="!plate.trim() || busy || scanning" (click)="add()">
+        {{ busy ? "Saving…" : "Save and monitor" }}
       </button>
     } @else if (car; as c) {
       <div class="pair">

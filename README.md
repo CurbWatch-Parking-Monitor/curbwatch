@@ -26,6 +26,8 @@ Optional [browser monitoring](backend/README.md#browser-monitoring) uses `SENTRY
 
 ## Start the backend
 
+To run a server without cloning the repository, follow [Deploy from GHCR](backend/README.md#deploy-from-ghcr). Each new release tag publishes the API, web and PostgreSQL images together. Pull `latest` or pin all three to the same Git tag with `CURBWATCH_VERSION`.
+
 From a fresh checkout with Docker Compose and Python 3 installed, run the following commands.
 
 ```sh
@@ -34,9 +36,9 @@ docker compose up --build -d --wait
 curl -fsS http://127.0.0.1:8086/health/
 ```
 
-The bootstrap command creates a private .env once. The API starts with maps for Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all three cities. You need a CurbWatch account to add vehicles or look up tickets. Saving a vehicle starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
+The bootstrap command creates a private .env once. The API starts with maps for [Buffalo](backend/README.md#buffalo), [Bethesda, Maryland](backend/README.md#montgomery-county-maryland), Syracuse, [Washington, DC](backend/README.md#washington-dc) and [New York City](backend/README.md#new-york-city). Nightly map updates and automatic ticket monitoring are on by default for all five jurisdictions. You need a CurbWatch account to add vehicles or read monitored ticket history. Saving a vehicle starts monitoring in all enabled cities. Drivers can stop individual checks in Settings → Ticket monitoring. See the [operator guide](backend/README.md) for provider requirements and deployment.
 
-Nearby Streets selects the closest covered city for block activity, planned stays and saved parking. The offline iPhone map covers Syracuse. DC ticket monitoring uses a server-side [CapSolver integration](backend/README.md#private-ticket-checks). Vehicles also links to DC DMV. NYC account monitoring uses NYC Open Data. Expect weekly publication of new tickets.
+Nearby Streets selects the closest covered city for block activity, planned stays and saved parking. The offline iPhone map covers Bethesda, Syracuse, New York City and Washington, DC. [Bethesda](docs/maryland-plan.md) shows weekday counts. Montgomery County monitoring submits authorized registrations directly to the public eTIMS search form over HTTPS. The first positive result still needs verification. Buffalo uses PayIt's guest API over HTTPS. A live search confirmed an empty result. Individual citation fields still need a positive example. DC ticket monitoring uses a server-side [CapSolver integration](backend/README.md#private-ticket-checks). Vehicles also links to DC DMV. NYC account monitoring uses NYC Open Data. Expect weekly publication of new tickets.
 
 ## Legacy self-hosted edition
 

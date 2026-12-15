@@ -3,7 +3,6 @@
 from datetime import timedelta
 from math import ceil
 
-from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -80,25 +79,22 @@ def _record(user, kind, now, plate=None):
         else ""
     )
     recent = _recent(user, now)
-    if kind == Kind.LOOKUP and recent.filter(kind=kind, digest=digest).update(occurred_at=now):
-        return
     PlateActivity.objects.create(user=user, kind=kind, occurred_at=now, digest=digest)
     counts = recent.aggregate(
         additions=Count("pk", filter=Q(kind=Kind.ADD)),
         stops=Count("pk", filter=Q(kind=Kind.STOP)),
         distinct_added=Count("digest", distinct=True, filter=Q(kind=Kind.ADD)),
-        distinct_checked=Count("digest", distinct=True, filter=Q(kind=Kind.LOOKUP)),
     )
     reasons = []
-    if kind == Kind.LOOKUP and counts["distinct_checked"] >= 8:
-        reasons.append(Reason.LOOKUPS)
     if kind == Kind.ADD and counts["distinct_added"] >= 5:
         reasons.append(Reason.ADDITIONS)
     if kind in (Kind.ADD, Kind.STOP) and min(counts["additions"], counts["stops"]) >= 3:
         reasons.append(Reason.CHURN)
     for reason in reasons:
         PlateReview.objects.update_or_create(
-            user=user, reason=reason, defaults=dict(counts, flagged_at=now, reviewed_at=None)
+            user=user,
+            reason=reason,
+            defaults=dict(counts, distinct_checked=0, flagged_at=now, reviewed_at=None),
         )
 
 
@@ -146,14 +142,6 @@ def start_registration(user, plate, state):
 def stopped_registration(user, plate, state):
     if not Vehicle.objects.filter(user=user, plate=plate, state=state).exists():
         _record(user, Kind.STOP, timezone.now())
-
-
-@transaction.atomic
-def note_lookup(user, plate):
-    # Only for one-off searches. Release the account lock before any provider I/O.
-    lock_account(user)
-    if not Vehicle.objects.filter(user=user, plate=plate).exists():
-        _record(user, Kind.LOOKUP, timezone.now(), plate)
 
 
 def expire(now):

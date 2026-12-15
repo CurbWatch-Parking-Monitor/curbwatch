@@ -227,7 +227,9 @@ struct RiskHomeView: View {
             if panel.section == .risk && !browsing { recenter() }
         }
         .onChange(of: model.ticketCity) {
-            if model.isWashingtonDC || model.isNewYorkCity { panel.resetVehicleSelection() }
+            if model.isMontgomery || model.isBuffalo || model.isWashingtonDC || model.isNewYorkCity {
+                panel.resetVehicleSelection()
+            }
         }
         .onChange(of: model.searchedAddress) { _, place in
             guard place != nil else { return }

@@ -4,7 +4,7 @@ struct NYCTicketHistory: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let user = AccountSession.shared.user {
-                NYCSubscriptions().id(user.id)
+                CitySubscriptions(code: NYCTicketServices.code, name: "NYC").id(user.id)
             } else {
                 Text("Sign in before adding a vehicle for automatic ticket monitoring.")
             }
@@ -15,7 +15,12 @@ struct NYCTicketHistory: View {
     }
 }
 
-private struct NYCSubscriptions: View {
+struct CitySubscriptions: View {
+    private struct Capability: Decodable { let code: String; let ticket_checks: Bool }
+    private struct Cities: Decodable { let results: [Capability] }
+    let code: String
+    let name: String
+    @State private var available = true
     @State private var vehicles: [MonitoredVehicle] = []
     @State private var selected: UUID?
     @State private var error: String?
@@ -24,7 +29,7 @@ private struct NYCSubscriptions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if loading {
-                ProgressView("Loading NYC vehicles…")
+                ProgressView("Loading \(name) vehicles…")
             } else if let error {
                 Text(error)
             } else if let vehicle = vehicles.first(where: { $0.id == selected }) {
@@ -37,7 +42,7 @@ private struct NYCSubscriptions: View {
                 }
                 MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $vehicles)
                     .id(vehicle.id)
-                if let published = vehicle.source_updated_at {
+                if code == NYCTicketServices.code, let published = vehicle.source_updated_at {
                     Text("NYC data updated \(NYCTicketServices.timestamp(published))")
                 }
                 if let checked = vehicle.last_success {
@@ -46,13 +51,23 @@ private struct NYCSubscriptions: View {
                     Text("Waiting for the first successful check.")
                 }
                 if (vehicle.failures ?? 0) > 0 {
-                    Text("The latest check failed. CurbWatch will retry.").foregroundStyle(.secondary)
+                    Text("The latest check failed.").foregroundStyle(.secondary)
                 }
                 if vehicle.last_success != nil {
-                    NYCVehicleTickets(vehicle: vehicle.id).id(vehicle.id)
+                    VehicleTicketHistory(vehicle: vehicle.id).id(vehicle.id)
                 }
             } else {
-                Text("No NYC plates enrolled. Add a vehicle to start monitoring.")
+                if available {
+                    if code == MontgomeryTicketServices.code {
+                        Text("No \(name) plates enrolled. Open Ticket monitoring in Settings to add one.")
+                    } else {
+                        Text("No \(name) plates enrolled. Add a vehicle to start monitoring.")
+                    }
+                }
+            }
+            if !loading && !available {
+                Text("\(name) ticket checks are unavailable. You can still see street activity and save your parking spot.")
+                    .foregroundStyle(.secondary)
             }
             if !loading {
                 Button("Refresh history") { Task { await load() } }
@@ -66,16 +81,23 @@ private struct NYCSubscriptions: View {
         defer { loading = false }
         do {
             let all = try await AccountSession.shared.monitoredVehicles()
-            vehicles = all.filter { $0.city == NYCTicketServices.code }
+            vehicles = all.filter { $0.city == code }
+            if code == MontgomeryTicketServices.code {
+                let data = try await MobileAPI.shared.send("cities/", method: "GET")
+                available = try JSONDecoder().decode(Cities.self, from: data).results.contains {
+                    $0.code == code && $0.ticket_checks
+                }
+            }
             if !vehicles.contains(where: { $0.id == selected }) { selected = vehicles.first?.id }
         } catch { self.error = error.localizedDescription }
     }
 }
 
-private struct NYCVehicleTickets: View {
+private struct VehicleTicketHistory: View {
     let vehicle: UUID
-    @State private var tickets: [NYCAccountTicket] = []
+    @State private var tickets: [MonitoredTicket] = []
     @State private var next: Int? = 1
+    @State private var count: Int?
     @State private var busy = false
     @State private var error: String?
 
@@ -84,13 +106,16 @@ private struct NYCVehicleTickets: View {
             if tickets.isEmpty && next == nil {
                 Text("No matching parking tickets in your account history.")
             }
+            if let count, count > 0 {
+                Text("Showing \(tickets.count) of \(count) tickets").font(.subheadline)
+            }
             ForEach(tickets) { ticket in
                 let details = ticket.details
                 VStack(alignment: .leading, spacing: 5) {
                     Divider()
                     Text(details.description).font(.headline)
                     Text("Summons \(ticket.number)").textSelection(.enabled)
-                    if let date = details.issue_day { Text("Issued \(date)") }
+                    if let date = details.issue_day ?? details.issued_on { Text("Issued \(date)") }
                     Text(details.status)
                     if let fine = details.fine_cents {
                         Text("Fine \(Double(fine) / 100, format: .currency(code: "USD"))")
@@ -117,9 +142,20 @@ private struct NYCVehicleTickets: View {
         error = nil
         defer { busy = false }
         do {
-            let result = try await AccountSession.shared.nycTickets(vehicle: vehicle, page: page)
-            let seen = Set(tickets.map(\.id))
-            tickets.append(contentsOf: result.tickets.filter { !seen.contains($0.id) })
+            let result = try await AccountSession.shared.monitoredTickets(vehicle: vehicle, page: page)
+            var seen = Set(tickets.map(\.number))
+            for ticket in result.tickets {
+                guard !ticket.number.isEmpty, seen.insert(ticket.number).inserted else {
+                    throw URLError(.badServerResponse)
+                }
+            }
+            if result.hasMore {
+                guard !result.tickets.isEmpty, seen.count < result.count else { throw URLError(.badServerResponse) }
+            } else if seen.count != result.count {
+                throw URLError(.badServerResponse)
+            }
+            count = result.count
+            tickets.append(contentsOf: result.tickets)
             next = result.hasMore ? page + 1 : nil
         } catch { self.error = error.localizedDescription }
     }

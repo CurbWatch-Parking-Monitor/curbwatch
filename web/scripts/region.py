@@ -73,7 +73,7 @@ for road, geom in features("roads"):
         add("highway" if road.scalerank <= 5 else "road", geom)
 
 # Only draw longer streets for orientation. Omit names, activity and block metadata.
-for city in ["washington-dc", "new-york-city"]:
+for city in ["washington-dc", "new-york-city", "buffalo"]:
     with gzip.open(f"../backend/seeds/{city}.json.gz") as seed:
         for street in json.load(seed)["streets"]:
             lines = MultiLineString(
@@ -94,7 +94,7 @@ towns = sorted(
     (
         (r.pop_max, r.name, round(p.x, 3), round(p.y, 3))
         for r, p in features("populated_places_simple")
-        if r.name not in ("Syracuse", "New York", "Washington,  D.C.")
+        if r.name not in ("Syracuse", "Buffalo", "New York", "Washington,  D.C.")
     ),
     reverse=True,
 )

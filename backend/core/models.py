@@ -56,6 +56,8 @@ class Refreshable(models.Model):
     last_success = models.DateTimeField(null=True)
     failures = models.PositiveIntegerField(default=0)
     lease = models.UUIDField(null=True)
+    # A one-off request survives worker leases, retries and partial archive batches.
+    admin_requested_at = models.DateTimeField(null=True, editable=False)
 
     class Meta:
         abstract = True
@@ -272,6 +274,7 @@ class PlateActivity(models.Model):
     class Kind(models.TextChoices):
         ADD = "add", "Added registration"
         STOP = "stop", "Stopped registration"
+        # Historical activity expires under the existing retention schedule.
         LOOKUP = "lookup", "Unmonitored lookup"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -289,6 +292,7 @@ class PlateReview(models.Model):
     class Reason(models.TextChoices):
         CHURN = "churn", "Repeated additions and stops"
         ADDITIONS = "additions", "Many different plates added"
+        # Retain earlier review reasons until the flags expire.
         LOOKUPS = "lookups", "Many different unmonitored plates checked"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -450,3 +454,4 @@ class TaskRun(models.Model):
 
 
 from .developer import models as developer_models  # noqa: E402,F401
+from .friends import models as friend_models  # noqa: E402,F401

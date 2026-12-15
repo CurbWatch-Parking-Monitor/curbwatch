@@ -7,6 +7,8 @@
   @if (city) {
     <cw-map
       [city]="city"
+      [offline]="offline"
+      [activity]="activityLayer"
       [allowRequests]="online && !(tab === 'parked' && stay && !stayBlock)"
       [loaded]="neighborhood?.loaded"
       (viewportChange)="viewport($event)"
@@ -25,6 +27,7 @@
       [street]="street"
       (carTap)="go('parked')"
       (moved)="moved($event)"
+      (explore)="explore($event)"
       (select)="pick($event)"
     />
     <button
@@ -38,6 +41,14 @@
       } @else {
         <cw-icon [name]="store.profile.avatar || 'profile'" />
       }
+    </button>
+    <button
+      class="avatar glass report-bug"
+      aria-label="Report a bug"
+      title="Report a bug"
+      (click)="configure('report')"
+    >
+      <cw-icon name="bug" />
     </button>
     @if (stay && size === "peek") {
       <button class="timer glass" (click)="go('parked')">
@@ -97,7 +108,7 @@
                     [name]="onBlock ? 'locate' : 'pin'"
                     [solid]="onBlock"
                   />
-                  {{ city.code !== syr ? city.data.city + " · " : ""
+                  {{ city.code === montgomery ? "Bethesda, MD · " : city.code !== syr ? city.data.city + " · " : ""
                   }}{{
                     onBlock
                       ? "You're
@@ -133,6 +144,10 @@
                     </p>
                   </div>
                 </div>
+              } @else if (b.weekdays) {
+                <h2>{{ (b.tickets || 0).toLocaleString() }} matched tickets</h2>
+                <p>{{ city.data.coverageStart }} – {{ city.data.coverageEnd }}</p>
+                <ng-container *ngTemplateOutlet="weekdayCounts; context: { $implicit: b }" />
               } @else {
                 <div class="empty">
                   <h2>Insufficient data</h2>
@@ -142,6 +157,12 @@
                   </p>
                 </div>
               }
+              @if (b.weekdays) {
+                <button class="more" (click)="resize(size === 'full' ? 'summary' : 'full')">
+                  Block details
+                  <cw-icon [name]="size === 'full' ? 'down' : 'up'" />
+                </button>
+              } @else {
               <ng-container *ngTemplateOutlet="picker" />
               <button
                 class="more"
@@ -153,6 +174,7 @@
                   <cw-icon [name]="size === 'full' ? 'right' : 'up'"
                 /></span>
               </button>
+              }
               @if (size === "full") {
                 @if (result) {
                   @if (week) {
@@ -280,7 +302,7 @@
                 class="more"
                 (click)="resize(size === 'full' ? 'summary' : 'full')"
               >
-                Your stay, hour by hour
+                {{ stayBlock?.weekdays ? "Tickets by weekday" : "Your stay, hour by hour" }}
                 <span
                   >{{ size === "full" ? "Less" : "More" }}
                   <cw-icon [name]="size === 'full' ? 'down' : 'up'"
@@ -288,12 +310,16 @@
               </button>
               @if (size === "full") {
                 @if (stayBlock; as b) {
+                  @if (b.weekdays) {
+                    <ng-container *ngTemplateOutlet="weekdayCounts; context: { $implicit: b }" />
+                  } @else {
                   <cw-hourly-chart
                     [city]="city"
                     [block]="b"
                     [day]="date.day"
                     [now]="date.hour"
                   />
+                  }
                   <ng-container
                     *ngTemplateOutlet="facts; context: { $implicit: b }"
                   />
@@ -333,6 +359,9 @@
               <button class="soft" (click)="go('search')">Change</button>
             </header>
             <div class="content save-stay">
+              @if (b.weekdays) {
+                <p>Only weekday counts are available for this block.</p>
+              } @else {
               <p class="stayrate" [attr.data-level]="result?.level">
                 <b>{{
                   result
@@ -344,6 +373,7 @@
                     : "Insufficient data"
                 }}</b><br />Past ticket activity for a {{ hours }} hr stay
               </p>
+              }
               <ng-container *ngTemplateOutlet="picker" />
               <button
                 class="park"
@@ -466,7 +496,7 @@
                       >{{ r.percent }}%</b
                     >
                   } @else {
-                    <small>No data</small>
+                    <small>{{ b.weekdays ? (b.tickets || 0) + " tickets" : "No data" }}</small>
                   }
                 </button>
               }
@@ -555,6 +585,18 @@
         </div>
       </div></ng-template
     >
+    <ng-template #weekdayCounts let-b>
+      <div class="weekday-counts" aria-label="Tickets by weekday">
+        @for (d of days; track d; let i = $index) {
+          <span>{{ d.slice(0, 3) }}<b>{{ b.weekdays[i].toLocaleString() }}</b></span>
+        }
+      </div>
+      @if (city.code === montgomery) {
+        <p class="fine">Montgomery County records omit AM and PM, so hourly estimates are unavailable.</p>
+      } @else {
+        <p class="fine">Only weekday counts are available for this block.</p>
+      }
+    </ng-template>
     <ng-template #weekGrid>
       <div class="week">
         <b>{{ days[(slot - (slot % 24)) / 24] }} · {{ hour(slot % 24) }}</b>

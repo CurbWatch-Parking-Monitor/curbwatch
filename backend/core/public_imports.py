@@ -8,7 +8,17 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from .models import PublicViolation
-from .providers import dc_source, new_york_city, nyc_source, syracuse, washington_dc
+from .providers import (
+    buffalo,
+    buffalo_source,
+    dc_source,
+    montgomery,
+    montgomery_source,
+    new_york_city,
+    nyc_source,
+    syracuse,
+    washington_dc,
+)
 
 DAY = timedelta(days=1)
 
@@ -120,7 +130,10 @@ def dc_download(city, full, since):
         changed = {}
         for day, (url, count) in layers.items():
             saved = old.get(str(day))
-            if full or not saved or saved[0] != url or (count is not None and saved[1] != count):
+            # On retry, force only outstanding months of this full run. A
+            # failure late in a long DC import must not restart the entire archive.
+            force = full and (not state.get("full") or str(day) in state["remaining"])
+            if force or not saved or saved[0] != url or (count is not None and saved[1] != count):
                 changed[day] = url, count
     if not changed:
         return None
@@ -314,3 +327,117 @@ def nyc_download(city, full, since):
             raise ValueError("NYC data changed during download")
 
     return Download(rows(), streets, result, ranges, end, undated=early, pending=pending)
+
+
+def montgomery_download(city=None, full=False):
+    """Reconcile only the published fiscal year, preserving earlier county releases."""
+    source = montgomery_source
+    versions = source.revisions()
+    previous = city.archive_state.get("versions", {}) if city else {}
+    if any(versions[key] < v for key, v in previous.items()):
+        raise ValueError("Stale Montgomery County release")
+    if not full and previous == versions:
+        return None
+    days = source.inventory()
+    start, end = source.coverage(days)
+    if city and end < city.coverage_end:
+        raise ValueError("Refusing older Montgomery County coverage")
+    streets = montgomery.StreetIndex(*source.roads())
+    if city and len(streets.lines) < 0.9 * city.summary["blocks"]:
+        raise ValueError("Bethesda street inventory shrank unexpectedly")
+    return Download(
+        streets.features(source.tickets(days, versions)),
+        streets,
+        dict(
+            versions=versions,
+            map_start=str(start),
+            through=str(end),
+            expected_rows=sum(days.values()),
+        ),
+        [(start, end)],
+        end,
+    )
+
+
+def buffalo_download(city=None, full=False):
+    """Audit only the map year, or backfill the archive one calendar year per lease."""
+    source = buffalo_source
+    end = datetime.now(source.ZONE).date().replace(day=1) - DAY
+    versions = source.revisions()
+    old = city.archive_state if city else {}
+    if any(versions[key] < v for key, v in old.get("versions", {}).items()):
+        raise ValueError("Stale Buffalo source revision")
+    if city and end < city.coverage_end:
+        raise ValueError("Refusing older Buffalo coverage")
+    same = old.get("versions") == versions and old.get("through") == str(end)
+    if same and old.get("pending"):
+        days = {date.fromisoformat(d): tuple(n) for d, n in old["inventory"].items()}
+    elif same and not full and old.get("history_origin") == str(source.FIRST):
+        return None
+    else:
+        days = source.inventory(source.FIRST if city else end - 363 * DAY, end)
+    start = source.coverage(end, days)
+    if city and (end - start).days + 1 < city.weeks * 7:
+        raise ValueError("Refusing shorter Buffalo coverage")
+
+    # Do not retire records outside a fully downloaded range. Whole older years
+    # need no street geometry. The final batch covers all remaining map dates.
+    first = end - 363 * DAY
+    years = old.get("years", {}).copy()
+    if full and not old.get("pending"):
+        years.clear()
+    if city:
+        first = max(source.FIRST, date(first.year, 1, 1))
+        for year in range(source.FIRST.year, first.year):
+            low, high = date(year, 1, 1), date(year, 12, 31)
+            history = {d: n for d, n in days.items() if low <= d <= high}
+            if not history:
+                raise ValueError("Missing Buffalo archive year")
+            digest = fingerprint((str(d), history[d]) for d in sorted(history))
+            if years.get(str(year)) == digest:
+                continue
+            years[str(year)] = digest
+            return Download(
+                source.tickets(low, high, history, versions),
+                None,
+                old
+                | dict(
+                    pending=True,
+                    versions=versions,
+                    through=str(end),
+                    years=years,
+                    inventory={str(d): n for d, n in days.items()},
+                    network=None,
+                ),
+                [(low, high)],
+                pending=True,
+            )
+
+    network = buffalo.StreetIndex(source.roads())
+    if city and len(network.blocks) < 0.95 * city.summary["blocks"]:
+        raise ValueError("Buffalo road inventory shrank unexpectedly")
+    recent = {d: n for d, n in days.items() if d >= first}
+    counts = {str(d): list(n) for d, n in recent.items()}
+    # Always revisit the last closed month, plus any earlier daily corrections.
+    if not full and old.get("counts"):
+        changed = [d for d in recent if old["counts"].get(str(d)) != counts[str(d)]]
+        changed.extend(
+            date.fromisoformat(d) for d in old["counts"] if d >= str(first) and d not in counts
+        )
+        first = min([end.replace(day=1), *changed])
+    return Download(
+        source.tickets(first, end, recent, versions),
+        network,
+        dict(
+            versions=versions,
+            years=years,
+            history_origin=str(source.FIRST),
+            expected_rows=sum(n[0] for n in days.values()),
+            counts=counts,
+            through=str(end),
+            map_start=str(start),
+            network=versions[source.ROADS],
+        ),
+        [(first, end)],
+        end,
+    )

@@ -96,7 +96,7 @@ class InvalidDevice(Exception):
     pass
 
 
-def push(device, title, body, event_id, *, preview=False):
+def push(device, title, body, event_id, *, preview=False, destination="vehicles"):
     if device.platform == "ios":
         host = "api.sandbox.push.apple.com" if settings.APNS_SANDBOX else "api.push.apple.com"
         token = apple_authorization()
@@ -112,7 +112,7 @@ def push(device, title, body, event_id, *, preview=False):
                 },
                 json={
                     "aps": {"alert": {"title": title, "body": body}, "sound": "default"},
-                    "destination": "test" if preview else "vehicles",
+                    "destination": "test" if preview else destination,
                 },
             )
         if result.status_code == 410 or (
@@ -146,7 +146,7 @@ def push(device, title, body, event_id, *, preview=False):
 
         from .webpush import send
 
-        if not send(json.loads(device.token), title, body, str(event_id), "vehicles"):
+        if not send(json.loads(device.token), title, body, str(event_id), destination):
             raise InvalidDevice
         return
     else:
@@ -159,6 +159,10 @@ def transmit(item):
     now = timezone.now()
     if not user.is_active or now - item.created_at > timedelta(hours=24):
         return "cancelled"
+    if item.event == "friend_activity":
+        from .friends.social_push import transmit_activity
+
+        return transmit_activity(item)
     preview = item.event == "push_test"
     if preview and (
         not item.device_id

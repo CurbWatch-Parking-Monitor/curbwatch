@@ -1,0 +1,5 @@
+{% extends "admin/index.html" %}
+{% block content %}
+  <p><a href="{% url 'staff-api-docs' %}">Private API reference</a></p>
+  {{ block.super }}
+{% endblock %}

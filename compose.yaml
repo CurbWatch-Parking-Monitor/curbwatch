@@ -1,7 +1,6 @@
 name: curbwatch-mobile
 x-app: &app
-  image: ${COMPOSE_PROJECT_NAME}-api
-  pull_policy: never
+  image: ghcr.io/curbwatch-parking-monitor/curbwatch-api:${CURBWATCH_VERSION:-latest}
   restart: unless-stopped
   environment: &app-env
     SENTRY_DSN: ${SENTRY_DSN:-}
@@ -29,6 +28,7 @@ x-app: &app
     ENABLE_CHECKS: ${ENABLE_CHECKS:-true}
     ENABLE_NYC_CHECKS: ${ENABLE_NYC_CHECKS:-true}
     ENABLE_DC_CHECKS: ${ENABLE_DC_CHECKS:-true}
+    ENABLE_MONTGOMERY_CHECKS: ${ENABLE_MONTGOMERY_CHECKS:-true}
   depends_on:
     init: {condition: service_completed_successfully}
     broker: {condition: service_healthy}
@@ -36,9 +36,7 @@ x-app: &app
 
 services:
   db:
-    build: ./backend/postgres
-    image: ${COMPOSE_PROJECT_NAME}-postgres
-    pull_policy: never
+    image: &postgres ghcr.io/curbwatch-parking-monitor/curbwatch-postgres:${CURBWATCH_VERSION:-latest}
     restart: unless-stopped
     environment:
       POSTGRES_DB: curbwatch
@@ -46,22 +44,18 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?}
     volumes:
       - db:/var/lib/postgresql/data
-      - ./backend/db-init.sql:/docker-entrypoint-initdb.d/99-app.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "curbwatch"]
       interval: 5s
       timeout: 4s
       retries: 25
   extensions:
-    image: ${COMPOSE_PROJECT_NAME}-postgres
-    pull_policy: never
+    image: *postgres
     restart: "no"
     depends_on:
       db: {condition: service_healthy}
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:?}
-    volumes:
-      - ./backend/postgres/enable.sql:/enable.sql:ro
     command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", "db", "-U", "postgres", "-d", "curbwatch", "-f", "/enable.sql"]
   broker:
     image: rabbitmq:4-alpine
@@ -88,7 +82,6 @@ services:
   init:
     <<: *app
     volumes: ["street-tiles:/landing/maps/v1"]
-    build: {context: ., dockerfile: backend/Dockerfile}
     restart: "no"
     depends_on:
       extensions: {condition: service_completed_successfully}
@@ -98,7 +91,9 @@ services:
       - |
         python manage.py migrate --noinput
         python manage.py import_city us-ny-syracuse seeds/syracuse.json --if-empty
+        python manage.py import_city us-ny-buffalo seeds/buffalo.json.gz --if-empty
         python manage.py import_city us-dc-washington seeds/washington-dc.json.gz --if-empty
+        python manage.py import_city us-md-montgomery-county seeds/montgomery-county.json.gz --if-empty
         python manage.py import_city us-ny-new-york-city seeds/new-york-city.json.gz --if-empty
         python Tools/build_street_index.py --publish seeds /landing/maps/v1
   api:
@@ -119,7 +114,7 @@ services:
       retries: 5
   web:
     profiles: ["web"]
-    build: {context: ., dockerfile: web/Dockerfile}
+    image: ghcr.io/curbwatch-parking-monitor/curbwatch-web:${CURBWATCH_VERSION:-latest}
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped

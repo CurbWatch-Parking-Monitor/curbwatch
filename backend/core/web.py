@@ -6,9 +6,11 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.gis.geos import Polygon
 from django.db import connection, transaction
+from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.urls import path
 from django.utils import timezone
+from django.utils.cache import patch_vary_headers
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication, SessionAuthentication
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
@@ -16,7 +18,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import accounts, nearby, private, public, recovery, webpush
+from . import accounts, nearby, overview, private, public, recovery, webpush
 from .auth import digest, valid_session
 from .models import ParkingReminder, PushDevice
 from .public import Timestamp
@@ -104,6 +106,7 @@ class Nearby(Private, nearby.Nearby):
 
 
 class ViewportRequest(serializers.Serializer):
+    max_span = 0.08
     code = serializers.SlugField(max_length=50)
     west = serializers.FloatField(min_value=-180, max_value=180)
     south = serializers.FloatField(min_value=-90, max_value=90)
@@ -113,9 +116,16 @@ class ViewportRequest(serializers.Serializer):
     def validate(self, attrs):
         # Bound work by area instead of dropping the streets farthest from the center.
         for low, high in (("west", "east"), ("south", "north")):
-            if not 0 < attrs[high] - attrs[low] <= 0.08:
+            if not 0 < attrs[high] - attrs[low] <= self.max_span + 1e-12:
                 raise serializers.ValidationError("Invalid map bounds.")
         return attrs
+
+    def blocks(self, queryset):
+        self.is_valid(raise_exception=True)
+        bounds = self.validated_data
+        box = Polygon.from_bbox(tuple(bounds[k] for k in ("west", "south", "east", "north")))
+        box.srid = 4326
+        return queryset.filter(city_id=bounds["code"], geometry__intersects=box)
 
 
 class Viewport(Private, APIView):
@@ -123,16 +133,36 @@ class Viewport(Private, APIView):
 
     def post(self, request):
         form = ViewportRequest(data=request.data)
-        form.is_valid(raise_exception=True)
-        bounds = form.validated_data
-        box = Polygon.from_bbox(tuple(bounds[k] for k in ("west", "south", "east", "north")))
-        box.srid = 4326
-        blocks = nearby.map_blocks().filter(city_id=bounds["code"], geometry__intersects=box)
+        blocks = form.blocks(nearby.map_blocks())
         return Response(nearby.encode_blocks(list(blocks)))
 
 
-class Lookup(Private, private.Lookup):
-    pass
+class OverviewRequest(ViewportRequest):
+    max_span = 0.6
+    day = serializers.IntegerField(min_value=0, max_value=6)
+    start = serializers.IntegerField(min_value=0, max_value=23)
+    count = serializers.IntegerField(min_value=1, max_value=25)
+
+
+class Overview(Private, APIView):
+    """One stroke per activity level, without transferring every block's history."""
+
+    throttle_scope = "private"
+
+    def post(self, request):
+        form = OverviewRequest(data=request.data)
+        form.is_valid(raise_exception=True)
+        encodings = request.headers.get("Accept-Encoding", "").lower().split(",")
+        layer = overview.layer(
+            form.validated_data, gzip_ok=any(value.strip() == "gzip" for value in encodings)
+        )
+        if isinstance(layer, bytes):
+            response = HttpResponse(layer, content_type="application/json")
+            response["Content-Encoding"] = "gzip"
+        else:
+            response = Response(layer)
+        patch_vary_headers(response, ["Accept-Encoding"])
+        return response
 
 
 def lock_subscription(token):
@@ -262,8 +292,8 @@ urlpatterns = [
     path("cities/", Cities.as_view()),
     path("streets/nearby/", Nearby.as_view()),
     path("streets/viewport/", Viewport.as_view()),
+    path("streets/overview/", Overview.as_view()),
     path("parking/", WebStays.as_view()),
-    path("lookup/", Lookup.as_view()),
     path("push/", Subscription.as_view()),
     path("reminders/", Reminders.as_view()),
     path("vehicles/", Vehicles.as_view()),

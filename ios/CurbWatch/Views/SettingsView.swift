@@ -95,7 +95,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Map")
                 } footer: {
-                    Text("Nearby streets uses your approximate location to refresh blocks within 1 km. The map can download street data for the area in view.")
+                    Text("Browse Bethesda, Buffalo, Syracuse, New York City and Washington, DC. Nearby streets uses your approximate location to refresh blocks within 1 km. The map can download street data for the area in view.")
                 }
 
                 AccountSettingsSection(model: model, onSignOut: onSignOut)
@@ -202,7 +202,7 @@ private struct NotificationSettingsSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Parking reminders let you know when time is running out or ticket activity picks up.")
-                Text("On-device alerts come from Syracuse checks on this iPhone. If you also turn on push alerts, you may hear about the same ticket twice.")
+                Text("On-device alerts come from refreshing your saved Syracuse history. If you also turn on push alerts, you may hear about the same ticket twice.")
                 if garage.ticketAlertsEnabled {
                     if garage.vehicles.isEmpty {
                         Text("Save a plate in Vehicles to start tracking tickets.")
@@ -290,7 +290,7 @@ private struct DataDetails: View {
                 Text("CurbWatch saves the GPS pin or block midpoint, start time and planned duration to your account. I’ve Left records your departure and clears the pin. If a connection drops, CurbWatch can retry while the app stays open. Saved stays have no automatic deletion date.")
             }
             Section("Vehicles") {
-                Text("Saving a vehicle starts account monitoring in Syracuse, NYC and Washington, DC. The Syracuse garage sends your plate to the Syracuse ticket portal when you check or refresh tickets. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
+                Text("Saving a vehicle authorizes recurring checks in supported cities. CurbWatch sends your plate to the Syracuse ticket portal. BuffaloNYBillPay receives your plate and state for Buffalo checks. Montgomery County receives your plate and registration state when county monitoring is enabled. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
             }
             LegalLinks()
         }

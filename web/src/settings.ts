@@ -12,7 +12,7 @@ import { DatePipe } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import {
   Store,
-  Ticket,
+  AccountTicket,
   CityInfo,
   Enrolled,
   Inbox,
@@ -22,9 +22,10 @@ import {
 import { Icon } from "./icons";
 import { TicketStatus } from "./ticket-status";
 import { Developer } from "./developer";
+import { BugReport } from "./bug-report";
 import { settingsPages } from "./routes";
 import { states, licenseTypes, VehicleNotifications } from "./garage";
-import { City, SYR, DC, NYC, places, money } from "./risk.ts";
+import { City, SYR, BUFFALO, DC, MONTGOMERY, NYC, places, money } from "./risk.ts";
 @Component({
   selector: "cw-settings",
   imports: [
@@ -32,6 +33,7 @@ import { City, SYR, DC, NYC, places, money } from "./risk.ts";
     DatePipe,
     Icon,
     Developer,
+    BugReport,
     VehicleNotifications,
     TicketStatus,
   ],
@@ -49,12 +51,23 @@ export class Settings {
   @ViewChild("dialog") dialog!: ElementRef<HTMLDialogElement>;
   store = inject(Store);
   pages = settingsPages;
-  accounts = ["monitor", "inbox", "history", "profile", "developer", "plans"];
-  names = places;
+  accounts = [
+    "monitor",
+    "inbox",
+    "history",
+    "profile",
+    "report",
+    "developer",
+    "plans",
+  ];
+  names = { ...places, [MONTGOMERY]: { ...places[MONTGOMERY], name: "Montgomery County, MD" } } as typeof places;
   locations = Object.entries(places);
+  countyStates = states.filter((s) => !["AS", "GU", "MP", "PR", "VI"].includes(s));
   states = states;
   nyc = NYC;
+  buffalo = BUFFALO;
   dc = DC;
+  montgomery = MONTGOMERY;
   syr = SYR;
   money = money;
   plans = [
@@ -70,7 +83,9 @@ export class Settings {
   error = "";
   cities: CityInfo[] = [];
   vehicles: Enrolled[] = [];
-  tickets: { number: string; details: Ticket }[] = [];
+  tickets: AccountTicket[] = [];
+  ticketCount = 0;
+  nextTicketPage?: number;
   selected?: Enrolled;
   messages: Inbox[] = [];
   history: History[] = [];
@@ -143,8 +158,13 @@ export class Settings {
     this.cities = (
       await this.store.private<{ results: CityInfo[] }>("cities/")
     ).results.filter((c) => c.ticket_checks && places[c.code]);
-    if (!this.cities.some((c) => c.code === this.code))
+    if (this.city.code === MONTGOMERY && this.cities.some((c) => c.code === MONTGOMERY)) {
+      this.code = MONTGOMERY;
+      this.state = "MD";
+    } else if (!this.cities.some((c) => c.code === this.code)) {
       this.code = this.cities[0]?.code || SYR;
+      if (this.code === MONTGOMERY) this.state = "MD";
+    }
     this.vehicles = await this.store.pages<Enrolled>("vehicles/");
   }
   pickState(plate: string) {
@@ -184,12 +204,23 @@ export class Settings {
       });
   }
   inspect(v: Enrolled) {
+    if (this.busy) return;
     this.selected = v;
+    this.nextTicketPage = 1;
+    this.tickets = [];
+    this.ticketCount = 0;
+    this.show("tickets");
+    this.moreTickets();
+  }
+  moreTickets() {
+    const v = this.selected, page = this.nextTicketPage;
+    if (!v || !page) return;
     void this.run(async () => {
-      this.tickets = await this.store.pages(
-        "tickets/?vehicle=" + encodeURIComponent(v.id),
-      );
-      this.show("tickets");
+      const data = await this.store.ticketPage(v.id, page, this.tickets.map((t) => t.number));
+      if (this.selected !== v || this.page !== "tickets") return;
+      this.ticketCount = data.count;
+      this.tickets.push(...data.results);
+      this.nextTicketPage = data.next ? page + 1 : undefined;
     });
   }
   read(m: Inbox) {
@@ -207,7 +238,7 @@ export class Settings {
   importData() {
     if (
       confirm(
-        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in Syracuse, DC and NYC.",
+        "Save the selected vehicle registrations and ticket history, parking locations and profile to this account? This replaces matching profile fields. Only continue if you authorize recurring checks in Buffalo, Montgomery County, Syracuse, DC and NYC.",
       )
     )
       void this.run(() => this.store.importLegacy());

@@ -11,18 +11,13 @@ enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
     case garageFull
     /// Backend: "This license plate is already being tracked".
     case duplicatePlate
-    /// No lookup for this exact plate. Backend: "Check this exact license plate for tickets before saving it."
-    case lookupRequired
-    case lookupExpired
-    case noTicketsNotConfirmed
     /// A plate-only record needs its state.
     case stateRequired
     /// A ticket number already saved with another vehicle.
     /// Backend: "The ticket is already associated with another monitored car".
     case ticketOnAnotherVehicle
     case vehicleNotFound
-    /// The lookup's search failed. Backend: "Could not verify this plate: <message>".
-    case portal(PortalError)
+    case notMonitored
 
     var errorDescription: String? { message }
 
@@ -32,13 +27,10 @@ enum VehicleStoreError: Error, Equatable, Sendable, LocalizedError {
         case .invalidPlate: PlateText.problem
         case .garageFull: String(localized: "This garage holds five vehicles. Remove one from your garage to save another. Account monitoring is managed separately in Settings.")
         case .duplicatePlate: String(localized: "This license plate is already saved.")
-        case .lookupRequired: String(localized: "Check this plate for tickets before saving it.")
-        case .lookupExpired: String(localized: "This ticket check has expired. Check the plate again before saving.")
-        case .noTicketsNotConfirmed: String(localized: "No tickets were found. Confirm that you checked the plate text before saving.")
         case .stateRequired: String(localized: "Choose the plate's state.")
         case .ticketOnAnotherVehicle: String(localized: "A ticket in this search is already saved with another vehicle.")
+        case .notMonitored: String(localized: "Syracuse monitoring is inactive for this plate. Review Ticket monitoring in Settings.")
         case .vehicleNotFound: String(localized: "This vehicle is no longer saved.")
-        case .portal(let error): String(localized: "Couldn't check this plate. \(error.message)")
         }
     }
 }
@@ -49,6 +41,8 @@ enum RefreshOutcome: Equatable, Sendable {
     case checked(new: Int, updated: Int)
     /// The last attempt is under `minimumRefreshInterval` old.
     case skipped
+    /// No completed scheduled check is available yet.
+    case pending
     /// Nothing saved but `lastChecked` and `lastError` (this message).
     case failed(String)
     /// Stopped before an answer; nothing recorded.
@@ -83,6 +77,9 @@ struct RefreshReport: Equatable, Sendable {
     var message: String {
         let changes = newTickets + updatedTickets
         if changes == 0, let error = errors.first { return error }
+        if changes == 0, outcomes.values.contains(.pending) {
+            return String(localized: "Waiting for the first scheduled check.")
+        }
         guard changes > 0 else { return String(localized: "Check complete. No changes.") }
         let text = AttributedString(localized: "Check complete. ^[\(newTickets) new ticket](inflect: true), \(updatedTickets) updated.")
         return String(text.characters)
@@ -194,8 +191,6 @@ final class VehicleStore {
     private(set) var ticketsByVehicle: [Vehicle.ID: [SavedTicket]] = [:]
     /// Vehicles being checked now or waiting their turn.
     private(set) var checking: Set<Vehicle.ID> = []
-    /// A new-plate lookup is running or waiting its turn.
-    private(set) var isLookingUp = false
     /// A save failed. The account view retains the last confirmed data.
     private(set) var saveFailed = false
     private(set) var ticketAlertsEnabled = false
@@ -218,12 +213,9 @@ final class VehicleStore {
     @ObservationIgnored private var queueTail: Task<Void, Never>?
     /// Checks asked for and not finished, by vehicle, so a second ask joins the first.
     @ObservationIgnored private var pendingChecks: [Vehicle.ID: PendingCheck] = [:]
-    @ObservationIgnored private var lookupsWaiting = 0
-    /// The latest lookup this store made for each plate: only these can authorize a save.
-    @ObservationIgnored private var issuedLookups: [String: PlateLookup] = [:]
 
     init(
-        portal: any TicketSearching = AccountTicketLookup(),
+        portal: any TicketSearching = AccountTicketHistory(),
         notify: @escaping (TicketAlert, Vehicle) async throws -> Void = TicketAlert.post,
         now: @escaping () -> Date = { .now }
     ) {
@@ -258,7 +250,6 @@ final class VehicleStore {
         remote = [:]
         if reset {
             pendingAlerts = []
-            issuedLookups = [:]
             ticketAlertsEnabled = false
             saveFailed = false
         }
@@ -339,109 +330,35 @@ final class VehicleStore {
     func isChecking(_ id: Vehicle.ID) -> Bool { checking.contains(id) }
 
     /// Anything going to the portal now or queued.
-    var isBusy: Bool { !checking.isEmpty || isLookingUp }
+    var isBusy: Bool { !checking.isEmpty }
 
     /// The most recent successful check of any vehicle.
     var lastSuccess: Date? { vehicles.compactMap(\.lastSuccess).max() }
 
     // MARK: Adding
 
-    /// Searches a new plate before saving it. Nothing is saved. Throws `.invalidPlate`,
-    /// `.duplicatePlate` (checked before any request), `.portal(…)` or CancellationError.
-    func lookUp(plate raw: String) async throws -> PlateLookup {
-        guard portal.isAvailable else { throw VehicleStoreError.signInRequired }
-        let owner = AccountSession.shared.user?.id
-        loadFixtureIfNeeded()
-        guard let plate = PlateText.validated(raw) else { throw VehicleStoreError.invalidPlate }
-        guard vehicle(withPlate: plate) == nil else { throw VehicleStoreError.duplicatePlate }
-
-        lookupsWaiting += 1
-        isLookingUp = true
-        defer {
-            lookupsWaiting -= 1
-            isLookingUp = lookupsWaiting > 0
-        }
-        let portal = portal
-        let work = enqueue { () async -> Result<[PortalTicket], any Error> in
-            guard !Task.isCancelled, portal.isAvailable,
-                  owner == AccountSession.shared.user?.id else { return .failure(CancellationError()) }
-            let result: Result<[PortalTicket], any Error>
-            do {
-                result = .success(try await portal.lookUp(plate: plate))
-            } catch {
-                result = .failure(error)
-            }
-            await portal.endSession()
-            return result
-        }
-        let result = await withTaskCancellationHandler {
-            await work.value
-        } onCancel: {
-            work.cancel()
-        }
-
-        guard portal.isAvailable, owner == AccountSession.shared.user?.id else { throw VehicleStoreError.signInRequired }
-        switch result {
-        case .success(let tickets):
-            try Task.checkCancellation()
-            // Saved meanwhile, through another lookup.
-            guard vehicle(withPlate: plate) == nil else { throw VehicleStoreError.duplicatePlate }
-            let checkedAt = now()
-            issuedLookups = issuedLookups.filter { $0.value.isFresh(at: checkedAt) }
-            let lookup = PlateLookup(plate: plate, tickets: tickets, checkedAt: checkedAt)
-            issuedLookups[plate] = lookup
-            return lookup
-        case .failure(let error):
-            switch error {
-            case is CancellationError: throw error
-            case let error as PortalError: throw VehicleStoreError.portal(error)
-            case let error as VehicleStoreError: throw error
-            default: throw VehicleStoreError.portal(.unavailable(status: nil))
-            }
-        }
-    }
-
-    /// Check the local lookup before enrolling and again after any suspension.
-    func validatedTickets(_ lookup: PlateLookup, confirmedNoTickets: Bool) throws(VehicleStoreError) -> [PortalTicket] {
+    /// Run before enrollment and again after the server responds.
+    func validateAddition(_ plate: String) throws(VehicleStoreError) {
         loadFixtureIfNeeded()
         guard portal.isAvailable else { throw .signInRequired }
-        guard vehicle(withPlate: lookup.plate) == nil else { throw .duplicatePlate }
+        guard PlateText.validated(plate) == plate else { throw .invalidPlate }
+        guard vehicle(withPlate: plate) == nil else { throw .duplicatePlate }
         guard vehicles.count < Self.garageLimit else { throw .garageFull }
-        guard let issued = issuedLookups[lookup.plate], issued == lookup else { throw .lookupRequired }
-        let time = now()
-        guard lookup.isFresh(at: time) else { throw .lookupExpired }
-        guard lookup.foundTickets || confirmedNoTickets else { throw .noTicketsNotConfirmed }
-        let records = Self.distinct(lookup.tickets)
-        let elsewhere = savedTicketNumbers(except: nil)
-        guard !records.contains(where: { elsewhere.contains($0.number) }) else { throw .ticketOnAnotherVehicle }
-        return records
     }
 
-    /// Saves a vehicle and the lookup's tickets in one write. Needs a lookup no older than
-    /// 10 minutes for this exact plate; when it found no tickets, `confirmedNoTickets`. The
-    /// plate must still be new, a plate-only record needs a state, and no ticket may belong
-    /// to another vehicle. `lastChecked` and `lastSuccess` are the lookup's time.
-    ///
-    /// The lookup must be the latest one this store made for the plate (`.lookupRequired`
-    /// otherwise), as the backend only accepts lookups it recorded itself.
     @discardableResult
-    func add(_ lookup: PlateLookup, kind: Vehicle.Kind, nickname: String?, state: PlateState?, confirmedNoTickets: Bool) throws(VehicleStoreError) -> Vehicle {
-        loadFixtureIfNeeded()
-        guard !accountBacked else { throw .lookupRequired }
-        guard PlateText.validated(lookup.plate) == lookup.plate else { throw .invalidPlate }
+    func addEnrolled(_ plate: String, kind: Vehicle.Kind, nickname: String?, state: PlateState?) throws(VehicleStoreError) -> Vehicle {
+        guard !accountBacked else { throw .signInRequired }
+        try validateAddition(plate)
         let name = Vehicle.normalizedNickname(nickname)
-        // Naming a plate-only record makes it a car.
         let kind: Vehicle.Kind = kind == .plate && name != nil ? .car : kind
         guard kind == .car || state != nil else { throw .stateRequired }
-        let records = try validatedTickets(lookup, confirmedNoTickets: confirmedNoTickets)
-        let time = now()
         let vehicle = Vehicle(
-            id: UUID(), plate: lookup.plate, state: state, nickname: name, kind: kind, addedAt: time,
-            lastChecked: lookup.checkedAt, lastSuccess: lookup.checkedAt, lastError: nil
+            id: UUID(), plate: plate, state: state, nickname: name, kind: kind, addedAt: now(),
+            lastChecked: nil, lastSuccess: nil, lastError: nil
         )
         vehicles.append(vehicle)
-        ticketsByVehicle[vehicle.id] = records.map { SavedTicket($0, seenAt: lookup.checkedAt) }.sorted(by: SavedTicket.listOrder)
-        issuedLookups[lookup.plate] = nil
+        ticketsByVehicle[vehicle.id] = []
         saveFixtureIfNeeded()
         return vehicle
     }
@@ -562,7 +479,7 @@ final class VehicleStore {
     }
 
     /// Checks one vehicle (the port of the collector for one car). On success every ticket
-    /// is merged, `lastChecked = lastSuccess = now`, `lastError = nil`; on failure only
+    /// is merged, `lastChecked = now, lastSuccess = server time`, `lastError = nil`; on failure only
     /// `lastChecked = now` and `lastError` change.
     @discardableResult
     func refresh(_ id: Vehicle.ID) async -> RefreshOutcome {
@@ -636,7 +553,7 @@ final class VehicleStore {
         let work: Task<Void, Never>? = owned.isEmpty ? nil : enqueue { [self] in
             var usedPortal = false
             // Once the site itself is unreachable, the rest of the run records that failure
-            // without asking again, so a lookup queued behind the run isn't kept waiting
+            // without asking again, so a refresh queued behind the run isn't kept waiting
             // through every vehicle's retries and timeouts.
             var siteDown: String?
             for (id, pending) in owned {
@@ -680,13 +597,19 @@ final class VehicleStore {
             return (recordFailure(siteDown, for: id), false, nil)
         }
         do {
-            let tickets = try await portal.search(plate: vehicle.plate)
+            let owner = AccountSession.shared.user?.id
+            let history = try await portal.history(for: vehicle)
+            guard portal.isAvailable, owner == AccountSession.shared.user?.id, self.vehicle(id) != nil else {
+                return (.cancelled, true, nil)
+            }
+            guard let history else { return (.pending, true, nil) }
+            let tickets = history.tickets
             if accountBacked {
                 guard var car = remote[id], !writing else { return (.cancelled, true, nil) }
                 let old = ticketsByVehicle[id] ?? []
                 let previous = Dictionary(old.map { ($0.id, $0.record) }, uniquingKeysWith: { first, _ in first })
                 let oldAlerts = pendingAlerts
-                let outcome = merge(tickets, into: id)
+                let outcome = merge(tickets, into: id, checked: history.lastSuccess)
                 guard case .checked = outcome else { return (outcome, true, nil) }
                 let fresh = ticketsByVehicle[id] ?? []
                 let stamp = Int(now().timeIntervalSince1970 * 1000)
@@ -696,13 +619,13 @@ final class VehicleStore {
                 pendingAlerts = oldAlerts
                 car.tickets = fresh.map(GarageTicket.init)
                 car.checked = stamp
-                car.success = stamp
+                car.success = Int(history.lastSuccess.timeIntervalSince1970 * 1000)
                 car.error = nil
                 writing = true
                 defer { writing = false }
                 do {
                     try await update(car)
-                    if ticketAlertsEnabled {
+                    if ticketAlertsEnabled && vehicle.lastSuccess != nil {
                         for record in Self.distinct(tickets) {
                             if let event = TicketAlert(vehicleID: id, previous: previous[record.number], current: record) {
                                 pendingAlerts.append(event)
@@ -718,7 +641,7 @@ final class VehicleStore {
                     return (.failed("Couldn’t save ticket changes. Check your connection and retry."), true, nil)
                 }
             }
-            return (merge(tickets, into: id), true, nil)
+            return (merge(tickets, into: id, checked: history.lastSuccess), true, nil)
         } catch is CancellationError {
             return (.cancelled, true, nil)
         } catch {
@@ -737,7 +660,7 @@ final class VehicleStore {
     }
 
     /// Saves a successful check: every ticket merged by number, nothing deleted.
-    private func merge(_ records: [PortalTicket], into id: Vehicle.ID) -> RefreshOutcome {
+    private func merge(_ records: [PortalTicket], into id: Vehicle.ID, checked: Date) -> RefreshOutcome {
         // Removed while the portal answered: the answer is dropped.
         guard let index = vehicles.firstIndex(where: { $0.id == id }) else { return .cancelled }
         let records = Self.distinct(records)
@@ -752,7 +675,8 @@ final class VehicleStore {
         var updated = 0
         for record in records {
             let previous = positions[record.number].map { tickets[$0].record }
-            if ticketAlertsEnabled, let alert = TicketAlert(vehicleID: id, previous: previous, current: record) {
+            if ticketAlertsEnabled, vehicles[index].lastSuccess != nil,
+               let alert = TicketAlert(vehicleID: id, previous: previous, current: record) {
                 pendingAlerts.append(alert)
             }
             if let position = positions[record.number] {
@@ -765,7 +689,7 @@ final class VehicleStore {
         }
         ticketsByVehicle[id] = tickets.sorted(by: SavedTicket.listOrder)
         vehicles[index].lastChecked = time
-        vehicles[index].lastSuccess = time
+        vehicles[index].lastSuccess = checked
         vehicles[index].lastError = nil
         saveFixtureIfNeeded()
         return .checked(new: new, updated: updated)

@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from core.accounts import WEB_COOKIE
-from core.models import ParkingReminder, PushDevice, Session, Ticket, Vehicle
+from core.models import ParkingReminder, PushDevice, Session, Ticket, User, Vehicle
 from core.snapshots import prepare, publish
 from core.webpush import flush_reminders
 
@@ -97,7 +97,7 @@ class BrowserTests(APITestCase):
             self.assertEqual(self.client.get(WEB + "cities/").status_code, 401)
             self.assertEqual(self.write("streets/nearby/").status_code, 401)
             self.assertEqual(self.write("streets/viewport/").status_code, 401)
-            self.assertEqual(self.write("lookup/").status_code, 401)
+            self.assertEqual(self.write("streets/overview/").status_code, 401)
             self.assertEqual(self.write("vehicles/").status_code, 401)
             self.assertEqual(self.write("vehicles/garage/").status_code, 401)
             self.assertEqual(self.client.get(WEB + "tickets/").status_code, 401)
@@ -116,13 +116,12 @@ class BrowserTests(APITestCase):
         self.assertEqual(self.client.get(API + "cities/").status_code, 200)
 
     @override_settings(ENABLE_CHECKS=True)
-    @patch("core.private.syracuse_portal.check")
-    def test_native_lookup_requires_a_live_account_and_shares_browser_limits(self, check):
+    def test_vehicle_operations_require_a_live_account(self):
         body = {"plate": "test01", "confirmed": True}
         native = APIClient()
 
         def locked():
-            for path in ("lookup/", "vehicles/", "vehicles/garage/"):
+            for path in ("vehicles/", "vehicles/garage/"):
                 response = native.post(API + path, body, format="json")
                 self.assertEqual(response.status_code, 401, path)
             self.assertEqual(native.get(API + "tickets/").status_code, 401)
@@ -134,20 +133,7 @@ class BrowserTests(APITestCase):
         locked()
         token = native.post(API + "auth/login/", PROFILE, format="json").json()["token"]
         native.credentials(HTTP_AUTHORIZATION="Bearer " + token)
-        for invalid in (
-            ["plate"],
-            {"plate": "TEST01"},
-            dict(body, confirmed="true"),
-            dict(body, plate=123),
-            dict(body, plate="test01\n"),
-        ):
-            self.assertEqual(native.post(API + "lookup/", invalid, format="json").status_code, 400)
-        check.assert_not_called()
-        check.return_value = [dict(ticket_number="SYN1", officer_id="S123", badge_number="0042")]
-        result = native.post(API + "lookup/", body, format="json")
-        self.assertEqual(result.json(), {"tickets": [{"ticket_number": "SYN1"}]})
-        self.assertEqual(result["Cache-Control"], "private, no-store")
-        self.assertEqual(self.write("lookup/", body).status_code, 429)
+        self.assertEqual(native.get(API + "tickets/").status_code, 200)
         self.assertFalse(Vehicle.objects.exists())
         self.assertEqual(native.post(API + "auth/logout/").status_code, 204)
         locked()
@@ -155,7 +141,6 @@ class BrowserTests(APITestCase):
         native.credentials(HTTP_AUTHORIZATION="Bearer " + token)
         Session.objects.filter(browser=False).update(expires_at=timezone.now())
         locked()
-        check.assert_called_once_with("TEST01")
 
     def test_viewport_includes_crossing_streets_beyond_the_nearby_limit(self):
         self.write("auth/signup/", PROFILE)
@@ -181,48 +166,42 @@ class BrowserTests(APITestCase):
         for invalid in [{"east": -76.11}, {"north": 44}, {"west": -180.1}, {"south": "nan"}]:
             self.assertEqual(self.write("streets/viewport/", bounds | invalid).status_code, 400)
 
-    @override_settings(ENABLE_CHECKS=True)
-    @patch("core.private.syracuse_portal.check", return_value=[])
-    def test_transient_lookup(self, check):
+    def test_overview_draws_the_whole_view_for_the_selected_time_window(self):
         self.write("auth/signup/", PROFILE)
-        self.assertEqual(self.write("lookup/", ["plate"]).status_code, 400)
-        self.assertEqual(self.write("lookup/", {"plate": None, "confirmed": True}).status_code, 400)
-        self.assertEqual(self.write("lookup/", {"plate": "DEMO123"}).status_code, 400)
-        check.assert_not_called()
-        body = {"plate": "DEMO123", "confirmed": True}
-        start = timezone.now().timestamp()
-        with patch("core.private.time.time", return_value=start) as clock:
-            self.assertEqual(self.write("lookup/", body).json(), {"tickets": []})
-            for elapsed in (0, 60, 119):
-                clock.return_value = start + elapsed
-                response = self.write("lookup/", body)
-                self.assertEqual(response.status_code, 429)
-                self.assertEqual(response["Retry-After"], str(120 - elapsed))
-            check.assert_called_once_with("DEMO123")
-            self.assertEqual(self.write("lookup/", dict(body, plate="OTHER")).status_code, 200)
-            clock.return_value = start + 120
-            self.assertEqual(self.write("lookup/", body).status_code, 200)
-            self.assertEqual(check.call_count, 3)
+        data = fixture()
+        blocks = data["streets"][0]["blocks"]
+        blocks.extend(dict(blocks[0], block=i) for i in range(300, 550))
+        blocks.append(dict(blocks[0], block=600, lines=[[-76.25, 43, -76.25, 43.01]]))
+        publish(CODE, prepare(CODE, data))
+        bounds = dict(code=CODE, west=-76.2, east=-76.005, south=43.005, north=43.019)
+        body = dict(**bounds, day=6, start=23, count=2)
+        response = self.write("streets/overview/", body)
+        self.assertEqual(response.status_code, 200, response.content[:200])
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        paths = response.json()
+        # Sunday night and Monday morning overlap on the same comparable date.
+        self.assertEqual(paths["moderate"].count("M"), 251)
+        self.assertEqual(paths["unrated"].count("M"), 1)
+        self.assertEqual(paths["low"] + paths["high"], "")
+        self.assertRegex(paths["moderate"], r"^M -\d+ -\d+ L -\d+ -\d+")
+        quiet = self.write("streets/overview/", body | {"start": 10}).json()
+        self.assertEqual(quiet["low"], paths["moderate"])
+        empty = self.write("streets/overview/", body | {"code": "us-dc-washington"})
+        self.assertFalse(any(empty.json().values()))
+        for invalid in [{"east": -75}, {"day": 7}, {"start": -1}, {"count": 26}]:
+            self.assertEqual(self.write("streets/overview/", body | invalid).status_code, 400)
+
+    @override_settings(ENABLE_CHECKS=True)
+    @patch("core.providers.syracuse_portal.check")
+    def test_no_unmonitored_plate_endpoint_for_either_client(self, check):
+        self.write("auth/signup/", PROFILE)
+        native = APIClient()
+        native.force_authenticate(User.objects.get())
+        body = {"plate": "TEST01", "confirmed": True}
+        self.assertEqual(self.write("lookup/", body).status_code, 404)
+        self.assertEqual(native.post(API + "lookup/", body, format="json").status_code, 404)
         self.assertFalse(Vehicle.objects.exists())
-
-    @override_settings(ENABLE_CHECKS=True)
-    @patch("core.private.syracuse_portal.check")
-    def test_transient_lookup_omits_issuer_identifiers(self, check):
-        self.write("auth/signup/", PROFILE)
-        check.return_value = [dict(ticket_number="SYN1", officer_id="S123", badge_number="0042")]
-        response = self.write("lookup/", {"plate": "DEMO123", "confirmed": True})
-        self.assertEqual(response.json(), {"tickets": [{"ticket_number": "SYN1"}]})
-
-    @override_settings(ENABLE_CHECKS=True)
-    @patch("core.private.syracuse_portal.check", side_effect=ValueError)
-    def test_failed_lookup_also_starts_the_cooldown(self, check):
-        self.write("auth/signup/", PROFILE)
-        body = {"plate": "TEST482", "confirmed": True}
-        self.assertEqual(self.write("lookup/", body).status_code, 503)
-        response = self.write("lookup/", dict(body, plate="test482"))
-        self.assertEqual(response.status_code, 429)
-        self.assertGreater(int(response["Retry-After"]), 118)
-        check.assert_called_once_with("TEST482")
+        check.assert_not_called()
 
     @override_settings(WEB_PUSH_PUBLIC_KEY="example", WEB_PUSH_PRIVATE_KEY="example")
     @patch("core.webpush.send", return_value=True)

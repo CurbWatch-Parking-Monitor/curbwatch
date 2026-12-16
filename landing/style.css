@@ -70,7 +70,7 @@ button:active { transform: scale(.96); }
 }
 
 header, main, footer { margin-inline: auto; width: min(83%, 1240px); }
-header, .brand, nav, .tools, .actions, .coming {
+header, .brand, nav, .tools, .actions {
   display: flex;
   align-items: center;
 }
@@ -95,15 +95,16 @@ nav {
   gap: clamp(24px, 3vw, 50px);
 }
 nav button { min-height: 42px; white-space: nowrap; }
-.account-links { display: flex; align-items: center; gap: clamp(12px, 1.8vw, 28px); }
+.account-links { display: flex; align-items: center; gap: 10px; }
 .account-links a {
   display: inline-flex;
   align-items: center;
   min-height: 42px;
   white-space: nowrap;
   font-weight: 620;
+  font-size: inherit;
+  padding: .65em 1.15em;
 }
-.account-links .primary { font-size: inherit; padding: .65em 1.25em; }
 .mobile-info { display: none; }
 .contact-link { white-space: nowrap; }
 .contact-link:hover { color: var(--link); }
@@ -142,25 +143,28 @@ h1 span, #step-title span { color: var(--blue); }
   text-wrap: balance;
 }
 .actions { gap: clamp(22px, 2.1vw, 34px); }
-.primary {
+.primary, .secondary {
   font-size: clamp(16px, 1.18vw, 18px);
   font-weight: 610;
   border-radius: 99px;
-  background: var(--primary);
-  color: white;
   letter-spacing: -.02em;
   padding: 1.05em 1.65em;
   gap: .6em;
+}
+.primary {
+  background: var(--primary);
+  color: white;
   box-shadow: inset 0 1px 1px #ffffff3d, 0 4px 10px #1858d61a;
 }
-#start svg { width: 1em; height: 1em; }
-.coming {
-  gap: .5em;
-  font-size: clamp(15px, 1.1vw, 17px);
-  font-weight: 530;
-  color: light-dark(#353d49, #d7dce6);
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  background: var(--control);
+  box-shadow: inset 0 0 0 1px var(--outline);
 }
-.coming svg { width: 1.28em; height: 1.28em; margin-top: -.13em; }
+#welcome .actions { flex-wrap: wrap; gap: 12px; }
+#start svg { width: 1em; height: 1em; }
+.secondary svg { margin-top: -.12em; }
 #back, dialog form button {
   border-radius: 50%;
   width: 44px;
@@ -608,10 +612,11 @@ dialog h2 { font-size: 29px; letter-spacing: -.05em; margin: 0 0 20px; }
 dialog h3, summary { font-size: 17px; font-weight: 640; }
 dialog h3, dialog .primary { margin-top: 24px; }
 dialog p { margin-top: 7px; font-size: 16px; line-height: 1.52; color: var(--muted); }
+dialog a { color: var(--link); text-decoration: underline; }
 details { border-top: 1px solid var(--line); padding: 17px 0; }
 
 @media (hover: hover) {
-  nav button:hover, .account-links a:not(.primary):hover, .list button:hover, .rail button:hover, summary:hover { color: var(--blue); }
+  nav button:hover, .secondary:hover, .list button:hover, .rail button:hover, summary:hover { color: var(--blue); }
   .primary:hover { background: #125be5; box-shadow: 0 6px 16px #2066f52e; }
   .soft:hover, #back:hover, dialog form button:hover { background: light-dark(#d9e6ff, #314367); }
   .segments button[aria-pressed=false]:hover { background: light-dark(#ffffffc9, #ffffff1f); }
@@ -625,8 +630,7 @@ details { border-top: 1px solid var(--line); padding: 17px 0; }
 @media (max-width: 840px) {
   header, main, footer { width: 91%; }
   .actions { gap: 16px; }
-  .primary { padding: 1em 1.3em; }
-  .coming { font-size: 14px; }
+  .primary, .secondary { padding: 1em 1.3em; }
 }
 @media (min-width: 741px) and (max-height: 800px) {
   header { padding-block: 2.3svh; }
@@ -658,19 +662,22 @@ details { border-top: 1px solid var(--line); padding: 17px 0; }
   .story + footer { padding-block: 26px; }
   .story header [data-dialog], .story header .contact-link { display: none; }
   .mobile-info { display: flex; }
-  .account-links .primary { min-height: 36px; padding-inline: 1.1em; }
+  .account-links a { min-height: 36px; padding-inline: .9em; }
 }
 @media (max-width: 510px) {
   header { width: 92%; }
   .brand { font-size: clamp(16px, 4.75vw, 21px); }
   nav { font-size: clamp(12px, 3.4vw, 14px); gap: 3vw; }
   .tools { gap: 2vw; }
-  .coming { font-size: 3.5vw; }
-  .primary { font-size: clamp(14px, 3.9vw, 17px); }
+  .primary, .secondary { font-size: clamp(14px, 3.9vw, 17px); }
+  #welcome .actions > * { padding-inline: 1em; gap: .45em; }
 }
 @media (max-width: 365px) {
   nav { gap: 2.5vw; }
   .account-links { gap: 2.5vw; }
+  .account-links a { padding-inline: .7em; }
+  #welcome .actions { gap: 8px; }
+  #welcome .actions > * { padding-inline: .8em; }
   #theme { width: 32px; height: 32px; min-height: 32px; }
   #tour p { font-size: 15px; }
 }

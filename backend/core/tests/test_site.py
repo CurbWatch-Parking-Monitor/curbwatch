@@ -28,6 +28,9 @@ class PublicSiteTests(SimpleTestCase):
                 else:
                     self.assertIn('href="app/login/"', html)
                     self.assertIn('href="app/signup/"', html)
+                    invite = 'href="https://testflight.apple.com/join/2WeyqEsX"'
+                    self.assertEqual(html.count(invite), 2)
+                    self.assertIn("Join iOS beta", html)
 
     @override_settings(WEB_ORIGIN="https://app.example.org")
     def test_account_links_use_app_origin(self):
@@ -39,7 +42,9 @@ class PublicSiteTests(SimpleTestCase):
         self.assertEqual(self.client.get("/app/other/").status_code, 404)
 
     @override_settings(WEB_ORIGIN="https://app.curbwatch.io", WEB_PORT=4180)
-    def test_local_account_link(self):
+    def test_default_and_local_account_links(self):
+        login = self.client.get("/app/login/")
+        self.assertEqual(login["Location"], "https://app.curbwatch.io/#login")
         response = self.client.get("/app/signup/", HTTP_HOST="localhost:8086")
         self.assertEqual(response["Location"], "http://localhost:4180/#signup")
 

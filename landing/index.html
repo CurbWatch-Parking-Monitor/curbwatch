@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Explore CurbWatch on the web. Check parking ticket history by block in Syracuse, NY, set a parking timer, and track tickets for your vehicles.">
+  <meta name="description" content="Compare parking ticket activity by block and time in Syracuse, NY. Try the CurbWatch demo or join the free iPhone beta on TestFlight.">
   <title>CurbWatch — Street parking in Syracuse</title>
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="logo.svg?v=2" type="image/svg+xml">
@@ -53,7 +53,7 @@
             </svg>
           </button>
           <div class="account-links">
-            <a href="app/login/">Log in</a>
+            <a href="app/login/" class="secondary">Log in</a>
             <a href="app/signup/" class="primary">Sign up</a>
           </div>
         </nav>
@@ -62,16 +62,16 @@
         <section class="intro" aria-label="Introducing CurbWatch">
           <div id="welcome" class="scene">
             <h1>Know the block<br><span>before you park.</span></h1>
-            <p>See parking ticket history by block, set reminders, and keep track of your vehicles in Syracuse, NY.</p>
+            <p>Compare parking ticket activity on Syracuse streets. See how often each block was ticketed during the hours you plan to park.</p>
             <div class="actions">
               <button id="start" class="primary">
                 <svg viewBox="0 0 20 20" class="solid" aria-hidden="true"><path d="M4 3.8c0-1.5 1.6-2.3 2.9-1.6L17 8.4a1.9 1.9 0 0 1 0 3.2L6.9 17.8C5.6 18.5 4 17.7 4 16.2Z"/></svg>
                 Try the demo
               </button>
-              <span class="coming">
+              <a class="secondary" href="https://testflight.apple.com/join/2WeyqEsX" aria-label="Join iOS beta on TestFlight">
                 <svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.3.8c.2 2.9-2.2 5.5-5 5.3C12 3.5 14.5 1 17.3.8ZM20.9 8.4c-3.8 2.3-3.7 7 .7 8.8-1.1 2.9-3.1 6.1-5.1 6.1-1.5 0-2.2-.9-4.1-.9-1.8 0-2.7.9-4.1.9C5.2 23.3 2 16.7 2 12.5 2 8.8 4.5 6 7.8 6c1.8 0 3.2 1.1 4.4 1.1 1.1 0 2.7-1.1 4.6-1.1 1.7 0 3.1.8 4.1 2.4Z"/></svg>
-                Coming to iPhone
-              </span>
+                Join iOS beta
+              </a>
             </div>
           </div>
           <div id="tour" class="scene" inert>
@@ -193,7 +193,8 @@
     <form method="dialog"><button aria-label="Close"><svg><use href="#close"/></svg></button></form>
     <h2 id="faq-title">FAQ</h2>
     <details open><summary>Where can I use CurbWatch?</summary>
-      <p>The web app shows street activity in Buffalo, Syracuse, Washington, DC and New York City. You can enroll a vehicle for ticket checks in these cities. Buffalo ticket details are still being verified. Denver shows sweeping schedules and citywide ticket totals. Boulder and Colorado Springs have street maps and parking timers. In Vehicles, you can check a saved plate once with Colorado Springs Municipal Court or open the official Colorado ticket sites. Sign in to use the app or try a few blocks near Syracuse University here without an account. The iPhone app is in development.</p></details>
+      <p>On an iPhone with iOS 26 or later, <a href="https://testflight.apple.com/join/2WeyqEsX">join the free beta through Apple TestFlight</a>.</p>
+      <p>The web app shows street activity in Buffalo, Syracuse, Washington, DC and New York City. You can enroll a vehicle for ticket checks in these cities. Buffalo ticket details are still being verified. Denver shows sweeping schedules and citywide ticket totals. Boulder and Colorado Springs have street maps and parking timers. In Vehicles, you can check a saved plate once with Colorado Springs Municipal Court or open the official Colorado ticket sites. Sign in to use the app or try a few blocks near Syracuse University here without an account.</p></details>
     <details><summary>Where does the data come from?</summary>
       <p>The demo uses City of Syracuse Open Data from December 11, 2025 through December 9, 2026. The examples start at 10 AM on a Tuesday. The map is illustrative.</p></details>
     <details><summary>Does green mean I can park there?</summary>

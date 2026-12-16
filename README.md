@@ -14,7 +14,7 @@ Create an API key in **Profile → API access** on the web. The [developer guide
 
 Open [the landing page](landing/index.html), [Privacy Policy](landing/privacy/index.html) or [Terms and Conditions](landing/terms/index.html) directly in a browser. No build or server is needed. The interactive preview uses five blocks from the app’s Syracuse snapshot, an illustrative map and a sample vehicle.
 
-Scroll to check a block, save a spot and view a vehicle. **Try the demo** jumps to the parking step. Each entry in `scenes` in [demo.js](landing/demo.js) pairs the copy with a phone screen and a sequence of button taps. With reduced motion enabled, the phone shows each result immediately.
+Scroll to check a block, save a spot and view a vehicle. **Try the demo** starts with ticket activity by block and time. **Join iOS beta** opens the public TestFlight invitation. Each entry in `scenes` in [demo.js](landing/demo.js) pairs the copy with a phone screen and a sequence of button taps. With reduced motion enabled, the phone shows each result immediately.
 
 The site follows the device’s appearance by default. The sun or moon button overrides it until you switch back to the device’s current appearance. The header and browser tab share [one replaceable SVG](landing/logo.svg).
 

@@ -439,13 +439,13 @@ for (const event of ["wheel", "touchstart", "keydown"]) {
   window.addEventListener(event, () => { destination = undefined; }, { passive: true });
 }
 
-$("#start").onclick = () => goTo(parkStep);
+$("#start").onclick = () => goTo(1);
 $("#explore").onclick = () => goTo(1);
 $("#back").onclick = () => goTo(step - 1);
 $("#next").onclick = () => goTo(step + 1);
 $("#about-demo").onclick = () => {
   $("#about").close();
-  goTo(parkStep);
+  goTo(1);
 };
 for (const button of document.querySelectorAll("[data-dialog]")) {
   button.onclick = () => document.getElementById(button.dataset.dialog).showModal();

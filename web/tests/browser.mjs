@@ -436,15 +436,29 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// Exercise MapLibre's vector decoder and rendering without using a live
+// map service or sharing fixture locations from the browser tests.
+const tile = Buffer.from(fromGeojsonVt({
+  transportation: {
+    features: [{ type: 2, geometry: [[[0, 2048], [4096, 2048]]], tags: { class: "minor" } }],
+  },
+}, { version: 2, extent: 4096 }));
+const headers = { "access-control-allow-origin": "*" };
+// MapLibre workers can bypass Playwright's WebKit routing. Serve fixture
+// tiles on a second loopback port so they stay cross-origin and local.
+let localTiles = 0;
+const tileServer = createServer((req, res) => {
+  assert.match(req.url, /^\/fixture\/\d+\/\d+\/\d+\.pbf$/);
+  for (const name of ["cookie", "referer", "authorization"])
+    assert.equal(req.headers[name], undefined);
+  localTiles++;
+  res.writeHead(200, { ...headers, "Content-Type": "application/x-protobuf" });
+  res.end(tile);
+});
+
 async function mockTiles(ctx) {
-  // Exercise MapLibre's vector decoder and rendering without using a live
-  // map service or sharing fixture locations from the browser tests.
-  const tile = Buffer.from(fromGeojsonVt({
-    transportation: {
-      features: [{ type: 2, geometry: [[[0, 2048], [4096, 2048]]], tags: { class: "minor" } }],
-    },
-  }, { version: 2, extent: 4096 }));
-  const headers = { "access-control-allow-origin": "*" };
+  const origin = process.env.PWA_URL ? tileOrigin : "http://127.0.0.1:" + tileServer.address().port;
+  const start = localTiles;
   let tiles = 0;
   await ctx.route(tileOrigin + "/**", async (route) => {
     const request = route.request();
@@ -456,13 +470,13 @@ async function mockTiles(ctx) {
     if (pathname === "/planet")
       return route.fulfill({
         headers,
-        json: { tiles: [tileOrigin + "/fixture/{z}/{x}/{y}.pbf"], maxzoom: 14 },
+        json: { tiles: [origin + "/fixture/{z}/{x}/{y}.pbf"], maxzoom: 14 },
       });
     assert.match(pathname, /^\/fixture\/\d+\/\d+\/\d+\.pbf$/);
     tiles++;
     return route.fulfill({ headers, body: tile, contentType: "application/x-protobuf" });
   });
-  return () => tiles;
+  return () => tiles + localTiles - start;
 }
 
 async function checkMonitoring(browser, url) {
@@ -595,6 +609,7 @@ const browser = await (process.env.WEBKIT
   : chromium.launch({ executablePath: process.env.CHROMIUM_PATH }));
 try {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise((r) => tileServer.listen(0, "127.0.0.1", r));
   const url =
     process.env.PWA_URL || "http://127.0.0.1:" + server.address().port;
   assert.ok(
@@ -1624,5 +1639,6 @@ try {
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
+  tileServer.close();
   server.close();
 }

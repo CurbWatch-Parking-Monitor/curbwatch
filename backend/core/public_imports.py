@@ -55,6 +55,11 @@ class Download:
         if self.label:
             return self.label
         if self.ranges:
+            if self.undated and self.ranges[0][0] == date.min:
+                last = self.ranges[-1][1]
+                return (
+                    f"undated and earlier issues through {last}" if last > date.min else "undated"
+                )
             return f"{self.ranges[0][0]} to {self.ranges[-1][1]}"
         return "full feed" if self.ranges is None else "publication"
 
@@ -351,10 +356,7 @@ def nyc_download(city, full, since, progress=None):
                     changed.add(key)
         if state.get("pending"):
             changed.update(state.get("remaining_dates", ()))
-        if any(
-            sum(c.get(str(start + i * DAY), 0) for c in target.values()) < 5000 for i in range(364)
-        ):
-            raise ImportValidationError("Incomplete NYC issue day")
+        source.validate_issue_days(start, end, target, progress)
 
     # Bound work per transaction, including a full repair or an upgrade from
     # the shorter import. Keep the seed live until the final batch validates.
@@ -424,10 +426,24 @@ def nyc_download(city, full, since, progress=None):
         )
 
     def rows():
-        for first, last in ranges:
-            for dataset, daily in counts.items():
-                for row in source.read_issues(dataset, versions[dataset], first, last, daily):
-                    if row[2] in new_york_city.BY_CODE:
+        # NYC repeats some records verbatim and can revise a summons in a
+        # later fiscal file. Validate all raw rows, but stage one version per
+        # number. Newest fiscal file wins, independent of JSON key order.
+        years = {source.fiscal_file(y): y for y in range(min(source.FISCAL), fiscal + 1)}
+        staged = set()
+        for dataset in sorted(counts, key=lambda d: years.get(d, 0), reverse=True):
+            seen = {}
+            for first, last in ranges:
+                for row in source.read_issues(
+                    dataset, versions[dataset], first, last, counts[dataset]
+                ):
+                    if row[2] not in new_york_city.BY_CODE:
+                        continue
+                    number = row[0]
+                    if seen.setdefault(number, row) != row:
+                        raise ImportValidationError("Conflicting NYC summons in one fiscal file")
+                    if number not in staged:
+                        staged.add(number)
                         yield row
         if source.versions(list(versions)) != versions:
             raise ImportValidationError("NYC data changed during download")

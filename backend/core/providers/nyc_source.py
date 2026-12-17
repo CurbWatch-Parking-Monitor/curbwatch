@@ -38,6 +38,7 @@ FISCAL = {
     2027: "pvqr-7yc4",
 }
 FIRST_MONTH = date(min(FISCAL) - 1, 7, 1)
+DAILY_VOLUME_CHECK = 5_000
 ROAD_COLUMNS = "physicalid,boroughcode,b5sc,full_street_name,l_low_hn,l_high_hn,r_low_hn,r_high_hn,rw_type,status,the_geom"
 MAP_COLUMNS = "summons_number,issue_date,violation_code,violation_county,street_code1,street_code2,street_code3,street_name,house_number,violation_time"
 ISSUE_COLUMNS = MAP_COLUMNS + ",issuer_code"
@@ -186,7 +187,8 @@ def closed_month(today, daily):
     for _ in range(4):
         start = end.replace(day=1)
         if all(
-            daily.get((start + timedelta(days=i)).isoformat(), 0) >= 5000 for i in range(end.day)
+            daily.get((start + timedelta(days=i)).isoformat(), 0) >= DAILY_VOLUME_CHECK
+            for i in range(end.day)
         ):
             return end
         end = start - timedelta(days=1)
@@ -275,6 +277,33 @@ def inventory(dataset, start, end):
         if not key or date.fromisoformat(key) <= end:
             days[key] += int(row["n"])
     return dict(days)
+
+
+def validate_issue_days(start, end, inventories, progress=None):
+    # Unlike the latest partial uploads checked by closed_month, a verified
+    # historical file can have quiet days. Recount those dates at the source.
+    day = start
+    while day <= end:
+        key = day.isoformat()
+        total = sum(days.get(key, 0) for days in inventories.values())
+        if total <= 0:
+            raise ImportValidationError(f"Missing NYC issue day {day} (0 rows)")
+        if total < DAILY_VOLUME_CHECK:
+            if progress:
+                progress(f"Verifying NYC {day} ({total} rows)")
+            # A stray posting in another year's file cannot fill a missing day.
+            fiscal = day.year + int(day.month >= 7)
+            primary = fiscal_file(fiscal)
+            if not inventories.get(primary, {}).get(key):
+                raise ImportValidationError(f"Missing NYC {day} in FY{fiscal} ({total} elsewhere)")
+            for dataset, days in inventories.items():
+                if expected := days.get(key):
+                    actual = count(dataset, period(day, day))
+                    if actual != expected:
+                        raise ImportValidationError(
+                            f"NYC {day} count mismatch (inventory {expected}, source {actual})"
+                        )
+        day += timedelta(days=1)
 
 
 def read_issues(dataset, version, start, end, counts):

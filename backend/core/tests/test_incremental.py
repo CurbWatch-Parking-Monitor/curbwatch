@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, TestCase
 
 from core.archive import synchronize
+from core.import_errors import ImportValidationError
 from core.models import ActivitySlice, City, PublicViolation
 from core.providers import dc_source, nyc_source, syracuse
 from core.providers import new_york_city as nyc
@@ -444,6 +445,53 @@ class NYCIncremental(TestCase):
             self.assertEqual(synchronize(nyc.CODE), result)
             self.read.assert_not_called()
 
+    def test_quiet_days_resume_completed_inventory_and_recount_each_contributing_file(self):
+        self.versions.update({"a": 1, "b": 1})
+        self.counts.update({"a": {}, "b": {}})
+        self.counts["issues"].update({"2026-01-25": 3451, "2026-01-26": 4131, "2026-02-23": 2407})
+        self.counts["next"].update({"2026-01-25": 3, "2026-01-26": 3, "2026-02-23": 1})
+        plan = dict(versions=self.versions, target=self.counts, end=str(END), through=str(END))
+        claim = str(uuid.uuid4())
+        City.objects.update(
+            lease=claim, failures=6, archive_state=dict(nyc_inventory=plan, full=True, pending=True)
+        )
+
+        def recount(dataset, where):
+            return self.counts[dataset][where.split("'")[1]]
+
+        with patch.object(nyc_source, "count", side_effect=recount) as count:
+            self.assertTrue(synchronize(nyc.CODE, claim=claim, full=True)["pending"])
+            self.assertEqual(count.call_count, 6)
+            day = date(2026, 1, 25)
+            count.assert_any_call("issues", nyc_source.period(day, day))
+            count.assert_any_call("next", nyc_source.period(day, day))
+            next_claim = str(uuid.uuid4())
+            City.objects.update(lease=next_claim)
+            self.assertTrue(synchronize(nyc.CODE, claim=next_claim, full=True)["pending"])
+        self.inventory.assert_not_called()
+        city = City.objects.get()
+        self.assertEqual(city.failures, 0)
+        self.assertNotIn("nyc_inventory", city.archive_state)
+        self.assertTrue(city.archive_state["remaining_dates"])
+
+    def test_missing_and_inconsistent_days_stop_before_writing(self):
+        key = "2026-02-23"
+        del self.counts["issues"][key]
+        with self.assertRaisesRegex(ImportValidationError, "Missing NYC issue day 2026-02-23"):
+            synchronize(nyc.CODE)
+        self.counts["next"][key] = 1
+        with self.assertRaisesRegex(ImportValidationError, "Missing NYC 2026-02-23 in FY2026"):
+            synchronize(nyc.CODE)
+        self.counts["issues"][key] = 2407
+        with (
+            patch.object(nyc_source, "count", side_effect=[2407, 2]),
+            self.assertRaisesRegex(ImportValidationError, "2026-02-23 .*inventory 1, source 2"),
+        ):
+            synchronize(nyc.CODE)
+        self.read.assert_not_called()
+        self.assertFalse(City.objects.get().archive_state)
+        self.assertFalse(PublicViolation.objects.exists())
+
     def test_previous_map_only_checkpoint_cannot_skip_history(self):
         synchronize(nyc.CODE)
         city = City.objects.get()
@@ -453,6 +501,38 @@ class NYCIncremental(TestCase):
         self.read.reset_mock()
         self.assertEqual(synchronize(nyc.CODE)["history"]["published"], 365)
         self.assertEqual({c.args[2] for c in self.read.call_args_list}, {date(2013, 7, 1)})
+
+    def test_overlap_prefers_newer_fiscal_file_and_rejects_conflicts_within_one(self):
+        self.counts["issues"][""] = self.counts["next"][""] = 1
+        self.versions = {nyc_source.STREETS: 1, "next": 1, "issues": 1}
+        old = (ISSUE[0], "", "21", *ISSUE[3:])
+        new = (ISSUE[0], "", "40", *ISSUE[3:])
+        self.read.side_effect = lambda dataset, *_: [new] if dataset == "next" else [old, new]
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        with patch.object(
+            nyc_source, "fiscal_file", side_effect=lambda y: "next" if y >= 2026 else "issues"
+        ):
+            with self.assertRaisesRegex(ImportValidationError, "Conflicting NYC summons"):
+                synchronize(nyc.CODE, claim=claim)
+            self.assertFalse(PublicViolation.objects.exists())
+            self.read.side_effect = lambda dataset, *_: [new] if dataset == "next" else [old]
+            result = synchronize(nyc.CODE, claim=claim)
+        self.assertEqual(result["batch"], "undated")
+        self.assertEqual(PublicViolation.objects.get().feature, list(new))
+        self.assertEqual(City.objects.get().archive_state["counts"]["issues"][""], 1)
+        self.assertEqual(City.objects.get().archive_state["counts"]["next"][""], 1)
+
+    def test_identical_dated_repeats_validate_raw_volume_but_stage_one_summons(self):
+        self.counts["issues"]["1988-12-21"] = 2
+        row = (ISSUE[0], "1988-12-21", *ISSUE[2:])
+        self.read.side_effect = lambda dataset, *_: [row, row] if dataset == "issues" else []
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        result = synchronize(nyc.CODE, claim=claim)
+        self.assertTrue(result["pending"])
+        self.assertEqual(PublicViolation.objects.get().feature, list(row))
+        self.assertEqual(City.objects.get().archive_state["counts"]["issues"]["1988-12-21"], 2)
 
     def test_fiscal_inventories_checkpoint_and_full_replay_revisits_unchanged_dates(self):
         self.versions.update({"a": 1, "b": 1})

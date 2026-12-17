@@ -72,7 +72,10 @@ class Accounts(APITestCase):
         self.assertEqual(Session.objects.get().pk, digest(value["token"].encode()))
         self.assertEqual(self.client.get(AUTH + "me/").status_code, 401)
         self.client.credentials(HTTP_AUTHORIZATION="Bearer " + value["token"])
-        self.assertEqual(self.client.get(AUTH + "me/").json(), value["user"])
+        self.assertEqual(
+            self.client.get(AUTH + "me/").json(),
+            value["user"] | {"expires_at": value["expires_at"]},
+        )
         self.assertEqual(self.client.post(AUTH + "logout/").status_code, 204)
         self.assertEqual(self.client.get(AUTH + "me/").status_code, 401)
         self.client.credentials()
@@ -146,6 +149,8 @@ class CityTests(APITestCase):
 
     def setUp(self):
         cache.clear()
+
+        self.client.force_authenticate(self.user)
 
     def test_second_state_same_street_and_conditional_download(self):
         data = fixture() | {"city": "Example, CA", "timeZone": "America/Los_Angeles"}
@@ -243,6 +248,7 @@ class CityTests(APITestCase):
         self.assertEqual(Block.objects.count(), 2)
 
     def test_parking_retained_and_private(self):
+        self.client.force_authenticate(None)
         url = API + "parking/"
         data = dict(
             client_id=str(uuid.uuid4()),

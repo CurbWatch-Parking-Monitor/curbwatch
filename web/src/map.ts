@@ -9,6 +9,7 @@ import {
   inject,
   ChangeDetectionStrategy,
 } from "@angular/core";
+import type { OfflineMaps } from "./offline-maps";
 import type { Map as MapGL } from "maplibre-gl";
 import { basemap } from "./basemap.ts";
 import {
@@ -114,6 +115,7 @@ type RoadLabel = [
   `,
 })
 export class StreetMap {
+  @Input({ required: true }) maps!: OfflineMaps;
   @Input({ required: true }) city!: City;
   @Input({ required: true }) offline!: City;
   @Input() activity?: ActivityLayer;
@@ -206,24 +208,24 @@ export class StreetMap {
       });
       this.observer.observe(el);
       this.fly(this.focus);
-      fetch("/region.json")
-        .then((r) => r.json())
+      this.maps
+        .context("region")
         .then((data) => {
           this.region = new Region(data);
           this.painted = undefined;
           this.redraw();
         })
         .catch(() => {});
-      fetch("/syracuse-context.json")
-        .then((r) => r.json())
+      this.maps
+        .context("syracuse-context")
         .then((data) => {
           this.shapes = data;
           this.painted = undefined;
           this.redraw();
         })
         .catch(() => {});
-      fetch("/bethesda-context.json")
-        .then((r) => r.json())
+      this.maps
+        .context("bethesda-context")
         .then(({ origin, bounds, path, labels }) => {
           this.bethesda = { origin, bounds, path: new Path2D(path), labels };
           this.painted = undefined;

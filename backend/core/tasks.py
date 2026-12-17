@@ -91,6 +91,53 @@ def enqueue_imports(queryset):
     return len(targets)
 
 
+def enqueue_recompute(now):
+    # One imports worker. Limit outstanding recomputes and recover lost messages.
+    cutoff = now - timedelta(minutes=35)
+    with transaction.atomic():
+        pending = City.objects.filter(recompute_requested_at__isnull=False)
+        if pending.filter(recompute_queued_at__gt=cutoff).exists():
+            return
+        city = (
+            pending.select_for_update(skip_locked=True)
+            .filter(Q(lease__isnull=True) | Q(next_check__lte=now))
+            .filter(Q(recompute_queued_at__isnull=True) | Q(recompute_queued_at__lte=cutoff))
+            .only("recompute_requested_at")
+            .order_by("recompute_requested_at")
+            .first()
+        )
+        if not city:
+            return
+        city.recompute_queued_at = now
+        city.save(update_fields=["recompute_queued_at"])
+    recompute_map.apply_async(
+        args=[city.pk, city.recompute_requested_at.isoformat()], queue="imports"
+    )
+
+
+@shared_task(base=MonitoredTask, bind=True)
+def recompute_map(self, code, requested):
+    from .atlas import rebuild_blocks
+
+    target = City.objects.filter(pk=code, recompute_requested_at=requested)
+    try:
+        with transaction.atomic():
+            city = target.select_for_update().defer("snapshot", "archive_state").first()
+            if not city:
+                self.outcome(State.SKIPPED, "Request superseded")
+                return
+            count = rebuild_blocks(city)
+            target.update(
+                recompute_requested_at=None, recompute_queued_at=None, recomputed_at=timezone.now()
+            )
+    except Exception:
+        # Do not keep retrying an invalid map. A hard-killed worker instead
+        # leaves its request outstanding for recovery after the lease expires.
+        target.update(recompute_requested_at=None, recompute_queued_at=None)
+        raise
+    self.outcome(State.SUCCESS, f"Recomputed {count} blocks in {code}")
+
+
 @shared_task(base=MonitoredTask, bind=True)
 def dispatch(self):
     now = timezone.now()
@@ -103,10 +150,12 @@ def dispatch(self):
     prune_events(now)
     buddy.expire(now)
     manual.maintain(now)
+    enqueue_recompute(now)
     imports = enqueue_imports(
         City.objects.filter(
             Q(pk__in=IMPORTERS) | Q(pk__in=STREET_MAPS, admin_requested_at__isnull=False),
             next_check__lte=now,
+            recompute_requested_at__isnull=True,
         )
     )
     extend_monitoring(monitoring_cities(), now)
@@ -420,7 +469,10 @@ def developer_delivery():
 
 @shared_task(base=MonitoredTask)
 def maintain_partitions():
+    from .atlas import prune
+
     maintain_archive()
+    prune()
 
 
 @shared_task(base=MonitoredTask, bind=True)

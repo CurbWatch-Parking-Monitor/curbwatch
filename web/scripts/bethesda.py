@@ -82,5 +82,5 @@ def context(rows):
 if __name__ == "__main__":
     source = runpy.run_path(WEB.parent / "backend/core/providers/montgomery_source.py")
     rows, _ = source["roads"]()
-    output = WEB / "public/bethesda-context.json"
+    output = WEB / "../backend/map_context/bethesda-context.json"
     output.write_text(json.dumps(context(rows), separators=(",", ":")) + "\n")

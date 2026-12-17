@@ -2,6 +2,7 @@ import { chromium, webkit } from "playwright";
 import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { tileOrigin } from "../src/basemap.ts";
 import { mapPadding } from "../src/region.ts";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -154,6 +155,22 @@ function garageResponse(path, method, data) {
   }
   assert.fail("Unexpected API path " + path);
 }
+const { streets, ...header } = JSON.parse(await readFile("../ios/CurbWatch/Resources/syracuse-risk.json"));
+const files = new Map();
+function release(code) {
+  const [x,y]=places[code].point;
+  const rows=code===SYR?streets:[{name:"Offline Avenue",blocks:[{key:code+"-one",block:100,from:"A",to:"B",lines:[[x-.001,y,x+.001,y]]}]}];
+  const raw=JSON.stringify(rows);
+  const hash=createHash("sha256").update(raw).digest("hex");
+  files.set(hash,raw);
+  return {code,revision:"fixture",header:code===SYR?header:{...header,city:places[code].name,version:4,weeks:0,categories:[]},files:[{hash,length:Buffer.byteLength(raw),size:Buffer.byteLength(raw),bounds:[x-1,y-1,x+1,y+1],streets:rows.map(r=>r.name)}]};
+}
+const context = {};
+for(const name of ["region","bethesda-context","syracuse-context"]){
+  const bytes=await readFile("../backend/map_context/"+name+".json");
+  context[name]={hash:createHash("sha256").update(bytes).digest("hex"),size:bytes.length};
+}
+const catalog={version:1,cities:Object.keys(places).map(release),context};
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/web-config.json") {
@@ -161,11 +178,21 @@ const server = createServer(async (req, res) => {
     return res.end("{}");
   }
   const signedIn = req.headers.cookie?.includes("test-driver=1");
+  if(path.startsWith("/api/v1/web/maps/")){
+    if(!signedIn){res.writeHead(401);return res.end()}
+    res.setHeader("Content-Type","application/json");
+    if(path.endsWith("/catalog/"))return res.end(JSON.stringify({...catalog,cities:catalog.cities.filter(c=>cityCodes.includes(c.code))}));
+    const id=path.split("/").at(-2);
+    if(files.has(id))return res.end(files.get(id));
+    if(["bethesda-context","syracuse-context","region"].includes(id))return res.end(await readFile("../backend/map_context/"+id+".json"));
+    res.writeHead(404);return res.end()
+  }
   if (path === "/api/v1/web/bootstrap/") {
     res.setHeader("Content-Type", "application/json");
     return res.end(
       JSON.stringify({
         user: signedIn ? driver : null,
+        map_key: signedIn ? "01".repeat(32) : "",
         expires_at: signedIn ? "2099-01-01T00:00:00Z" : null,
         push_key: "",
         ticket_push: false,
@@ -1164,11 +1191,11 @@ try {
         await checkCountyRoads();
         // The overview needs the city catalog as well as the basemap.
         // The offline canvas can be ready before WebKit goes back online.
-        const catalog = page.waitForResponse("**/web/cities/");
+        const catalog = page.waitForResponse("**/web/maps/catalog/");
         await ctx.setOffline(false);
         const coverage = await catalog;
         assert.ok(coverage.ok());
-        assert.ok((await coverage.json()).results.some(({ code }) => code === MONTGOMERY));
+        assert.ok((await coverage.json()).cities.some(({ code }) => code === MONTGOMERY));
         await checkBase(webgl);
         await see("204 matched tickets");
         const [overview] = await Promise.all([
@@ -1566,9 +1593,9 @@ try {
     ),
   );
   assert.ok(
-    paths.includes("/syracuse.json") &&
-      paths.includes("/region.json") &&
-      paths.includes("/bethesda-context.json") &&
+    !paths.includes("/syracuse.json") &&
+      !paths.includes("/region.json") &&
+      !paths.includes("/bethesda-context.json") &&
       !paths.some((p) => p.startsWith("/api/") || p.endsWith(".pbf")),
   );
   if (process.env.PWA_URL) {
@@ -1614,6 +1641,25 @@ try {
   await click("Profile and settings");
   await page.locator(".account-head").click();
   await page.getByText(email, { exact: true }).first().waitFor();
+  if(!process.env.PWA_URL){
+    await click("Back to settings");
+    await page.locator("details.offline-maps summary").click();
+    await click("Download all maps");
+    await page.getByText("All maps up to date.").waitFor();
+    assert.equal(await page.locator(".offline-maps .row small").count(),catalog.cities.length);
+    await shot("downloaded");
+    await click("Close settings");
+    await click("Ticket risk");
+    await ctx.setOffline(true);
+    await page.getByText(/Offline · Saved/).waitFor();
+    await click("Search streets");
+    await page.locator(".sheet .cities button").filter({hasText:places[BOULDER].name}).click();
+    await page.locator(".blade").filter({hasText:"Offline Avenue"}).waitFor();
+    await shot("saved-city");
+    await ctx.setOffline(false);
+    await click("Profile and settings");
+    await page.locator(".account-head").click();
+  }
   const second = await ctx.newPage();
   await second.goto(url + "/#settings/account");
   await second.getByText(email, { exact: true }).waitFor();

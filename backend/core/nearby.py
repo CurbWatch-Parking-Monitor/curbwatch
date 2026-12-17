@@ -11,8 +11,9 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .atlas import packed
 from .models import Block
-from .public import Coordinates, Public
+from .public import Coordinates, MapAccess
 
 LIMIT = 250
 
@@ -41,6 +42,8 @@ def map_blocks():
         "geometry",
         "tickets",
         "slots",
+        "windows",
+        "evidence",
         "map_details",
         "city__name",
         "city__timezone",
@@ -94,7 +97,12 @@ def encode_blocks(blocks):
             if city.weeks == 0:
                 entry["weekdays"] = details["weekdays"]
             else:
-                entry["slots"] = sorted([int(slot), mask] for slot, mask in b.slots.items())
+                if b.windows:
+                    entry["windows"] = packed(bytes(b.windows))
+                from .map_delta import masks
+
+                slots = masks(b.evidence["hours"], city.coverage_end) if b.evidence else b.slots
+                entry["slots"] = sorted([int(slot), mask] for slot, mask in slots.items())
         by_street.setdefault(b.street, []).append(entry)
     streets = [
         {"name": street, "blocks": sorted(rows, key=lambda r: r["block"])}
@@ -119,7 +127,7 @@ def encode_nearby(blocks):
     return encode_blocks(blocks[:LIMIT]) | {"truncated": len(blocks) > LIMIT}
 
 
-class Nearby(Public, APIView):
+class Nearby(MapAccess, APIView):
     @extend_schema(request=NearbyRequest, responses=NearbyResult)
     def post(self, request):
         form = NearbyRequest(data=request.data)

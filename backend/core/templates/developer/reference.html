@@ -6,16 +6,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>CurbWatch • Developer API</title>
+  <style>body{font:1rem system-ui;color-scheme:light dark}form{max-width:24rem;margin:12vh auto;padding:1rem}input,button{width:100%;padding:.8rem;font:inherit;border:1px solid #8888;border-radius:.6rem;box-sizing:border-box;margin-top:.6rem}button{cursor:pointer;color:white;background:#1856c9}</style>
 </head>
 <body>
+  <form id="unlock">
+    <h1>Developer API</h1>
+    <label>API key <input type="password" autocomplete="off" required></label>
+    <button>Open reference</button><p role="alert"></p>
+  </form>
   <div id="reference"></div>
   <script src="{% static 'scalar/standalone.js' %}"></script>
   <script>
-    Scalar.createApiReference('#reference', {
-      url: '/api/public/v1/openapi.json',
-      persistAuth: false, telemetry: false, agent: { disabled: true }, showDeveloperTools: 'never',
-      hideClientButton: true, withDefaultFonts: false
-    })
+    const form = document.getElementById('unlock');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const input = form.querySelector("input");
+      const headers = { "X-API-Key": input.value };
+      input.value = "";
+      try {
+        const response = await fetch('/api/public/v1/openapi.json', { headers, redirect: 'error', cache: 'no-store' });
+        if (!response.ok) throw Error();
+        const content = await response.json();
+        Scalar.createApiReference('#reference', {
+          content, persistAuth: false, telemetry: false, agent: { disabled: true },
+          showDeveloperTools: 'never', hideClientButton: true, withDefaultFonts: false
+        });
+        form.remove();
+      } catch { form.querySelector("p").textContent = "Could not load the reference. Check your key and retry."; }
+    }
   </script>
 </body>
 </html>

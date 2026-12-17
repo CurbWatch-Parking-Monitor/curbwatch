@@ -178,9 +178,12 @@ class StaffReferenceTests(TestCase):
             validator.is_valid(sample | {"event_data": sample["event_data"] | {"plate": "TEST"}})
         )
 
-    def test_developer_reference_stays_public_and_separate(self):
+    def test_developer_reference_requires_a_key_and_stays_separate(self):
         self.assertContains(self.client.get("/docs/"), "/api/public/v1/openapi.json")
-        public = self.client.get("/api/public/v1/openapi.json").json()
+        from core.developer.rest import schema
+
+        self.assertEqual(self.client.get("/api/public/v1/openapi.json").status_code, 401)
+        public = schema()
         self.assertNotIn("x-curbwatch-analytics", public)
         self.assertNotIn("parking_choice", str(public))
         self.assertTrue(all(path.startswith("/api/public/v1/") for path in public["paths"]))

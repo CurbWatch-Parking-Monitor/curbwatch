@@ -290,7 +290,8 @@ class Developer(APITestCase):
         self.assertEqual(
             set(OPS), {op["operationId"] for path in spec["paths"].values() for op in path.values()}
         )
-        self.assertEqual(self.web.get(BASE + "openapi.json").json(), spec)
+        self.assertEqual(self.web.get(BASE + "openapi.json").status_code, 401)
+        self.assertEqual(self.client.get(BASE + "openapi.json").json(), spec)
         self.assertContains(self.web.get("/docs/"), "scalar/standalone.js")
         self.assertContains(self.web.get("/docs/integrations/"), "webhook-id")
 

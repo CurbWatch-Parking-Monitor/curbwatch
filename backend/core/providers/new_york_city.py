@@ -297,21 +297,7 @@ def build(streets, features, start, end, review=None):
         if isinstance(features, Activity)
         else summarize(streets, features, start, end, review, check_duplicates=True)
     )
-    calendar = [(start + timedelta(days=i)).isoformat() for i in range(364)]
-    report = dict(
-        eligible=totals.rows,
-        mapped=totals.mapped.total(),
-        methods=dict(totals.methods),
-        boroughs={
-            name: dict(
-                total=totals.total[b],
-                placed=totals.mapped[b],
-                days=sum(totals.days[b + d] > 0 for d in calendar),
-                min_daily=min(totals.days[b + d] for d in calendar),
-            )
-            for b, name in BOROUGHS.items()
-        },
-    )
+    report = placement(totals, start)
     result = defaultdict(list)
     for key, (boro, name, details) in sorted(streets.blocks.items()):
         block = details.copy()
@@ -354,3 +340,21 @@ def stage(previous=None):
         raise ImportValidationError("NYC data changed during map build")
     report.update(rows=sum(counts[1:]), blocks=len(streets.blocks), coverage_end=end.isoformat())
     return snapshot, report
+
+
+def placement(totals, start):
+    calendar = [(start + timedelta(days=i)).isoformat() for i in range(364)]
+    return dict(
+        eligible=totals.rows,
+        mapped=totals.mapped.total(),
+        methods=dict(totals.methods),
+        boroughs={
+            name: dict(
+                total=totals.total[b],
+                placed=totals.mapped[b],
+                days=sum(totals.days[b + d] > 0 for d in calendar),
+                min_daily=min(totals.days[b + d] for d in calendar),
+            )
+            for b, name in BOROUGHS.items()
+        },
+    )

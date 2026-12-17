@@ -42,6 +42,7 @@ import { City, SYR, BUFFALO, DC, MONTGOMERY, NYC, places, money } from "./risk.t
   changeDetection: ChangeDetectionStrategy.Default,
 })
 export class Settings {
+  @Input({ required: true }) maps!: import("./offline-maps").OfflineMaps;
   @Input() page = "home";
   @Input({ required: true }) city!: City;
   @Input() nearby = false;

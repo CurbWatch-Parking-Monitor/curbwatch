@@ -28,7 +28,7 @@ docker run --rm "$api" cat bootstrap.py > backend/bootstrap.py
 python3 backend/bootstrap.py
 printf 'CURBWATCH_VERSION=%s\n' "$version" >> .env
 docker compose up -d --wait
-curl -fsS http://127.0.0.1:8086/health/
+docker compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/').read())"
 ~~~
 
 Follow [server setup](#server-setup) before serving traffic. The standalone deployment needs only `compose.yaml` and your private `.env` after bootstrap. In a source checkout, use `docker compose -f compose.yaml` to select the published images explicitly. Otherwise Compose also loads [compose.override.yaml](../compose.override.yaml) for local builds.
@@ -52,7 +52,7 @@ Run these commands at the repository root.
 python3 backend/bootstrap.py
 docker compose up --build -d --wait
 docker compose ps
-curl -fsS http://127.0.0.1:8086/health/
+docker compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/').read())"
 curl -fsS http://127.0.0.1:8086/api/v1/cities/
 ~~~
 
@@ -66,14 +66,18 @@ The [public API and MCP guide](DEVELOPERS.md) covers web-only access management,
 
 ## Street map files
 
-Compose init generates public NYC, DC, Colorado and Montgomery County street tiles from the same snapshots as
-the iOS app. WhiteNoise serves the shared `street-tiles` volume read-only. Forward
-`/maps/v1/` on the API origin to Django, including the catalog and `.cwmap` files.
-Check `curl -fsS http://127.0.0.1:8086/maps/v1/catalog.json` after deploying.
-Keep that volume across upgrades. Installed apps use the older files by hash,
-so rebuilding only the latest catalog after losing the volume can leave gaps.
-Restore the volume from backup or republish each supported version's seeds and
-builder in chronological order. The current catalog is published last.
+Migration 0028 publishes existing maps as authenticated, content-addressed files.
+Init imports missing maps. Do not route or mount the old street tile directory.
+Use the authenticated catalog in [the API guide](API.md). The container health
+probe is loopback-only. Keep the scheduler and imports worker running.
+
+Ordinary polls journal changed ticket records and update affected blocks. A
+new source network, missing placement baseline or incompatible coverage needs
+a fresh comparison. The first import of an older archive establishes that
+baseline. One-off recomputes preserve the import cursor, baseline and pending
+changes. Check the city timestamps and task history for completion. Workers
+retry abandoned requests after 35 minutes. A failed rebuild keeps the previous
+publication available and can be requested again.
 
 ## Friends
 
@@ -166,6 +170,7 @@ After migration `0020_admin_run_requests`, use the **Run** column or open a reco
 
 | Location | Action | Required permissions |
 | --- | --- | --- |
+| Cities | **Recompute all blocks** rebuilds activity, map files and summaries from stored blocks without fetching tickets. Issuers without maps show an explanation. | Change city and change street block |
 | Cities | **Run full import** rechecks all available public history and rebuilds the map, even outside the nightly window. Large imports can take hours. | Change city, Add/Change/Delete street block and Add/Change public violation |
 | Cities | **Check all plates** checks enrolled vehicles on active accounts in this city. The confirmation shows eligible monitor count before grouping matching lookups. | Change city and Change monitored vehicle |
 | Monitored vehicles | **Check plate** checks one saved enrollment in its city. Search by plate or account email to find the record. | Change monitored vehicle |

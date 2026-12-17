@@ -24,6 +24,7 @@ MAX_BYTES = 2 * 1024 * 1024
 
 def _level(city, window):
     weeks = city.weeks
+    weekday, first, count = window
     if weeks == 0:
         return "CASE WHEN tickets > 0 THEN 4 ELSE 0 END", []
     if weeks < 4:
@@ -38,10 +39,11 @@ def _level(city, window):
         masks.append("(coalesce((slots ->> %s)::bigint, 0) << %s)")
         params.extend((key, shift))
     days = f"bit_count((({' | '.join(masks)}) & %s)::bit(64))"
+    # Prefer the same byte as the offline map. Legacy rows lack this column value.
     # First integer day counts at or above 25% and 60%, as in window_activity.
     params.extend(((1 << weeks) - 1, (weeks + 3) // 4, (3 * weeks + 4) // 5))
     return (
-        f"CASE WHEN tickets = 0 THEN 0 ELSE width_bucket({days}, ARRAY[%s,%s]::bigint[]) + 1 END",
+        f'CASE WHEN tickets = 0 THEN 0 WHEN length("windows")=4200 THEN (get_byte("windows", {(weekday * 24 + first) * 25 + count - 1}) >> 6)+1 ELSE width_bucket({days}, ARRAY[%s,%s]::bigint[]) + 1 END',
         params,
     )
 
@@ -99,7 +101,7 @@ def _shared(city, window, gzip_ok):
     # The weekday-only and insufficient-history maps don't vary by hour.
     identity = (city.pk, city.revision, window if city.weeks >= 4 else None)
     tag = sha256(repr(identity).encode()).hexdigest()
-    index = f"overview:v1:index:{int(tag, 16) % 1024}"
+    index = f"overview:v2:index:{int(tag, 16) % 1024}"
     try:
         entry = cache.get(index)
         if not entry or entry[0] != tag:
@@ -126,9 +128,9 @@ def _store(destination, paths):
         try:
             # Rotate through a fixed pool so popular cities don't repeatedly
             # evict each other just because their hashes share the same slot.
-            counter = "overview:v1:next"
+            counter = "overview:v2:next"
             cache.add(counter, 0, timeout=None)
-            key = f"overview:v1:layer:{cache.incr(counter) % CACHE_SLOTS}"
+            key = f"overview:v2:layer:{cache.incr(counter) % CACHE_SLOTS}"
             cache.set(key, (tag, data), timeout=1800)
             cache.set(index, (tag, key), timeout=1800)
         except (RedisError, ValueError):

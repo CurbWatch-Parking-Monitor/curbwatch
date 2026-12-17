@@ -16,6 +16,8 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.debug import sensitive_post_parameters
 
+from core.atlas import legacy
+
 from . import plate_limits
 from .admin_forms import (
     DeliveryForm,
@@ -287,6 +289,9 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
         "last_success",
         "failures",
         "import_status",
+        "recompute_requested_at",
+        "recompute_queued_at",
+        "recomputed_at",
     )
 
     def has_add_permission(self, request):
@@ -318,7 +323,7 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
         return super().get_deleted_objects(objs, request)
 
     def get_queryset(self, request):
-        return super().get_queryset(request).defer("snapshot", "archive_state")
+        return super().get_queryset(request).defer("snapshot", "archive_state", "atlas")
 
 
 @admin.register(Block)
@@ -342,7 +347,7 @@ class BlockAdmin(RecordAdmin):
         return super().get_deleted_objects(objs, request)
 
     def delete_model(self, request, obj):
-        change_map(obj.city, json.loads(bytes(obj.city.snapshot)), old=obj)
+        change_map(obj.city, json.loads(legacy(obj.city)), old=obj)
         super().delete_model(request, obj)
 
 

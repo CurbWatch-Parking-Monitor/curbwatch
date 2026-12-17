@@ -773,3 +773,10 @@ footer a:hover, .legal header nav a:hover { text-decoration: underline; }
   .not-found .preview { width: min(100%, 90svh); }
   .not-found footer { flex-direction: row; padding-block: 1svh 2svh; }
 }
+
+.timer-preview { position:absolute; inset:9% 4% 7%; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:3cqw; text-align:center; }
+.timer-preview strong {font-size:6cqw}
+.timer-preview .sample-time {display:flex; flex-direction:column; justify-content:center; width:62cqw; aspect-ratio:1; background:var(--sheet); margin:8cqw 0; border:3cqw solid var(--blue); border-left-color:var(--outline); border-radius:50%; color:var(--muted)}
+.sample-time b {font-size:11cqw; letter-spacing:-.06em; color:var(--ink)}
+.timer-preview h2 {font-size:6.4cqw}
+.timer-preview .primary {margin-top:6cqw}

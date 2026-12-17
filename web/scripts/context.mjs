@@ -39,4 +39,4 @@ for (const { type, nodes: ids, tags: t } of elements) {
         : "",
     ]);
 }
-writeFileSync("public/syracuse-context.json", JSON.stringify(layer));
+writeFileSync("../backend/map_context/syracuse-context.json", JSON.stringify(layer));

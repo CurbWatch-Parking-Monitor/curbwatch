@@ -10,6 +10,8 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.utils import timezone
 
+from core.atlas import legacy
+
 from . import leaderboards
 from .archive import history
 from .models import ActivitySlice, Block, City, PublicViolation
@@ -34,7 +36,7 @@ def save_map(city, data):
 
 class CityForm(forms.ModelForm):
     map_file = forms.FileField(
-        label="Public map",
+        label="City map",
         required=False,
         help_text="Upload a v1 hourly, v2 weekday, v3 citywide or v4 streets-only JSON or JSON.gz snapshot. A replacement updates all street blocks.",
     )
@@ -95,7 +97,7 @@ class CityForm(forms.ModelForm):
         elif city.coverage_end is None:
             city.save(update_fields=["name", "timezone", "next_check"])
         elif {"name", "timezone"}.intersection(self.changed_data):
-            data = json.loads(bytes(city.snapshot))
+            data = json.loads(legacy(city))
             data.update(city=city.name, timeZone=city.timezone)
             save_map(city, data)
         else:
@@ -135,6 +137,33 @@ def change_map(city, data, old=None, new=None, item=None):
                 summary["categories"][category] += sign * count
     summary["uncategorized"] = summary["tickets"] - sum(summary["categories"].values())
     save_map(city, data)
+    from . import atlas
+
+    # Manual geometry edits invalidate the provider placement baseline.
+    city.atlas.pop("baseline", None)
+    groups = set()
+    if old:
+        groups.add(old.group)
+    if new:
+        new.group = old.group if old else f"manual-{new.key}"
+        new.evidence = {}
+        new.source_key = ""
+        atlas.calculate(new, city)
+        new.save(update_fields=["group", "windows", "evidence", "source_key"])
+        groups.add(new.group)
+    rows = Block.objects.filter(city=city, group__in=groups)
+    if not new:
+        rows = rows.exclude(pk=old.pk)
+    atlas.publish_files(
+        city,
+        rows,
+        partial=True,
+        streets_changed={b.street for b in (old, new) if b},
+        deleting=old.pk if not new else None,
+        replaced_groups=groups,
+    )
+    ActivitySlice.objects.filter(city=city).delete()
+    city.mapchange_set.all().delete()
 
 
 class BlockForm(forms.ModelForm):
@@ -160,7 +189,7 @@ class BlockForm(forms.ModelForm):
                 coverage_end__isnull=False
             )
         if self.instance.pk and not self.is_bound and "street" in self.fields:
-            data = json.loads(bytes(self.instance.city.snapshot))
+            data = json.loads(legacy(self.instance.city))
             self.initial["block_data"] = find_block(data, self.instance)[1]
 
     def clean(self):
@@ -168,7 +197,7 @@ class BlockForm(forms.ModelForm):
         if self.errors:
             return data
         city = City.objects.select_for_update().get(pk=data["city"].pk)
-        self.snapshot = json.loads(bytes(city.snapshot))
+        self.snapshot = json.loads(legacy(city))
         self.old = Block.objects.get(pk=self.instance.pk) if self.instance.pk else None
         item = data["block_data"]
         try:

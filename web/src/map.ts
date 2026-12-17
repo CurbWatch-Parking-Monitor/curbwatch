@@ -102,23 +102,6 @@ type Shape = [string, number[], string];
         <cw-icon name="ticket" />
       </i>
     }
-    <small class="credits">
-      @if (wide) {
-        Natural Earth · U.S. Census Bureau · Denver, Buffalo, Syracuse, DC, Montgomery County &amp; NYC Open
-        Data
-      } @else {
-        {{ city.data.attribution }}
-        @if (city.code === syr) {
-          ·
-          <a
-            href="https://www.openstreetmap.org/copyright"
-            target="_blank"
-            rel="noopener"
-            >© OpenStreetMap</a
-          >
-        }
-      }
-    </small>
   `,
 })
 export class StreetMap {
@@ -148,7 +131,6 @@ export class StreetMap {
   @ViewChild("base") base!: ElementRef<HTMLDivElement>;
   @ViewChild("labels") labels!: ElementRef<HTMLDivElement>;
   @ViewChild("surface") surface!: ElementRef<HTMLCanvasElement>;
-  syr = SYR;
   dc = DC;
   sign?: Point;
   pin?: Point;

@@ -355,17 +355,6 @@ cw-map > canvas,
   place-items: center;
   box-shadow: 0 2px 6px #0004;
 }
-.credits {
-  position: absolute;
-  right: 6px;
-  bottom: 2px;
-  max-width: 70%;
-  background: var(--glass);
-  color: var(--muted);
-  border-radius: 5px;
-  font-size: 10px;
-  padding: 1px 4px;
-}
 .glass {
   background: var(--glass);
   backdrop-filter: blur(16px) saturate(155%);
@@ -1459,13 +1448,6 @@ cw-bug-report {
     left: 10px;
     right: auto;
   }
-  .credits {
-    top: 3px;
-    left: 4px;
-    bottom: auto;
-    right: auto;
-    font-size: 9px;
-  }
   .status,
   .toast {
     top: calc(var(--top) + 18px);
@@ -1577,11 +1559,6 @@ cw-bug-report {
   .tray {
     --foot: 8px;
     --top: 8px;
-  }
-  .credits {
-    top: 0;
-    bottom: auto;
-    right: 130px;
   }
 }
 @media (max-width: 729px) and (max-height: 470px) {

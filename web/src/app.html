@@ -1,4 +1,5 @@
 <main
+  [attr.aria-busy]="!city && !failed"
   [class.dark]="dark"
   [class.compact]="size === 'peek'"
   [class.expanded]="size === 'full'"
@@ -704,14 +705,10 @@
         (reminders)="reminders()"
       />
     }
-  } @else {
-    <div class="loading">
-      {{ failed ? "Could not open the map. Reconnect and try again." : "Opening CurbWatch…" }}
-      @if (failed) {
-        <a href="/">Retry</a>
-      } @else {
-        <small>© OpenStreetMap contributors (ODbL) · OpenFreeMap · © OpenMapTiles</small>
-      }
+  } @else if (failed) {
+    <div class="loading" role="alert">
+      Could not open the map. Reconnect and try again.
+      <a href="/">Retry</a>
     </div>
   }
   @if (store.note) {

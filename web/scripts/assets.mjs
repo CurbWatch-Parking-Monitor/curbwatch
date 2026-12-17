@@ -1,4 +1,10 @@
-import { copyFile, mkdir, readdir } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import sharp from "sharp";
 const out = "generated/";
 for (const path of ["ocr/core", "ocr/lang", "licenses", "fonts"])
@@ -12,6 +18,22 @@ for (const file of [
   "fonts/inter.woff2",
 ])
   await copyFile("../landing/" + file, out + file);
+// Animate the existing logo's outlines independently. The last subpath of
+// w-and-mustang is the W. The preceding ones are the car and its cutouts.
+const logo = await readFile(out + "logo.svg", "utf8");
+const [ring, combined] = [...logo.matchAll(/<path d="([^"]+)"/g)].map(
+  (match) => match[1],
+);
+const split = combined.lastIndexOf("M");
+if (split <= 0) throw new Error("Expected separate car and W outlines");
+await writeFile(
+  out + "splash.svg",
+  `<svg xmlns="http://www.w3.org/2000/svg">
+    <path id="ring" d="${ring}"/>
+    <path id="car" fill-rule="evenodd" d="${combined.slice(0, split)}"/>
+    <path id="w" d="${combined.slice(split)}"/>
+  </svg>`,
+);
 await copyFile("../landing/fonts/Inter.txt", out + "licenses/Inter.txt");
 for (const size of [180, 192, 512])
   await sharp(

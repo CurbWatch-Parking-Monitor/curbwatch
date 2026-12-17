@@ -98,9 +98,7 @@ class Auth {
   changeDetection: ChangeDetectionStrategy.Default,
   template: `
     @if (checking) {
-      <main [class.dark]="dark">
-        <div class="loading" role="status">Opening CurbWatch…</div>
-      </main>
+      <main [class.dark]="dark" aria-busy="true"></main>
     } @else if (store.user) {
       <cw-parking />
     } @else {

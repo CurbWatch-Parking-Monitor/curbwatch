@@ -510,6 +510,37 @@ async function mockTiles(ctx) {
   return () => tiles + localTiles - start;
 }
 
+async function checkSplash(browser, url) {
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  await ctx.addCookies([{ url, name: "test-driver", value: "1" }]);
+  const page = await ctx.newPage();
+  const account = Promise.withResolvers();
+  const catalog = Promise.withResolvers();
+  await page.route("**/web/bootstrap/", async (route) => {
+    await account.promise;
+    await route.continue();
+  });
+  await page.route("**/maps/catalog/", async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { cities: [] } });
+  });
+  await page.goto(url);
+  const splash = page.getByRole("status", { name: "Loading CurbWatch" });
+  await splash.locator("svg").waitFor();
+  assert.equal((await page.locator("body").innerText()).trim(), "");
+  const delayed = splash.getByText("CurbWatch is taking a little longer to load.");
+  await delayed.waitFor();
+
+  // Restoring the account should not restart the splash or its delay.
+  account.resolve();
+  await page.locator("cw-parking").waitFor({ state: "attached" });
+  assert.ok(await delayed.isVisible());
+  catalog.resolve();
+  await page.getByRole("link", { name: "Retry" }).waitFor();
+  assert.ok(await splash.isHidden());
+  await ctx.close();
+}
+
 async function checkMonitoring(browser, url) {
   // Intercept all telemetry in a fresh context, independently of the PWA cache.
   const ctx = await browser.newContext({ serviceWorkers: "block" });
@@ -647,7 +678,10 @@ try {
     ["localhost", "127.0.0.1"].includes(new URL(url).hostname),
     "Only use a disposable local test server",
   );
-  if (!process.env.PWA_URL) await checkMonitoring(browser, url);
+  if (!process.env.PWA_URL) {
+    await checkSplash(browser, url);
+    await checkMonitoring(browser, url);
+  }
   const ctx = await browser.newContext({
     timezoneId: "America/New_York",
     permissions: ["geolocation"],

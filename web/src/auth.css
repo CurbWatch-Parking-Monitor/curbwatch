@@ -65,6 +65,10 @@ form small {
 .switch button {
   margin-inline-start: 3px;
 }
+footer span {
+  flex-basis: 100%;
+  text-align: center;
+}
 footer {
   margin: 24px 0 auto;
   flex-wrap: wrap;

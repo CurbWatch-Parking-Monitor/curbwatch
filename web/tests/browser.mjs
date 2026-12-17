@@ -697,6 +697,7 @@ try {
       (pad) => document.querySelector("cw-map>canvas").width === innerWidth + 2 * pad, mapPadding,
     );
     await page.locator(".dial").waitFor();
+    assert.doesNotMatch(await page.locator("cw-map").innerText(), /OpenStreetMap|City of Syracuse Open Data/);
     const sheet = await page.locator(".tray").boundingBox();
     const rail = await page.locator(".rail").boundingBox();
     assert.equal(rail.x < sheet.x + sheet.width, width < 730);
@@ -881,6 +882,12 @@ try {
     0,
   );
   await shot("settings");
+  await click("Data & privacy");
+  await see("Map sources");
+  const sources = await page.locator("cw-settings").innerText();
+  assert.match(sources, /Natural Earth · U.S. Census Bureau/);
+  assert.match(sources, /© OpenStreetMap contributors/);
+  await click("Back to settings");
   if (!process.env.PWA_URL) {
     await page
       .locator("dialog")
@@ -933,12 +940,14 @@ try {
       }
       await click("Show all");
       await button("Explore Buffalo").waitFor();
+      assert.doesNotMatch(await page.locator("cw-map").innerText(), /Natural Earth|U.S. Census Bureau/);
       await button("Explore Washington, DC").waitFor();
       await button("Explore New York City").waitFor();
       assert.equal(await page.locator(".blade").count(), 0);
       await shot("cities-" + width);
       await click("Explore " + places[id].name);
       await page.locator(".blade").filter({ hasText: street }).waitFor();
+      assert.doesNotMatch(await page.locator("cw-map").innerText(), /Test data/);
       await page
         .locator(".eyebrow")
         .filter({ hasText: places[id].name })

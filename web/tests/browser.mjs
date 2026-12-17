@@ -693,6 +693,13 @@ try {
   await shot("signup");
   await credentials();
   await click("Sign up");
+  await page.locator("cw-map").waitFor();
+  // Check the entire map screen, including any temporary sibling overlays.
+  assert.doesNotMatch(
+    await page.locator("main").textContent(),
+    /OpenStreetMap|OpenFreeMap|OpenMapTiles/,
+  );
+  await shot("map-startup");
   await page.getByText("Marshall St", { exact: true }).first().waitFor();
   assert.equal(page.url(), url + "/");
   await page.waitForFunction(() => navigator.serviceWorker?.controller != null);

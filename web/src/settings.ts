@@ -11,6 +11,7 @@ import {
 } from "@angular/core";
 import { normalizePlate } from "./candidates.js";
 import { DatePipe } from "@angular/common";
+import { Legal } from "./legal";
 import { FormsModule } from "@angular/forms";
 import {
   Store,
@@ -31,6 +32,7 @@ import { City, MONTGOMERY, NYC, places, money } from "./risk.ts";
   selector: "cw-settings",
   imports: [
     FormsModule,
+    Legal,
     DatePipe,
     Icon,
     Developer,
@@ -61,7 +63,6 @@ export class Settings {
   agencies: CityInfo[] = [];
   states = states;
   nyc = NYC;
-  montgomery = MONTGOMERY;
   money = money;
   plans = [
     ["Free", "Street activity by hour and day, reminders and ticket history"],
@@ -193,10 +194,6 @@ export class Settings {
       this.locations.find((v) => v.city === this.city.code) ?? car;
     if (fetch && this.page === "tickets" && this.selected)
       this.inspect(this.selected);
-  }
-  agencyPortal(code: string) {
-    return this.agencies.find((agency) => agency.code === code)?.summary
-      ?.portal;
   }
   get pendingPermissions() {
     if (

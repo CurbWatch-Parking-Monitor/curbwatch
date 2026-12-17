@@ -22,9 +22,12 @@ import Testing
         #expect(throws: CityRiskMap.LoadError.self) { try malformed.map() }
     }
 
-    @Test func publicLegalPages() {
-        #expect(MobileAPI.privacyURL.absoluteString == "https://api.curbwatch.io/privacy/")
-        #expect(MobileAPI.termsURL.absoluteString == "https://api.curbwatch.io/terms/")
+    @MainActor @Test func inAppLegalPages() throws {
+        for document in [AccountDocument.privacy, .terms] {
+            let article = try #require(document.article)
+            #expect(!article.sections.isEmpty)
+            #expect(!article.version.isEmpty)
+        }
     }
 
     @Test func accountContract() throws {

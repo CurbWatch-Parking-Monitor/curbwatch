@@ -187,12 +187,7 @@
           </button>
         }
       }
-      <a class="row" href="/privacy/" target="_blank" rel="noopener noreferrer">
-        Privacy Policy <cw-icon name="external" />
-      </a>
-      <a class="row" href="/terms/" target="_blank" rel="noopener noreferrer">
-        Terms of Service <cw-icon name="external" />
-      </a>
+      <cw-legal />
       @if (install) {
         <button class="soft" (click)="install.prompt()">
           Install CurbWatch
@@ -375,21 +370,6 @@
             }
           </select>
         </label>
-        @if (v.city === montgomery) {
-          <a
-            href="https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp"
-            target="_blank"
-            rel="noreferrer"
-            (click)="
-              store.events.record('portal_opened', { purpose: 'lookup' })
-            "
-            >Check with Montgomery County</a
-          >
-        } @else if (agencyPortal(v.city); as portal) {
-          <a [href]="portal" target="_blank" rel="noreferrer"
-            >Check with {{ names[v.city].name }}</a
-          >
-        }
         @if (v.failures) {
           <p class="fine">Latest check failed. Showing saved history.</p>
         } @else if (!v.last_success) {

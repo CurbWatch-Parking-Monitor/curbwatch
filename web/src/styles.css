@@ -1065,10 +1065,6 @@ input[role="switch"]:disabled {
   display: grid;
   gap: 8px;
 }
-.sweep a {
-  font-size: 0.9rem;
-  font-weight: 600;
-}
 .weekday-counts {
   display: grid;
   grid-template-columns: repeat(7, 1fr);

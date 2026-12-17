@@ -36,9 +36,9 @@
   @if (page === "list") {
     @if (!localGarage) {
       <h2>{{ names[city]?.name }}</h2>
-      @if (city === nyc || city === buffalo || (city === montgomery && cityChecks)) {
+      @if (city === nyc || city === dc || city === buffalo || (city === montgomery && cityChecks)) {
         <button class="soft" (click)="configure.emit('tickets')">
-          {{ city === nyc ? "NYC" : city === buffalo ? "Buffalo" : "Montgomery County" }} ticket history
+          {{ city === nyc ? "NYC" : city === dc ? "DC" : city === buffalo ? "Buffalo" : "Montgomery County" }} ticket history
         </button>
       }
       @if (city === montgomery && !cityChecks) {

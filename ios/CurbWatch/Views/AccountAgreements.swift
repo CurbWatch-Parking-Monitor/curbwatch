@@ -126,7 +126,7 @@ private struct ArticleBody: View {
             }
             .environment(\.openURL, OpenURLAction { url in
                 guard url.host == "curbwatch.io", url.path == "/privacy" || url.path == "/privacy/" else {
-                    return .systemAction
+                    return .discarded
                 }
                 let section = url.fragment ?? ""
                 if document == .privacy {

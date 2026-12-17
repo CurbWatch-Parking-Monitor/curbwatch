@@ -311,7 +311,6 @@ private struct HomePage: View {
     let model: RiskModel
     let panel: PanelModel
     let obstruction: PanelObstruction
-    @Environment(\.openURL) private var openURL
     @State private var showsWeek = false
 
     var body: some View {
@@ -392,12 +391,7 @@ private struct HomePage: View {
         case .denied:
             VStack(alignment: .leading, spacing: 18) {
                 Message("Turn on location for CurbWatch in Settings to find your block.")
-                VStack(spacing: 10) {
-                    PrimaryButton(title: "Open Settings", symbol: "gear") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                    if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
-                }
+                if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
             }
         case .locating:
             Message("This is quickest outdoors with a clear view of the sky.")
@@ -542,8 +536,6 @@ private struct ResultSummary: View {
                 Text("Check signs for your side of the street. Denver publishes ticket counts citywide only.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Link("Check your address with Denver", destination: ColoradoParking.sweeping)
-                    .observingPortal("services")
                 Button("Citywide tickets") { panel.size = panel.size == .full ? .summary : .full }
             }
         } else if let days = block.weekdays, let clock = model.clock, let city = model.city {
@@ -695,16 +687,9 @@ private struct ResultDetails: View {
                         .scrollIndicators(.hidden)
                     }
                 }
-                if let city = model.city, city.citywide == nil, !city.streetsOnly {
-                    let format = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: city.timeZone)
-                    if model.displayedCityCode == NYCTicketServices.code {
-                        Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Text("How often this block was ticketed, from \(city.attribution) records \(city.coverageStart.formatted(format)) to \(city.coverageEnd.formatted(format)). Past tickets don't guarantee future ones.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                if model.displayedCityCode == NYCTicketServices.code {
+                    Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }

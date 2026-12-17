@@ -196,13 +196,6 @@ private struct MonitoringHistory: View {
                     }
                 }
                 RegistrationHistory(vehicle: item).id(item.id)
-                if item.city == NYCTicketServices.code {
-                    Link("Check with NYC Finance", destination: NYCTicketServices.lookup).observingPortal("lookup")
-                } else if item.city == MontgomeryTicketServices.code {
-                    Link("Check with Montgomery County", destination: MontgomeryTicketServices.lookup).observingPortal("lookup")
-                } else if item.city == DCTicketServices.code {
-                    DCTicketLinks()
-                }
             }
         }
         .navigationTitle("Ticket history")

@@ -76,28 +76,23 @@ class ParseCounts:
 
 
 # A state registration is a lead for requesting permission, never proof of a
-# Colorado ticket. A one-time court lookup may use a plate from any state.
+# Colorado ticket.
 CO_ADDED = "CO_PLATE_ADDED"
-SPRINGS_REVIEW = "COSPRINGS_LOOKUP_REVIEW"
 COLORADO_REVIEW = {
     CO_ADDED: "Colorado · Latest registration",
-    SPRINGS_REVIEW: "Colorado Springs · Court response needs review",
 }
 
 
 def colorado_review(vehicle, signal):
     """After commit, keep a local pointer and send only a fixed signal to staff."""
-    if signal not in COLORADO_REVIEW or (signal == CO_ADDED and vehicle.state != "CO"):
+    if signal not in COLORADO_REVIEW or vehicle.state != "CO":
         return
     ref = (vehicle.pk, vehicle.confirmed_at)
 
     def notify():
-        # A new registration generates one event, regardless of the number of
-        # city monitors. Repeated unverified court results are hourly at most.
+        # Send one event per new registration across all city monitors.
         try:
             cache.set(review_key(signal), ref, timeout=86400)
-            if signal == SPRINGS_REVIEW and not cache.add("ticket-parser:" + signal, 1, 3600):
-                return
         except Exception:
             pass
         try:

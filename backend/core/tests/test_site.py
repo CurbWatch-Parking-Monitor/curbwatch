@@ -6,6 +6,19 @@ from django.test import SimpleTestCase, override_settings
 
 
 class PublicSiteTests(SimpleTestCase):
+    def test_in_app_policies_are_public_text_without_link_targets(self):
+        docs = self.client.get("/api/v1/legal/").json()
+        self.assertEqual(docs, self.client.get("/api/v1/web/legal/").json())
+        self.assertEqual(set(docs), {"terms", "privacy"})
+        for blocks in docs.values():
+            self.assertTrue(blocks[0]["text"].startswith("Last updated"))
+            self.assertIn("h2", {block["kind"] for block in blocks})
+            text = " ".join(block["text"] for block in blocks)
+            self.assertIn("hello@curbwatch.io", text)
+            self.assertIn("Monitoring notifications", text)
+            self.assertNotRegex(text, r"https?://|mailto:|<a |Back to home")
+        self.assertIn("li", {block["kind"] for block in docs["privacy"]})
+
     def test_pages_without_an_account(self):
         for path, heading in [
             ("/", "Know the block"),

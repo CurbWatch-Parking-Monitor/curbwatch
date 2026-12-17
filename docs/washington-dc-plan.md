@@ -2,7 +2,7 @@
 
 Pilot implementation, December 13, 2026 · Django/PostGIS backend and native iOS app
 
-**Online coverage.** A driver in DC can open Nearby Streets, see historical ticket activity for the correct block and quadrant, plan a stay, save a parking location and open official DMV services. Use `us-dc-washington`, display “Washington, DC” and interpret time in `America/New_York`. Keep the existing Syracuse offline map and vehicle monitoring intact.
+**Online coverage.** A driver in DC can open Nearby Streets, see historical ticket activity for the correct block and quadrant, plan a stay, save a parking location and view monitored tickets. Use `us-dc-washington`, display “Washington, DC” and interpret time in `America/New_York`. Keep the existing Syracuse offline map and vehicle monitoring intact.
 
 **Vehicle alerts.** The [DC DMV lookup](https://prodpci.etimspayments.com/pbw/include/dc_parking/input.jsp?ticketType=P) requires state, plate and CAPTCHA. The public export supplies plate state alone. Optional account monitoring now uses CapSolver for the image CAPTCHA, with explicit driver consent and server-only environment credentials. Configure the checks worker as described in the [operator guide](../backend/README.md#private-ticket-checks). Manual lookup and [DC Ticket Alert Service](https://dmv.dc.gov/service/registration-ticket-alert-service-tas) links remain available. Never treat a failed lookup as zero tickets.
 

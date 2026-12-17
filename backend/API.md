@@ -187,9 +187,11 @@ A chance of 0.25 means at least one ticket occurred on that block during the win
 
 The initial write returns 201. Retry the same body for 200. Submit extend=true with a greater hours value to extend an active stay. Resubmit with left_at when the user explicitly leaves. The planned end does not set departure. A conflicting edit returns 409. Restarting uses a new UUID. **GET parking/** lists retained history newest first. There is no automatic deletion.
 
-## One-time Colorado Springs search
+## In-app policies
 
-**POST vehicles/{uuid}/colorado-springs/** and **POST web/vehicles/{uuid}/colorado-springs/** make one nCourt search for an existing vehicle owned by the signed-in driver. Submit `{"confirmed":true}` after telling the driver this sends the saved plate once to the court. The court searches across states. `{"result":"no_payable_records"}` means an explicit empty result for that plate. Recent or nonpayable cases may be absent. `{"result":"review_required"}` means the driver must check the court directly. It makes no claim that a ticket exists. HTTP 503 means a failed lookup. The limit is ten requests per account per hour across web and native clients. No court details are persisted. This endpoint does not enroll the driver in recurring checks.
+**GET web/legal/** and **GET legal/** return the public privacy policy and terms as ordered
+arrays of plain text blocks under `privacy` and `terms`. Each block has `kind` (h2, p or li)
+and `text`. No account or session is required.
 
 ## Optional vehicle monitoring
 

@@ -1,13 +1,15 @@
 import SwiftUI
 
 struct LegalLinks: View {
+    @State private var document: AccountDocument?
+
     var body: some View {
-        Link(destination: MobileAPI.privacyURL) {
-            Label("Privacy Policy", systemImage: "arrow.up.right.square")
+        VStack(alignment: .leading, spacing: 12) {
+            Button("Privacy Policy") { document = .privacy }
+            Button("Terms and Conditions") { document = .terms }
         }
-        Link(destination: MobileAPI.termsURL) {
-            Label("Terms of Service", systemImage: "arrow.up.right.square")
-        }
+        .buttonStyle(.borderless)
+        .sheet(item: $document) { LegalReader(document: $0) }
     }
 }
 
@@ -57,7 +59,7 @@ struct TicketPushControls: View {
                 Text("Registering this iPhone…")
             }
         case .denied:
-            Link("Allow notifications in Settings", destination: URL(string: UIApplication.openNotificationSettingsURLString)!)
+            Text("Allow notifications for CurbWatch in iPhone Settings.")
         case .failed(let message):
             Text(message).foregroundStyle(.red)
             Button("Retry") { Task { await push.update(push.enabled) } }

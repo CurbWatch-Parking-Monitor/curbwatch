@@ -90,7 +90,7 @@ export type CityInfo = {
   code: string;
   name: string;
   ticket_checks: boolean;
-  summary?: { ticket_only?: boolean; provider?: string; portal?: string };
+  summary?: { ticket_only?: boolean; provider?: string };
 };
 export type AccountTicket = { vehicle: string; number: string; details: Ticket };
 export type Page<T> = { results: T[]; next: string | null };

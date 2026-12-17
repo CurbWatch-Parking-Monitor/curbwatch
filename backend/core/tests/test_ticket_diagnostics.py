@@ -245,20 +245,20 @@ class ParserReviewTests(TestCase):
 
     def test_colorado_review_is_local_and_permission_checked(self):
         vehicle = self.vehicle(washington_dc, "Washington, DC", plate="DEMO123", state="CO")
-        for signal in (diagnostics.CO_ADDED, diagnostics.SPRINGS_REVIEW):
-            with self.captureOnCommitCallbacks(execute=True):
-                diagnostics.colorado_review(vehicle, signal)
-            self.assertEqual(self.review(signal), [vehicle])
-            event = self.capture.call_args.args[0]
-            self.assertEqual(event["tags"]["signal"], signal)
-            for value in [
-                vehicle.plate,
-                str(vehicle.pk),
-                self.owner.email,
-                str(vehicle.confirmed_at),
-            ]:
-                self.assertNotIn(value, str(event))
-            self.assertEqual(event["threads"], {"values": []})
+        signal = diagnostics.CO_ADDED
+        with self.captureOnCommitCallbacks(execute=True):
+            diagnostics.colorado_review(vehicle, signal)
+        self.assertEqual(self.review(signal), [vehicle])
+        event = self.capture.call_args.args[0]
+        self.assertEqual(event["tags"]["signal"], signal)
+        for value in [
+            vehicle.plate,
+            str(vehicle.pk),
+            self.owner.email,
+            str(vehicle.confirmed_at),
+        ]:
+            self.assertNotIn(value, str(event))
+        self.assertEqual(event["threads"], {"values": []})
         vehicle.confirmed_at = timezone.now()
         vehicle.save(update_fields=["confirmed_at"])
         self.assertEqual(self.review(diagnostics.CO_ADDED), [])

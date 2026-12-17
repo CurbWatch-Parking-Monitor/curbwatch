@@ -6,6 +6,7 @@ import {
   HostListener,
   ChangeDetectionStrategy,
 } from "@angular/core";
+import { OfflineMaps } from "./offline-maps";
 import { FormsModule } from "@angular/forms";
 import { NgTemplateOutlet } from "@angular/common";
 import { StreetMap } from "./map";
@@ -16,6 +17,7 @@ import {
   activityUpdate,
   Bounds,
   cityAt,
+  registerCoverage,
   cityView,
   contains,
   MapView,
@@ -48,7 +50,7 @@ import {
   levels,
   locateTicket,
 } from "./risk.ts";
-import { Store, Stay, CityInfo, message, end, balances, reminderTimes } from "./store";
+import { Store, Stay, message, end, balances, reminderTimes } from "./store";
 import { appRoute, Tab } from "./routes";
 import { cityBucket, countBucket } from "./analytics";
 
@@ -76,13 +78,57 @@ export class App {
   size: Size = "summary";
   settings = "";
   previous: Tab = "risk";
-  places = Object.entries(places).filter(([code]) => code === SYR);
+  places = Object.entries(places);
   overview = false;
   syr = SYR;
   montgomery = MONTGOMERY;
   end = end;
   city!: City;
   offline!: City;
+  private homeRevision = "";
+  private updatePlaces() {
+    for (const c of this.maps.catalog)
+      registerCoverage(c.code, c.header.city, c.files);
+    const available = new Set(this.maps.catalog.map((c) => c.code));
+    this.places = Object.entries(places).filter(([code]) =>
+      available.has(code),
+    );
+  }
+  private async refreshRelease() {
+    this.updatePlaces();
+    const home = this.maps.installed[SYR];
+    if (home && this.homeRevision !== home.revision) {
+      const current = this.city;
+      const next = await this.maps.snapshot(SYR);
+      this.homeRevision = next.revision;
+      this.offline = new City(next.snapshot);
+      this.insights = this.offline.totals();
+      if (current === this.city && current.code === SYR) {
+        this.city = this.offline;
+        this.block = this.city.blocks.find((b) => b.id === this.block?.id);
+        this.pickSlot(this.slot);
+      }
+    }
+    const region = this.neighborhood;
+    if (
+      region &&
+      this.maps.installed[region.base.code] &&
+      this.maps.installed[region.base.code].revision !== region.revision
+    ) {
+      const code = region.base.code;
+      const point = this.block?.center || places[code].point;
+      const next = await this.maps.snapshot(code, {
+        west: point[0] - 0.021,
+        east: point[0] + 0.021,
+        south: point[1] - 0.017,
+        north: point[1] + 0.017,
+      });
+      if (this.neighborhood !== region) return;
+      this.city = new City(next.snapshot, code);
+      this.block = this.city.blocks.find((b) => b.id === this.block?.id);
+      this.neighborhood = { base: this.city, revision: next.revision };
+    }
+  }
   block?: Block;
   onBlock = false;
   pin?: Point;
@@ -134,6 +180,7 @@ export class App {
   online = navigator.onLine;
   previousTick = Date.now();
   private lifetime = new AbortController();
+  maps = new OfflineMaps(this.store, this.lifetime.signal);
   private timer?: number;
   get dark() {
     return (
@@ -157,15 +204,16 @@ export class App {
   get stayBlock() {
     const s = this.stay;
     if (!s || s.code !== this.city.code) return;
-    return this.city.blocks.find((b) =>
-      s.key ? b.key === s.key : b.id === s.block,
+    return this.city.blocks.find(
+      (b) => b.id === s.block || (!s.key && s.block === b.name + "|" + b.block),
     );
   }
   get filtered() {
     const q = this.search.trim().toLowerCase();
-    return [...this.city.streets.keys()]
+    return (this.maps.names(this.city.code) ?? [...this.city.streets.keys()])
       .filter((n) => n.toLowerCase().includes(q))
-      .sort();
+      .sort()
+      .slice(0, 250);
   }
   get zone() {
     return this.city.data.timeZone;
@@ -208,27 +256,15 @@ export class App {
     return clock(t, this.zone);
   }
   stayTime(t: number) {
-    return clock(t, this.stay?.code?.startsWith("us-co-") ? "America/Denver" : "America/New_York");
-  }
-  async refreshCoverage() {
-    const available = new Set([SYR]);
-    if (navigator.onLine) {
-      try {
-        const response = await this.store.private<{ results: CityInfo[] }>(
-          "cities/",
-        );
-        for (const { code } of response.results) available.add(code);
-      } catch {
-        // The bundled Syracuse map remains usable without the city catalog.
-      }
-    }
-    this.places = Object.entries(places).filter(([code]) =>
-      available.has(code),
+    return clock(
+      t,
+      this.stay?.code?.startsWith("us-co-")
+        ? "America/Denver"
+        : "America/New_York",
     );
   }
   async ngOnInit() {
     const started = performance.now();
-    void this.refreshCoverage();
     if (["#login", "#signup"].includes(location.hash))
       history.replaceState(null, "", location.pathname);
     const { signal } = this.lifetime;
@@ -237,15 +273,37 @@ export class App {
     });
     void this.store.findLegacy();
     try {
-      const data: Snapshot = await (
-        await fetch("/syracuse.json", { signal })
-      ).json();
-
+      await this.maps.open();
+      this.updatePlaces();
+      this.maps.changed = () => {
+        void this.refreshRelease().catch(() =>
+          this.store.notify("Reopen the city to refresh streets."),
+        );
+      };
       if (signal.aborted) return;
-      this.offline = new City(data);
-      this.showSyracuse();
-      this.insights = this.city.totals();
-      this.pickSlot(this.date.day * 24 + this.date.hour);
+      if (this.places.some(([code]) => code === SYR)) {
+        const home = await this.maps.snapshot(SYR);
+        this.homeRevision = home.revision;
+        this.offline = new City(home.snapshot);
+        this.showSyracuse();
+        this.insights = this.city.totals();
+        this.pickSlot(this.date.day * 24 + this.date.hour);
+      } else {
+        const [code, place] = this.places[0];
+        const [x, y] = place.point;
+        const local = await this.maps.snapshot(code, {
+          west: x - 0.021,
+          east: x + 0.021,
+          south: y - 0.017,
+          north: y + 0.017,
+        });
+        this.city = new City(local.snapshot, code);
+        this.offline = new City({ ...local.snapshot, streets: [] }, code);
+        this.neighborhood = { base: this.city, revision: local.revision };
+        this.nearby = true;
+        this.block = this.city.blocks[0];
+      }
+      void this.maps.sync(this.city.code);
     } catch {
       if (!signal.aborted)
         this.store.events.operation("launch", started, "failed");
@@ -254,6 +312,20 @@ export class App {
     }
     await this.expire();
     if (signal.aborted) return;
+    if (
+      this.stay?.code &&
+      this.stay.code !== SYR &&
+      this.maps.installed[this.stay.code]
+    ) {
+      await this.area(this.stay.point, true, this.stay, false);
+    } else if (!this.stay) {
+      let code: string | null = null;
+      try {
+        code = localStorage.getItem("cw-map-city-" + this.store.user?.id);
+      } catch {}
+      if (code && code !== SYR && this.maps.installed[code] && places[code])
+        await this.area(places[code].point, true, undefined, false);
+    }
     if (this.stay) {
       if (this.stayBlock) this.block = this.stayBlock;
       this.hours = durations.includes(this.stay.hours) ? this.stay.hours : 2;
@@ -319,6 +391,8 @@ export class App {
       this.store.setUser();
       return;
     }
+    if (!document.hidden && this.online && this.city)
+      void this.maps.sync(this.city.code);
     this.minute = Math.floor(this.now / 60000);
     const s = this.stay;
     if (s && this.now >= end(s) + 24 * hr) void this.expire();
@@ -396,12 +470,10 @@ export class App {
   }
   @HostListener("window:online") reconnect() {
     this.online = true;
-    void this.refreshCoverage();
     void this.resume();
   }
   @HostListener("window:offline") disconnect() {
     this.online = false;
-    void this.refreshCoverage();
   }
   @HostListener("document:visibilitychange") async resume() {
     if (document.hidden) {
@@ -414,6 +486,7 @@ export class App {
     await this.store.restore();
     if (!this.store.user || this.lifetime.signal.aborted) return;
     this.store.events.foreground();
+    void this.maps.sync(this.city.code);
     await this.expire();
     if (this.store.profile.remote && this.online)
       void this.store
@@ -531,7 +604,21 @@ export class App {
             : "full",
       );
   }
-  chooseStreet(name: string) {
+  async chooseStreet(name: string) {
+    const code = this.city.code;
+    if (this.maps.installed[code] && code !== SYR) {
+      try {
+        const data = await this.maps.snapshot(code, name);
+        if (this.city.code !== code || this.tab !== "search") return;
+        this.city = this.city.withViewport(
+          [data.snapshot],
+          [this.block, this.stayBlock],
+        );
+      } catch {
+        this.store.notify("Could not open that street. Check offline maps.");
+        return;
+      }
+    }
     this.street = name;
     this.scrollTop();
     const b = this.city.streets.get(name)?.[0];
@@ -561,7 +648,7 @@ export class App {
   }
   private rating(block: Block, hours: number) {
     const value = this.city.activity(block, this.now, hours);
-    return this.city.data.weeks === 0
+    return block.weekdays
       ? "weekday"
       : !value
         ? "insufficient_data"
@@ -646,14 +733,19 @@ export class App {
     try {
       const latitude = +point[1].toFixed(3),
         longitude = +point[0].toFixed(3);
-      const data = await this.store.private<AreaResult>(
-        "streets/nearby/",
-        "POST",
-        {
-          latitude,
-          longitude,
-        },
-      );
+      const localCode = cityAt(point);
+      const data =
+        localCode && this.maps.installed[localCode]
+          ? await this.maps.snapshot(localCode, {
+              west: point[0] - 0.021,
+              east: point[0] + 0.021,
+              south: point[1] - 0.017,
+              north: point[1] + 0.017,
+            })
+          : await this.store.private<AreaResult>("streets/nearby/", "POST", {
+              latitude,
+              longitude,
+            });
       if (id !== this.request || (stay && this.stay?.id !== stay.id)) return;
       if (observe) this.store.events.operation("map_load", start);
       if (observe)
@@ -661,9 +753,8 @@ export class App {
           city: cityBucket(data.code),
           result: data.snapshot ? "covered" : "unsupported",
         });
-      if (!data.snapshot || !data.code || !data.revision) {
-        this.coverage =
-          "No coverage here. Choose a city or use offline Syracuse.";
+      if (!data.snapshot?.streets.length || !data.code || !data.revision) {
+        this.coverage = "No coverage here. Choose a city.";
         return;
       }
       this.nearby = true;
@@ -696,7 +787,7 @@ export class App {
         });
       if (id === this.request)
         this.coverage =
-          "Nearby streets unavailable. Retry or explore offline Syracuse.";
+          "Nearby streets unavailable. Retry or choose a saved city.";
     } finally {
       if (id === this.request) this.waiting = false;
     }
@@ -732,6 +823,7 @@ export class App {
       if (!current()) return;
       try {
         if (view.window) {
+          if (!this.online) return;
           const { areas, reuse } = activityUpdate(
             bounds,
             view.window,
@@ -763,14 +855,17 @@ export class App {
         }
         if (!area) return;
         const code = area.base.code;
-        const results = await Promise.all(
-          splitView(bounds).map((part) =>
-            this.store.private<AreaResult>("streets/viewport/", "POST", {
-              code,
-              ...part,
-            }),
-          ),
-        );
+        const results =
+          this.maps.installed[code]?.revision === area.revision
+            ? [await this.maps.snapshot(code, bounds)]
+            : await Promise.all(
+                splitView(bounds).map((part) =>
+                  this.store.private<AreaResult>("streets/viewport/", "POST", {
+                    code,
+                    ...part,
+                  }),
+                ),
+              );
         if (!current()) return;
         const snapshots: Snapshot[] = [];
         for (const result of results) {
@@ -809,7 +904,8 @@ export class App {
     if (code === SYR) {
       const hit = nearest(p, this.offline.blocks, 100)[0];
       if (hit) this.showSyracuse(hit.b, observe);
-    } else if (this.online) void this.area(p, true, undefined, observe);
+    } else if (this.online || this.maps.installed[code])
+      void this.area(p, true, undefined, observe);
     else
       this.coverage = "Connect to load streets in " + places[code].name + ".";
   }
@@ -929,6 +1025,10 @@ export class App {
     }
   }
   startCity(code: string) {
+    if (places[code])
+      try {
+        localStorage.setItem("cw-map-city-" + this.store.user?.id, code);
+      } catch {}
     if (
       code === SYR ||
       code === "offline" ||
@@ -945,7 +1045,7 @@ export class App {
       if (code === "offline") this.reset();
       else this.showSyracuse();
       this.viewActivity();
-    } else if (!this.online)
+    } else if (!this.online && !this.maps.installed[code])
       this.coverage = "Connect to load streets in " + places[code].name + ".";
     else void this.area(places[code].point);
   }

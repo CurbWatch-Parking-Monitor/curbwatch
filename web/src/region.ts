@@ -94,13 +94,13 @@ export function splitView(bounds: Bounds) {
   return parts;
 }
 
-const cities = Object.values(places).map(({ point }) => point);
-const west = Math.min(...cities.map(([x]) => x));
-const east = Math.max(...cities.map(([x]) => x));
-const south = Math.min(...cities.map(([, y]) => north(y)));
-const top = Math.max(...cities.map(([, y]) => north(y)));
-
 export function overview(width: number, height: number) {
+  const cities = Object.values(places).map(({ point }) => point);
+  const west = Math.min(...cities.map(([x]) => x));
+  const east = Math.max(...cities.map(([x]) => x));
+  const south = Math.min(...cities.map(([, y]) => north(y)));
+  const top = Math.max(...cities.map(([, y]) => north(y)));
+
   // Keep the pins clear of the city picker, navigation rail and profile.
   const landscape = height <= 470;
   const left = width < 730 ? 80 : 150;
@@ -113,9 +113,14 @@ export function overview(width: number, height: number) {
   );
   const center: Point = [
     (west + east) / 2 + (right - left) / (2 * scale),
-    latitude((top + south) / 2 - Math.min(10, (bottom - paddingTop) / (2 * scale))),
+    latitude(
+      (top + south) / 2 - Math.min(10, (bottom - paddingTop) / (2 * scale)),
+    ),
   ];
-  return { center, zoom: Math.log2(scale / scaleAt(0)) };
+  return {
+    center,
+    zoom: Math.log2(scale / scaleAt(0)),
+  };
 }
 
 // Include a city even when only the edge of its street grid is on screen.
@@ -130,6 +135,26 @@ const coverage: Record<string, Bounds> = {
   [DC]: { west: -77.13, east: -76.89, south: 38.8, north: 39.01 },
   [NYC]: { west: -74.27, east: -73.69, south: 40.48, north: 40.93 },
 };
+
+export function registerCoverage(
+  code: string,
+  name: string,
+  parts: { bounds: number[] }[],
+) {
+  if (!parts.length || !/^us-[a-z]{2}-[a-z0-9-]+$/.test(code)) return;
+  if (!places[code]) {
+    const [w, s, e, n] = parts[Math.floor(parts.length / 2)].bounds;
+    places[code] = { name, point: [(w + e) / 2, (s + n) / 2] };
+  }
+  if (!coverage[code]) {
+    coverage[code] = {
+      west: Math.min(...parts.map((p) => p.bounds[0])),
+      south: Math.min(...parts.map((p) => p.bounds[1])),
+      east: Math.max(...parts.map((p) => p.bounds[2])),
+      north: Math.max(...parts.map((p) => p.bounds[3])),
+    };
+  }
+}
 
 export function cityAt([lng, lat]: Point) {
   return Object.keys(coverage).find((code) =>
@@ -279,7 +304,8 @@ export function constrain(
 ) {
   zoom = Math.max(fit.zoom, Math.min(19, zoom));
   const progress = Math.min(1, zoom - fit.zoom);
-  const radius = progress * ((east - west) / 2 + 3);
+  const lng = Object.values(places).map(({ point }) => point[0]);
+  const radius = progress * ((Math.max(...lng) - Math.min(...lng)) / 2 + 3);
   const clamp = (value: number, center: number) =>
     Math.min(center + radius, Math.max(center - radius, value));
   const center: Point = [

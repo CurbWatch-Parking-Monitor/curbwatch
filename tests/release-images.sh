@@ -23,6 +23,6 @@ docker run --rm --pull=never "$api" cat bootstrap.py > backend/bootstrap.py
 python3 backend/bootstrap.py
 compose pull --policy missing broker redis
 compose up --no-build --pull never -d --wait --wait-timeout 300 api web mcp checks imports delivery webhooks
-curl -fsS "http://$(compose port api 8000)/health/"
+compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/')"
 curl -fsS "http://$(compose port web 8080)/index.html" -o /dev/null
 compose exec -T api python manage.py migrate --check

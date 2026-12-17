@@ -261,9 +261,9 @@ class DCIntegration(APITestCase):
 
     @patch("core.tasks.time.sleep")
     def test_dc_enrollment_passes_state_and_retries_without_losing_tickets(self, sleep):
+        self.client.force_authenticate(User.objects.create_user(**PROFILE))
         cities = self.client.get(API + "cities/").json()["results"]
         self.assertTrue(next(c for c in cities if c["code"] == dc.CODE)["ticket_checks"])
-        self.client.force_authenticate(User.objects.create_user(**PROFILE))
         data = dict(city=dc.CODE, plate="demo-123", state="MD", confirmed=True)
         self.assertEqual(self.client.post(API + "vehicles/", data, format="json").status_code, 201)
         vehicle = Vehicle.objects.get()
@@ -291,6 +291,7 @@ class DCIntegration(APITestCase):
 
     def test_nearby_stay_and_vehicle_scope(self):
         city = API + "cities/" + dc.CODE + "/"
+        self.client.force_authenticate(User.objects.create_user(**PROFILE))
         cities = self.client.get(API + "cities/").json()["results"]
         self.assertEqual(
             {c["code"]: c["ticket_checks"] for c in cities}, {dc.CODE: True, CODE: True}
@@ -311,7 +312,6 @@ class DCIntegration(APITestCase):
             city + "blocks/" + key + "/activity/", {"start": "2026-10-31T10:00:00Z", "hours": 1}
         )
         self.assertEqual(activity.json()["ticketed_days"], 1)
-        self.client.force_authenticate(User.objects.create_user(**PROFILE))
         data = dict(city=dc.CODE, plate="TEST", state="DC", confirmed=False)
         self.assertEqual(self.client.post(API + "vehicles/", data, format="json").status_code, 400)
         stay = dict(

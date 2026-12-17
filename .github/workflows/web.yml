@@ -7,6 +7,7 @@ on:
     paths: &inputs
       - 'docs/analytics/events-v1.schema.json'
       - 'web/**'
+      - 'backend/map_context/**'
       - '!web/README.md'
       - '!web/tests/**/*.md'
       - '.github/workflows/web.yml'

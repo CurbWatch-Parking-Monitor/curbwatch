@@ -17,8 +17,8 @@
             "polyfills": ["zone.js"],
             "tsConfig": "tsconfig.json",
             "assets": [
-              { "glob": "**/*", "input": "public", "output": "/" },
-              { "glob": "**/*", "input": "generated", "output": "/" }
+              { "glob": "**/*", "input": "public", "ignore":["**/*.json"], "output": "/" },
+              { "glob": "**/*", "input": "generated", "ignore":["**/syracuse.json"], "output": "/" }
             ],
             "styles": [
               "node_modules/maplibre-gl/dist/maplibre-gl.css",

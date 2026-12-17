@@ -1601,3 +1601,7 @@ cw-bug-report {
     animation: map-credit 0s 5s forwards !important;
   }
 }
+.offline-maps summary{cursor:pointer;font-weight:600}
+.offline-maps summary::after{content:"＋"}
+.offline-maps[open] summary::after{content:"−"}
+.offline-maps .fine{display:block;line-height:1.45}

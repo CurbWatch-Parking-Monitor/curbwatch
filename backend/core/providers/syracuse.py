@@ -261,6 +261,10 @@ def index(raw_streets):
     for key in blocks:
         by_base[key.split("|")[0]].append(key)
 
+    return blocks, names, resolver(blocks, by_base)
+
+
+def resolver(blocks, by_base):
     def resolve(location):
         key = street_key(location)
         if key in blocks:
@@ -268,7 +272,21 @@ def index(raw_streets):
         base = key.split("|")[0]
         return by_base[base][0] if len(by_base.get(base, ())) == 1 else None
 
-    return blocks, names, resolve
+    return resolve
+
+
+def placement_index(blocks):
+    """Persist just the address resolver, without the geometries."""
+    numbers = {key: list(rows) for key, rows in blocks.items()}
+    by_base = defaultdict(list)
+    for key in numbers:
+        by_base[key.split("|")[0]].append(key)
+    return dict(numbers=numbers, aliases=dict(by_base))
+
+
+def from_placement_index(index):
+    numbers = index["numbers"]
+    return numbers, None, resolver(numbers, index["aliases"])
 
 
 def summarize(streets, features, start, end):
@@ -306,6 +324,7 @@ def build(raw_streets, features, start, end):
     totals = (
         features if isinstance(features, Activity) else summarize(network, features, start, end)
     )
+    totals.addresses = placement_index(blocks)
     streets = []
     for key in sorted(blocks, key=lambda k: names[k].most_common(1)[0][0]):
         street = {"name": names[key].most_common(1)[0][0], "blocks": []}

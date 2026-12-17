@@ -52,9 +52,68 @@ class AdminRuns(TestCase):
         self.enterContext(patch("core.tasks.time.sleep"))
         self.enterContext(patch("core.tasks.nightly_window", return_value=False))
 
+    def test_recompute_from_saved_blocks_only(self):
+        from core import atlas, tasks
+
+        code = "us-ny-example"
+        publish(code, prepare(code, fixture()))
+        url = city_run("recompute", code)
+        self.assertContains(self.client.get(url), "2 street blocks")
+        other = City.objects.get(pk=CODE)
+        city = City.objects.get(pk=code)
+        next_check = city.next_check
+        city.atlas["baseline"] = {"rows": 10}
+        city.save(update_fields=["atlas"])
+        Block.objects.filter(city=city).update(windows=b"")
+        for _ in range(2):
+            self.client.post(url)
+        self.assertEqual(LogEntry.objects.count(), 1)
+        self.assertContains(self.client.get(url), "already queued")
+        with patch.object(tasks.recompute_map, "apply_async") as queue:
+            tasks.dispatch()
+            tasks.dispatch()
+            queue.assert_called_once()
+            self.assertEqual(queue.call_args.kwargs["queue"], "imports")
+            args = queue.call_args.kwargs["args"]
+        with patch.object(atlas, "calculate", wraps=atlas.calculate) as calc:
+            tasks.recompute_map(*args)
+            tasks.recompute_map(*args)
+            self.assertEqual(calc.call_count, 2)
+        revision = city.revision
+        city.refresh_from_db()
+        self.assertNotEqual(city.revision, revision)
+        self.assertIsNotNone(city.recomputed_at)
+        self.assertIsNone(city.recompute_requested_at)
+        self.assertEqual(city.next_check, next_check)
+        self.assertEqual(city.atlas["baseline"], {"rows": 10})
+        self.assertEqual(len(Block.objects.get(city=city, number=100).windows), 4200)
+        self.assertEqual(City.objects.get(pk=CODE).revision, other.revision)
+        self.assertFalse(Vehicle.objects.exclude(admin_requested_at=None).exists())
+
+    def test_recompute_rollback_and_missing_blocks(self):
+        from core.tasks import recompute_map
+
+        call_command("install_ticket_agencies", verbosity=0)
+        agency = City.objects.filter(coverage_end=None).first()
+        self.assertContains(self.client.get(city_run("recompute", agency.pk)), "no street blocks")
+        self.client.post(city_run("recompute", agency.pk))
+        self.assertFalse(LogEntry.objects.exists())
+        self.client.post(city_run("recompute"))
+        city = City.objects.get(pk=CODE)
+        Block.objects.filter(city=city).update(windows=b"")
+        with (
+            patch("core.atlas.save_file", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            recompute_map(CODE, city.recompute_requested_at.isoformat())
+        after = City.objects.get(pk=CODE)
+        self.assertEqual((after.atlas, after.revision), (city.atlas, city.revision))
+        self.assertIsNone(after.recompute_requested_at)
+        self.assertFalse(Block.objects.filter(city=city).exclude(windows=b"").exists())
+
     def test_links_confirm_without_writes_and_require_csrf(self):
         for model, pk, actions in [
-            ("city", CODE, [city_run("full"), city_run("plates")]),
+            ("city", CODE, [city_run("recompute"), city_run("full"), city_run("plates")]),
             ("vehicle", self.car.pk, [self.single]),
         ]:
             for page in [
@@ -66,7 +125,7 @@ class AdminRuns(TestCase):
                     self.assertContains(response, action)
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.admin)
-        for action in [city_run("full"), city_run("plates"), self.single]:
+        for action in [city_run("recompute"), city_run("full"), city_run("plates"), self.single]:
             self.assertContains(client.get(action), 'name="csrfmiddlewaretoken"')
             self.assertEqual(client.post(action, self.confirm).status_code, 403)
         self.assertFalse(LogEntry.objects.exists())
@@ -79,11 +138,12 @@ class AdminRuns(TestCase):
             *Permission.objects.filter(codename__in=["view_city", "view_vehicle"])
         )
         self.client.force_login(self.owner)
-        for action in [city_run("full"), city_run("plates"), self.single]:
+        for action in [city_run("recompute"), city_run("full"), city_run("plates"), self.single]:
             self.assertEqual(self.client.get(action).status_code, 403)
             self.assertEqual(self.client.post(action, self.confirm).status_code, 403)
         self.owner.user_permissions.add(Permission.objects.get(codename="change_city"))
         listing = self.client.get(reverse("admin:core_city_changelist"))
+        self.assertNotContains(listing, city_run("recompute"))
         self.assertNotContains(listing, city_run("full"))
         self.assertNotContains(listing, city_run("plates"))
         self.assertEqual(self.client.post(city_run("full")).status_code, 403)
@@ -101,13 +161,14 @@ class AdminRuns(TestCase):
             )
         self.client.post(city_run("full"))
         listing = self.client.get(reverse("admin:core_city_changelist"))
+        self.assertContains(listing, ">Recompute all blocks</a>", count=len(codes))
         self.assertContains(listing, ">Run full import</a>", count=len(codes))
         self.assertContains(listing, ">Check all plates</a>", count=len(codes))
         self.assertContains(listing, "Full import pending", count=1)
         for code in codes:
             with self.subTest(code=code):
                 detail = self.client.get(reverse("admin:core_city_change", args=[code]))
-                for action in ["full", "plates"]:
+                for action in ["full", "plates", "recompute"]:
                     self.assertContains(listing, city_run(action, code))
                     self.assertContains(detail, city_run(action, code))
         self.assertContains(self.client.get(city_run("full")), "already queued or running")

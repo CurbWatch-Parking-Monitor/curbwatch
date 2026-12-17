@@ -107,4 +107,4 @@ towns = sorted(
     reverse=True,
 )
 data = {"paths": {k: "".join(v) for k, v in paths.items()}, "towns": towns}
-Path("public/region.json").write_text(json.dumps(data, separators=(",", ":")) + "\n")
+Path("../backend/map_context/region.json").write_text(json.dumps(data, separators=(",", ":")) + "\n")

@@ -114,7 +114,22 @@ On **204 No Content**, clear the token from Keychain and return to sign-in. All 
 - **PUT devices/current/** registers one push address for the current session. Supply platform (ios or android) and token (APNs bytes as hex or FCM registration string). On iOS include `apns_environment` (`development` or `production`). Older clients may omit it. A mismatch returns 409. Missing credentials for the requested push platform return 503. Repeat after a token change and on each new session. Registration on another account moves the device. **DELETE devices/current/** removes this registration even if provider credentials are missing. Both return 204 on success. Expiry and sign-out end delivery to that session.
 - **POST devices/current/test/** takes no body. It queues a fixed test message for the current session’s iPhone only. HTTP 202 confirms queuing. The preview expires after two minutes in the queue. A missing iPhone registration returns 409, missing APNs credentials return 503, and more than three requests per account per minute return 429. No ticket, email or other account alert is generated.
 
-## Public activity
+## Signed-in map activity
+
+All city, street, leaderboard, map and activity routes require a bearer session.
+The browser uses its own session cookie under `web/`. Requests for a new session
+and password recovery remain available before sign-in.
+
+Use `GET maps/catalog/` for the current city publications and their file hashes.
+Fetch `GET maps/files/{hash}/` and check the SHA-256 over the decompressed bytes.
+The web catalog also lists `web/maps/context/{name}/` layers. Each block's
+optional `windows` is a base64 series of run length and value byte pairs. For
+Monday-based weekday d, hour h and duration n from 1 to 25, read byte
+`(d * 24 + h) * 25 + n - 1`. Low six bits count distinct ticketed days.
+The upper two bits give low, moderate or high activity (0, 1, 2). The displayed
+percentage is the fraction of comparable days with tickets. Repeated weekday
+or weekend peaks can raise the level without changing that fraction.
+
 
 The **v4** maps for `us-co-boulder` and `us-co-colorado-springs` use `America/Denver`, `weeks=0`, `categories=[]` and city summary `granularity="streets"`. They supply street geometry and address ranges only. Nearby and viewport blocks include stable keys. Treat zero mapped tickets as unavailable history. Activity returns null `chance`. Both cities have `ticket_checks=false` for recurring monitoring.
 
@@ -126,7 +141,7 @@ The default `us-ny-new-york-city` map uses Eastern time and includes the borough
 
 The default `us-dc-washington` map uses `America/New_York`. Keep the quadrant in street names and use the supplied block key. DC blocks can start between hundreds or span multiple hundreds. Use the actual coverage dates for the reporting period. DC supports ticket monitoring. The checks worker needs `CAPSOLVER_API_KEY`.
 
-**GET streets/leaderboards/** returns a public array of cities. Each has `code`, `name`, inclusive local dates `starts_on` and `ends_on`, and lists `most` and `fewest` for the latest seven complete days in that city. Each list contains up to three entries ordered by weekly ticket count, with ties ordered by street name. Each entry has `street`, `tickets` and `tied_streets`. The tie count includes the entry itself and any streets beyond the three shown. Use the street name with the city code when opening the map. A city awaiting publication has null dates and empty lists. Responses can be cached for five minutes.
+**GET streets/leaderboards/** returns a signed-in array of cities. Each has `code`, `name`, inclusive local dates `starts_on` and `ends_on`, and lists `most` and `fewest` for the latest seven complete days in that city. Each list contains up to three entries ordered by weekly ticket count, with ties ordered by street name. Each entry has `street`, `tickets` and `tied_streets`. The tie count includes the entry itself and any streets beyond the three shown. Use the street name with the city code when opening the map. A city awaiting publication has null dates and empty lists. Responses can be cached for five minutes.
 
 **POST streets/nearby/** is the normal map request. Send rounded coordinates and an optional radius in meters (100–2000, default 1000). This does not save a stay. The response includes code, revision, truncated and snapshot. A null snapshot means no coverage here. A populated snapshot has the v1 map fields needed by iOS and a stable key on each block. It includes up to the nearest 250 matching blocks from the nearest city. A truncated result is a subset. Never reuse array positions across responses.
 
@@ -151,7 +166,7 @@ Use the city code returned by Nearby. The default cities are `us-ny-buffalo`, `u
 
 Timestamps need a UTC offset or Z. The city clock determines the weekday and hours. A planned stay of 1–24 hours includes each wall-clock hour with at least 15 minutes of overlap. The response includes weekday (Monday = 0), start_hour, hour_count, comparable_days, ticketed_days, chance, level and revision.
 
-A chance of 0.25 means at least one ticket occurred on that block during the window on a quarter of comparable weekdays. It says nothing about the odds for an individual car or permission to park. Count each date once across overlapping hours. With fewer than four weeks or no tickets anywhere on that block, chance and ticketed_days are null and level is insufficient_data. A quiet window on an observed block returns zero. Moderate starts at 0.25, high at 0.60.
+A chance of 0.25 means at least one ticket occurred on that block during the window on a quarter of comparable weekdays. It says nothing about the odds for an individual car or permission to park. Count each date once across overlapping hours. With fewer than four weeks or no tickets anywhere on that block, chance and ticketed_days are null and level is insufficient_data. A quiet window on an observed block returns zero. Base thresholds are 0.25 for moderate and 0.60 for high. The weekday peak model can raise these activity levels when there is a recurring pattern.
 
 ## Saved parking
 

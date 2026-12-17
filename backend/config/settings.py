@@ -104,6 +104,7 @@ REST_FRAMEWORK = {
         "court_lookup": "10/hour",
         "web_reminders": "60/hour",
         "private": "120/min",
+        "map_download": "3600/min",
         "push_test": "3/min",
         "public": "180/min",
     },

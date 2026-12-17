@@ -18,6 +18,9 @@
 <div id="content-main">
   {% if reason %}
     <p>{{ reason }}</p>
+  {% elif operation == "recompute" %}
+    <p>Recalculate activity and rebuild the map for <strong>{{ blocks }} street block{{ blocks|pluralize }}</strong> using the data already stored for this city.</p>
+    <p>The current map stays available until the new one is ready. This does not download tickets or check plates.</p>
   {% elif operation == "full" and streets_only %}
     <p>Reimport the street map bundled with this release. This replaces street blocks and contains no individual public violations.</p>
   {% elif operation == "full" and citywide %}

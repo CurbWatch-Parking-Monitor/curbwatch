@@ -113,7 +113,7 @@ class BrowserTests(APITestCase):
         self.assertEqual(self.write("streets/nearby/", point).status_code, 200)
         Session.objects.update(expires_at=timezone.now())
         locked()
-        self.assertEqual(self.client.get(API + "cities/").status_code, 200)
+        self.assertEqual(self.client.get(API + "cities/").status_code, 401)
 
     def test_vehicle_operations_require_a_live_account(self):
         body = {"plate": "test01", "confirmed": True}

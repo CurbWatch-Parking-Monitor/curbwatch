@@ -134,6 +134,10 @@ class City(Refreshable):
     revision = models.CharField(max_length=64)
     snapshot = models.BinaryField()
     summary = models.JSONField()
+    atlas = models.JSONField(default=dict, editable=False)
+    recompute_requested_at = models.DateTimeField(null=True, editable=False)
+    recompute_queued_at = models.DateTimeField(null=True, editable=False)
+    recomputed_at = models.DateTimeField(null=True, editable=False)
     archive_state = models.JSONField(default=dict, editable=False)
     import_status = models.CharField(max_length=255, blank=True, editable=False)
 
@@ -174,6 +178,23 @@ class Block(models.Model):
     class Meta:
         verbose_name = "street block"
         constraints = [models.UniqueConstraint(fields=["city", "key"], name="unique_city_block")]
+
+    windows = models.BinaryField(default=bytes)
+    group = models.CharField(max_length=64, default="", db_index=True, editable=False)
+    evidence = models.JSONField(default=dict, editable=False)
+    source_key = models.CharField(max_length=256, default="", db_index=True, editable=False)
+
+
+class MapChange(models.Model):
+    city = models.ForeignKey(City, on_delete=models.CASCADE)
+    added = models.BooleanField()
+    feature = models.JSONField()
+
+
+class MapFile(models.Model):
+    digest = models.CharField(max_length=64, primary_key=True)
+    payload = models.BinaryField()
+    created = models.DateTimeField(auto_now_add=True)
 
 
 class DriverSettings(models.Model):

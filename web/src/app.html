@@ -8,8 +8,9 @@
     <cw-map
       [city]="city"
       [offline]="offline"
+      [maps]="maps"
       [activity]="activityLayer"
-      [allowRequests]="online && !(tab === 'parked' && stay && !stayBlock)"
+      [allowRequests]="(online || !!maps.installed[city.code]) && !(tab === 'parked' && stay && !stayBlock)"
       [loaded]="neighborhood?.loaded"
       (viewportChange)="viewport($event)"
       [cities]="places"
@@ -55,12 +56,14 @@
     </button>
     @if (stay && size === "peek") {
       <button class="timer glass" (click)="go('parked')">
-        <cw-icon name="car" /> {{ timeLeft }} · {{ time(end(stay)) }}
+        <cw-icon name="car" /> {{ timeLeft }} · {{ stayTime(end(stay)) }}
       </button>
     }
     <div class="status" aria-live="polite">
       @if (!online) {
-        <span>Offline · saves unavailable</span>
+        @if(maps.installed[city.code];as saved){
+          <span>Offline · Saved {{maps.date(saved.saved)}}@if(city.data.version!==4){<br/>Data through {{city.data.coverageEnd}}}</span>
+        } @else {<span>Offline · saves unavailable</span>}
       }
       @if (waiting) {
         <span>Finding nearby streets…</span>
@@ -140,7 +143,7 @@
                   <div>
                     <h2>{{ levels[r.level] }} activity</h2>
                     <p>
-                      Ticketed on <b>{{ r.n }}</b> of the last
+                      Tickets issued on <b>{{ r.n }}</b> of the last
                       {{ city.data.weeks }} {{ days[window.day] }}s,
                       {{ hour(window.start) }} –
                       {{ hour(window.start + window.count) }}.
@@ -697,6 +700,7 @@
     </ng-template>
     @if (settings) {
       <cw-settings
+        [maps]="maps"
         [page]="settings"
         [city]="city"
         [nearby]="nearby || useNearby"
@@ -708,7 +712,7 @@
     }
   } @else {
     <div class="loading">
-      {{ failed ? "Could not open the Syracuse map." : "Opening CurbWatch…" }}
+      {{ failed ? "Could not open the map. Reconnect and try again." : "Opening CurbWatch…" }}
       @if (failed) {
         <a href="/">Retry</a>
       } @else {

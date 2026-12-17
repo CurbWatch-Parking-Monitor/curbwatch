@@ -100,6 +100,7 @@ class DenverIntegration(APITestCase):
         publish(CODE, prepare(CODE, sample()))
 
     def test_map_and_lookup_boundaries(self):
+        self.client.force_authenticate(User.objects.create_user(**PROFILE))
         data = self.client.get(API + "cities/").json()["results"][0]
         self.assertFalse(data["ticket_checks"])
         self.assertNotIn(CODE, monitoring_cities())
@@ -120,7 +121,6 @@ class DenverIntegration(APITestCase):
             self.assertEqual(result["start_hour"], hour)
             self.assertIsNone(result["chance"])
             self.assertEqual(result["level"], "insufficient_data")
-        self.client.force_authenticate(User.objects.create_user(**PROFILE))
         bounds = dict(code=CODE, west=-105, east=-104.98, north=39.75, south=39.73)
         viewport = self.client.post(API + "web/streets/viewport/", bounds, format="json")
         self.assertEqual(viewport.json()["snapshot"], snapshot)

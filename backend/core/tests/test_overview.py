@@ -123,7 +123,7 @@ class OverviewTests(TestCase):
                 weeks,
             }:
                 slots = {"0": (1 << days) - 1, "167": 2, "72": 1, "71": 2}
-                Block.objects.filter(city_id=CODE, number=100).update(slots=slots)
+                Block.objects.filter(city_id=CODE, number=100).update(slots=slots, windows=b"")
                 for day, start, count in [(0, 0, 1), (6, 23, 2), (2, 23, 25)]:
                     level = "unrated"
                     if weeks >= 4:

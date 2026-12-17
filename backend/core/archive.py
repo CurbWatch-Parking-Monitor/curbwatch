@@ -12,7 +12,7 @@ from django.db.models.functions import TruncMonth
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from . import leaderboards
+from . import leaderboards, map_delta
 from .import_errors import ImportValidationError
 from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
@@ -102,6 +102,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
             [city.pk],
         )
         moved = [row[0] for row in cursor]
+        map_delta.journal(cursor, city, where, args, moved)
         # Retiring missing tickets is safe only where the entire source was read.
         cursor.execute(
             f"""
@@ -285,6 +286,7 @@ def rebuild(city, provider, batch, moved, counts):
         city.coverage_end == end
         and city.coverage_start == start
         and city.archive_state.get("network") == batch.state["network"]
+        and "baseline" in city.atlas
         and "history" in city.summary
         and not city.archive_state.get("pending")
         and not affected(start, end, batch, moved)
@@ -294,6 +296,15 @@ def rebuild(city, provider, batch, moved, counts):
         summary["history"].update(counts)
         city.save(update_fields=["summary"])
         return summary
+    if provider is buffalo and counts["published"] != batch.state["expected_rows"]:
+        raise ImportValidationError("Buffalo archive disagrees with the source inventory")
+    if (
+        "baseline" in city.atlas
+        and city.atlas["baseline"]["network"] == batch.state.get("network")
+        and end >= city.coverage_end
+        and (end - start).days + 1 == city.weeks * 7
+    ):
+        return map_delta.update(city, provider, batch, counts, start, end)
     totals = summarize(city, provider, batch, start, end, moved)
     if provider is new_york_city:
         snapshot, report = provider.build(batch.streets, totals, start, end)
@@ -321,14 +332,16 @@ def rebuild(city, provider, batch, moved, counts):
             raise ImportValidationError("DC placement coverage below publication threshold")
     else:
         snapshot = provider.build(batch.streets, totals, start, end)
-    values, blocks = prepare(city.pk, snapshot)
+    values, blocks = prepare(city.pk, snapshot, evidence=totals)
     summary = values["summary"]
     if provider in (new_york_city, buffalo):
         summary["placement"] = report
     summary["history"] = counts | dict(
         window_total=totals.rows, window_unmapped=totals.rows - summary["tickets"]
     )
-    publish(city.pk, (values, blocks))
+    publish(
+        city.pk, (values, blocks), baseline=map_delta.baseline(totals, batch.state.get("network"))
+    )
     return summary
 
 

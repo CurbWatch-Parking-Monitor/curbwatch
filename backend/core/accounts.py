@@ -152,12 +152,22 @@ class Login(APIView):
         )
 
 
+class SessionProfile(Profile):
+    expires_at = serializers.DateTimeField(required=False)
+
+    class Meta(Profile.Meta):
+        fields = [*Profile.Meta.fields, "expires_at"]
+
+
 class Me(APIView):
     throttle_scope = "private"
 
-    @extend_schema(responses=Profile)
+    @extend_schema(responses=SessionProfile)
     def get(self, request):
-        return Response(Profile(request.user).data, headers={"Cache-Control": "no-store"})
+        profile = dict(Profile(request.user).data)
+        if not request.auth.browser:
+            profile["expires_at"] = request.auth.expires_at
+        return Response(profile, headers={"Cache-Control": "no-store"})
 
 
 class Logout(APIView):

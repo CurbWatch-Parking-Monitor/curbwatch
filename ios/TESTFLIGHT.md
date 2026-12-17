@@ -5,7 +5,16 @@ Publish a **stable GitHub Release** for a tag such as `v0.5.0` on a commit from
 A tag push alone, a prerelease, a draft, a manual workflow run and a release edit
 do not upload builds. Use a new version for each release.
 
-GitHub runs the offline and simulator tests before signing the Release archive.
+The Linux job compares the release with the last successful `ios-testflight` deployment.
+It checks the app, Xcode project, signing and build files, upload script and the city
+seeds used by the street index. Changes limited to tests, documentation, the workflow
+or unrelated backend and web files skip both Mac jobs. The run summary explains the
+decision. The next iOS build uses its own release tag, so version gaps are expected.
+
+The first release builds automatically. A failed upload leaves pending changes for the
+next release. If GitHub cannot return deployment history, retry the failed Linux job.
+
+When a build is needed, GitHub runs the offline and simulator tests before signing.
 Only the upload job uses the `ios-testflight` environment. The app version comes
 from the tag without `v`. The build number is the iOS workflow run number and
 attempt, for example `17.2` on the second attempt of run 17. Check the run summary

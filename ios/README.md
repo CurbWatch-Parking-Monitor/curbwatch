@@ -29,7 +29,7 @@ Remove and reapply the label to test the updated commit.
 
 Merging to main does not repeat the checks. The merge queue tests relevant
 changes, and **Actions → iOS → Run workflow** requests a full check on demand.
-Stable releases run simulator tests before building the signed archive.
+Stable releases with iOS changes run simulator tests before signing.
 A simulator run with no passing tests fails. The job summary reports test counts and the
 `CurbWatch.xcresult` artifact retains results and coverage for seven days.
 
@@ -51,8 +51,9 @@ Signed-in product observations use [Analytics.swift](CurbWatch/App/Analytics.swi
 
 ## TestFlight releases
 
-A published stable GitHub Release for a `vX.Y.Z` tag on main runs the iOS checks and uploads
-the signed build for internal testers. Public submission and release are manual.
+For a published stable `vX.Y.Z` release on main, Linux checks for changes since the last
+successful TestFlight upload. Only changes to iOS build inputs trigger simulator tests
+and a signed upload for internal testers. Public submission and release are manual.
 See [TestFlight setup and release steps](TESTFLIGHT.md).
 
 ## Account and map integration

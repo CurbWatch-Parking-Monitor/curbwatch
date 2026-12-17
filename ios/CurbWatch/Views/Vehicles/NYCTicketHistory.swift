@@ -9,9 +9,8 @@ struct NYCTicketHistory: View {
             } else {
                 Text("Sign in before adding a vehicle for automatic ticket monitoring.")
             }
-            Text("NYC publishes new tickets weekly. Some tickets may be missing or delayed. Check with NYC Finance before relying on a balance.")
+            Text("NYC publishes new tickets weekly. Some tickets may be missing or delayed.")
                 .font(.footnote).foregroundStyle(.secondary)
-            Link("Check with NYC Finance", destination: NYCTicketServices.lookup).observingPortal("lookup")
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

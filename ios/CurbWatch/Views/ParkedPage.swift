@@ -370,16 +370,8 @@ private struct ParkedDetails: View {
                     }
                 }
                 RemindersRow(model: model)
-                if model.parkingMap?.citywide != nil {
-                    Link("Check your address with Denver", destination: ColoradoParking.sweeping)
-                        .observingPortal("services")
-                } else if let city = model.parkingMap, city.streetsOnly {
+                if let city = model.parkingMap, city.streetsOnly {
                     Text(city.attribution).font(.caption2).foregroundStyle(.secondary)
-                } else {
-                    Text("Historical activity comes from \(model.parkingMap?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -465,7 +457,6 @@ private struct AdviceRow: View {
 
 private struct RemindersRow: View {
     let model: RiskModel
-    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
@@ -530,16 +521,9 @@ private struct RemindersRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if model.parking.remindersOn, model.parking.alerts == .denied {
-                HStack {
-                    Text("Notifications are off for CurbWatch.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Settings") {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                    }
-                    .font(.footnote.weight(.semibold))
-                }
+                Text("Allow notifications for CurbWatch in iPhone Settings.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(14)

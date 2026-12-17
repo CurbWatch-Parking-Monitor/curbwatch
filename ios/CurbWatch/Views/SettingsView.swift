@@ -10,7 +10,6 @@ struct SettingsView: View {
     let onSignOut: () -> Void
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
 
     private var transitionAnimation: Animation {
         reduceMotion ? .easeInOut(duration: 0.18) : .smooth(duration: 0.36)
@@ -103,15 +102,8 @@ struct SettingsView: View {
 
                 Section {
                     LegalLinks()
-                    Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    } label: {
-                        HStack {
-                            Label("App permissions", systemImage: "gearshape.fill")
-                            Spacer()
-                            Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-                        }
-                    }
+                    Text("Manage CurbWatch permissions in iPhone Settings.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 } header: {
                     Text("Privacy & permissions")
                 } footer: {
@@ -156,7 +148,6 @@ struct SettingsView: View {
 private struct NotificationSettingsSection: View {
     let model: RiskModel
     @Environment(\.scenePhase) private var phase
-    @Environment(\.openURL) private var openURL
     @State private var requestID: UUID?
     @State private var testFailed = false
     @State private var permissionFailed = false
@@ -172,20 +163,20 @@ private struct NotificationSettingsSection: View {
             Toggle(isOn: Binding(get: { garage.ticketAlertsEnabled }, set: setTicketAlerts)) {
                 Label("On-device ticket alerts", systemImage: "ticket.fill")
             }
-            .disabled(requestID != nil && !permissionFailed)
+            .disabled(!garage.ticketAlertsEnabled && (requestID != nil || parking.alerts == .denied))
             .task(id: requestID) {
                 guard let id = requestID else { return }
-                // If the system service stalls, leave the user a working Settings link.
+                // Show permission guidance if the system service stalls.
                 try? await Task.sleep(for: .seconds(8))
                 guard !Task.isCancelled, requestID == id else { return }
                 permissionFailed = true
             }
 
             if parking.alerts == .denied || permissionFailed {
-                Button("Allow notifications in Settings", action: openNotificationSettings)
+                Text("Allow notifications for CurbWatch in iPhone Settings.")
             } else if garage.ticketAlertsEnabled, parking.alerts == .allowed {
                 if !parking.bannersEnabled {
-                    Button("Enable banners in Settings", action: openNotificationSettings)
+                    Text("Enable banners for CurbWatch in iPhone Settings.")
                 }
                 Button(action: sendTest) {
                     Label("Preview local alert", systemImage: "paperplane")
@@ -234,10 +225,7 @@ private struct NotificationSettingsSection: View {
             model.garage.setTicketAlerts(false)
             return
         }
-        if model.parking.alerts == .denied || permissionFailed {
-            openNotificationSettings()
-            return
-        }
+        permissionFailed = false
         let id = UUID()
         requestID = id
         Task {
@@ -255,9 +243,5 @@ private struct NotificationSettingsSection: View {
             do { try await TicketAlert.sendTest() }
             catch { testFailed = true }
         }
-    }
-
-    private func openNotificationSettings() {
-        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
     }
 }

@@ -36,12 +36,10 @@ enum ColoradoParking {
     static let boulder = "us-co-boulder"
     static let springs = "us-co-colorado-springs"
     static let denver = "us-co-denver"
-    static let sweeping = URL(string: "https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules")!
 }
 
 enum MontgomeryTicketServices {
     static let code = "us-md-montgomery-county"
-    static let lookup = URL(string: "https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp")!
 }
 
 enum BuffaloTicketServices {
@@ -52,7 +50,6 @@ enum NYCTicketServices {
     static let code = "us-ny-new-york-city"
     static let types = ["PAS", "COM", "OMT", "OMS", "SRF", "APP", "MOT", "ORG", "IRP",
                         "TRC", "LMB", "OMR", "CMB", "MED", "SPO", "PSD", "OML"]
-    static let lookup = URL(string: "https://nycserv.nyc.gov/NYCServWeb/PVO_Search.jsp")!
 
     static func timestamp(_ value: String) -> String {
         let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)

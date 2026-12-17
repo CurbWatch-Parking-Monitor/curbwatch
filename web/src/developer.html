@@ -110,7 +110,6 @@
     </section>
   }
   <div class="line">
-    <a [href]="d.docs" target="_blank" rel="noreferrer">API reference ↗</a>
     <button class="blue" [disabled]="busy" (click)="refresh()">
       Refresh usage
     </button>
@@ -225,9 +224,6 @@
     <details>
       <summary>Webhooks ({{ d.hooks.length }})</summary>
       <div class="list">
-        <a [href]="d.docs + 'integrations/'" target="_blank" rel="noreferrer"
-          >Verification and signing guide ↗</a
-        >
         @for (h of d.hooks; track h.id) {
           <article class="list">
             <strong>{{ h.destination }}</strong>

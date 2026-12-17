@@ -5,6 +5,7 @@ import {
   inject,
   ViewChild,
 } from "@angular/core";
+import { Legal } from "./legal";
 import { FormsModule } from "@angular/forms";
 import { App } from "./app";
 import { appRoute } from "./routes";
@@ -20,7 +21,7 @@ type Mode = keyof typeof actions;
 
 @Component({
   selector: "cw-auth",
-  imports: [FormsModule],
+  imports: [FormsModule, Legal],
   templateUrl: "./auth.html",
   styleUrl: "./auth.css",
   changeDetection: ChangeDetectionStrategy.Default,

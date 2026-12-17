@@ -27,7 +27,6 @@ struct PlateScanPage: View {
     @State private var isReadingPhoto = false
     @State private var photoFailed = false
     @State private var picks = 0
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -105,12 +104,10 @@ struct PlateScanPage: View {
                 camera = .unavailable
             }
         // The notices are cards that grow with their text, not the camera's fixed frame, so
-        // at large text sizes nothing (Open Settings above all) is cut off.
+        // at large text sizes nothing is cut off.
         case .denied:
-            CameraNotice(symbol: "camera.fill", text: "Camera access is off for CurbWatch.") {
-                SecondaryButton(title: "Open Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }
+            CameraNotice(symbol: "camera.fill", text: "Allow camera access in iPhone Settings, choose a photo or type the plate.") {
+                EmptyView()
             }
         case .unsupported:
             CameraNotice(symbol: "camera.badge.ellipsis", text: "Live scanning isn't available on this iPhone. Choose a photo or type the plate.") {

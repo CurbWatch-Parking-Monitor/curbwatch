@@ -45,10 +45,9 @@ class GarageTests(APITestCase):
         cache.clear()
         self.client.force_authenticate(self.user)
 
-    @patch("core.providers.colorado_springs.lookup")
     @patch("core.providers.ticket_diagnostics.sentry_sdk.get_client")
     @patch("core.providers.ticket_diagnostics.sentry_sdk.is_initialized", return_value=True)
-    def test_new_colorado_plate_alerts_once_after_commit(self, initialized, client, lookup):
+    def test_new_colorado_plate_alerts_once_after_commit(self, initialized, client):
         capture = client.return_value.capture_event
         data = DATA | {"state": "CO"}
         with self.captureOnCommitCallbacks(execute=True):
@@ -68,7 +67,6 @@ class GarageTests(APITestCase):
                 self.client.post(URL, data | {"plate": "OTHER"}, format="json").status_code, 400
             )
         capture.assert_called_once()
-        lookup.assert_not_called()
         self.assertFalse(Notification.objects.exists())
 
     @patch("core.providers.ticket_diagnostics.sentry_sdk.is_initialized", return_value=False)

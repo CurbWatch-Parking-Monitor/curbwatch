@@ -218,13 +218,6 @@
                     </button>
                   }
                 }
-                <p class="fine">
-                  {{ city.data.attribution }}
-                  @if (!city.streetsOnly) { · {{ city.data.coverageStart }} – {{ city.data.coverageEnd }}. }
-                  @if (!city.citywide && !city.streetsOnly) {
-                    Past block activity does not predict an individual ticket. Check posted signs.
-                  }
-                </p>
               }
             </div>
           } @else {
@@ -660,8 +653,6 @@
         <h2>Street sweeping</h2>
         <p>{{ b.sweeping ? "Area schedule · " + b.sweeping : "No area schedule published here." }}</p>
         <p class="fine">Check signs for your side of the street. Denver publishes ticket counts citywide only.</p>
-        <a href="https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules" target="_blank" rel="noreferrer"
-           (click)="store.events.record('portal_opened',{purpose:'services'})">Check your address with Denver</a>
       </div>
     </ng-template>
     <ng-template #facts let-b>

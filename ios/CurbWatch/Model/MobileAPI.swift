@@ -10,8 +10,6 @@ private final class MobileRedirectPolicy: NSObject, URLSessionTaskDelegate, Send
 
 struct MobileAPI: Sendable {
     static let base = URL(string: "https://api.curbwatch.io/api/v1/")!
-    static let privacyURL = URL(string: "/privacy/", relativeTo: base)!.absoluteURL
-    static let termsURL = URL(string: "/terms/", relativeTo: base)!.absoluteURL
     static let shared = MobileAPI()
     private let session: URLSession
 
@@ -121,9 +119,6 @@ struct MobileAPI: Sendable {
     }
 }
 
-/// Never include a saved plate or VIN in an external URL.
 enum DCTicketServices {
     static let code = "us-dc-washington"
-    static let lookup = URL(string: "https://prodpci.etimspayments.com/pbw/include/dc_parking/input.jsp?ticketType=P")!
-    static let alerts = URL(string: "https://dmv.dc.gov/service/registration-ticket-alert-service-tas")!
 }

@@ -28,6 +28,8 @@ def document(ref, page):
         text = text.replace("<code>", "`").replace("</code>", "`")
         def link(match):
             url = urljoin(f"https://curbwatch.io/{page}/", match[1]).replace("/privacy/index.html", "/privacy/")
+            if not url.startswith("https://curbwatch.io/privacy/"):
+                return match[2]
             return f"[{match[2]}]({url})"
         text = html.unescape(re.sub(r'<a href="([^"]+)">([^<]+)</a>', link, text))
         if "<" in text:

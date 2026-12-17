@@ -65,8 +65,6 @@ import Testing
         #expect(ticket.details.balance_cents == nil)
         #expect(ticket.details.fine_cents == 0)
         #expect(ticket.details.status == "HEARING")
-        #expect(NYCTicketServices.lookup.host == "nycserv.nyc.gov")
-        #expect(NYCTicketServices.lookup.query == nil)
     }
 
     @MainActor @Test func enrollmentIncludesRegistrationType() throws {

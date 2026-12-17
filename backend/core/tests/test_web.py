@@ -201,8 +201,7 @@ class BrowserTests(APITestCase):
         self.assertFalse(Vehicle.objects.exists())
         check.assert_not_called()
 
-    @patch("core.providers.colorado_springs.lookup", return_value="review_required")
-    def test_springs_check_needs_browser_consent_csrf_and_a_saved_vehicle(self, lookup):
+    def test_no_court_lookup_for_saved_vehicles(self):
         self.write("auth/signup/", PROFILE)
         publish(CODE, prepare(CODE, fixture()))
         vehicle = Vehicle.objects.create(
@@ -210,14 +209,10 @@ class BrowserTests(APITestCase):
         )
         path = f"vehicles/{vehicle.pk}/colorado-springs/"
         body = {"confirmed": True}
-        self.assertEqual(self.client.post(WEB + path, body, format="json").status_code, 403)
-        self.assertEqual(self.write(path, {"confirmed": False}).status_code, 400)
-        lookup.assert_not_called()
-        self.assertEqual(self.write(path, body).json(), {"result": "review_required"})
-        lookup.assert_called_once_with("TEST")
-        vehicle.delete()
+        native = APIClient()
+        native.force_authenticate(vehicle.user)
         self.assertEqual(self.write(path, body).status_code, 404)
-        lookup.assert_called_once()
+        self.assertEqual(native.post(API + path, body, format="json").status_code, 404)
 
     @override_settings(WEB_PUSH_PUBLIC_KEY="example", WEB_PUSH_PRIVATE_KEY="example")
     @patch("core.webpush.send", return_value=True)

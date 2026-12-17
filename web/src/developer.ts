@@ -20,7 +20,6 @@ type Access = {
   };
   scopes: string[];
   events: string[];
-  docs: string;
   mcp: string;
   hooks: {
     id: string;

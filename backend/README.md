@@ -175,7 +175,7 @@ After migration `0020_admin_run_requests`, use the **Run** column or open a reco
 | Cities | **Check all plates** checks enrolled vehicles on active accounts in this city. The confirmation shows eligible monitor count before grouping matching lookups. | Change city and Change monitored vehicle |
 | Monitored vehicles | **Check plate** checks one saved enrollment in its city. Search by plate or account email to find the record. | Change monitored vehicle |
 
-**Run full import** uses the available source for that city. Boulder and Colorado Springs reload bundled streets. Denver refreshes its map and citywide totals. These three sources contain no individual public violations. For issuers without a public archive importer or cities without recurring lookups, the action explains the limitation before any work is queued. One-time court searches still require driver consent.
+**Run full import** uses the available source for that city. Boulder and Colorado Springs reload bundled streets. Denver refreshes its map and citywide totals. These three sources contain no individual public violations. For issuers without a public archive importer or cities without recurring lookups, the action explains the limitation before any work is queued.
 
 **Public violations** lists saved municipal records. An empty archive can coexist with seeded maps. Refresh the list to see newly committed batches while the full import continues.
 
@@ -391,10 +391,6 @@ Normal setup imports `us-co-boulder` and `us-co-colorado-springs`. The [v4 maps]
 
 The [generator](seeds/colorado.py) clips named local and secondary roads with numeric addresses to the incorporated city limits in 2026 Census TIGER/Line. It uses the Census TLID for a stable block key. To reproduce the seeds, download the three ZIP archives named in the script and run `uv run backend/seeds/colorado.py /path/to/zips` from the repository root. The coverage dates represent the map release. The address ranges describe the source edges and may extend beyond a clipped segment.
 
-Colorado Springs [Municipal Court](https://coloradosprings.gov/municipal-court/page/payments-and-parking-tickets) uses [nCourt](https://www.ncourt.com/x-press/x-onlinepayments.aspx?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD). Older clients can request a one-time search for an account vehicle. The adapter uses the public HTTP form directly, selects License Plate and submits only the saved plate with the court’s form fields. The search omits the registration state. Only a verified empty response is conclusive about payable records at query time. All other results need court review. No cases or balances enter ticket history. Recent tickets may take five days to appear.
-
-[Boulder street tickets](https://boulder.aimsparking.com/tickets/?cmd=search) require both ticket and plate numbers. The [five downtown city garages](https://bouldercolorado.gov/services/city-parking-garages) use [Metropolis](https://payments.metropolis.io/), which accepts a plate and state. Drivers enter those details directly. [Metropolis terms](https://www.metropolis.io/terms) prohibit automated tools.
-
 ## Denver, Colorado
 
 Normal setup installs `us-co-denver` from `seeds/denver.json.gz`. The map uses Mountain time. Each constructed, addressed Denver street segment uses its municipal `MASTERID` for a stable key. The [city sources](../THIRD_PARTY_NOTICES.md) supply night sweeping indicators and area schedules joined by `SSSID`. A missing schedule gives no assurance about parking. Check posted signs and [Denver’s address lookup](https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules) for side-specific restrictions.
@@ -469,7 +465,7 @@ docker compose exec imports python manage.py sync_city us-dc-washington
 
 To update the bundled file for a future build, run `docker compose exec imports python manage.py audit_dc --write-seed /tmp/washington-dc.json.gz`, review the audit, then copy it with `docker compose cp imports:/tmp/washington-dc.json.gz backend/seeds/washington-dc.json.gz`. Existing installations keep their own refreshed data.
 
-Check `GET /api/v1/cities/` for `us-dc-washington`, the actual coverage dates and the `ticket_checks` capability. See [Private ticket checks](#private-ticket-checks) for the DC worker requirements. Test `POST /api/v1/streets/nearby/` with `{"latitude":38.898,"longitude":-77.026}`. Nearby uses distance to streets, so results can include DC blocks across a jurisdiction boundary. The map includes 52 weeks through the last accepted month in Eastern time. Official DMV lookup and alert-enrollment links remain available.
+Check `GET /api/v1/cities/` for `us-dc-washington`, the actual coverage dates and the `ticket_checks` capability. See [Private ticket checks](#private-ticket-checks) for the DC worker requirements. Test `POST /api/v1/streets/nearby/` with `{"latitude":38.898,"longitude":-77.026}`. Nearby uses distance to streets, so results can include DC blocks across a jurisdiction boundary. The map includes 52 weeks through the last accepted month in Eastern time.
 
 DC validates the membership, content, counts and local issue dates of each selected monthly table. The imports container caches compressed layers under `~/.cache/curbwatch-dc` (override with `DC_CACHE_DIR`). Street data expires after one day. Recreating the container clears its local cache and leaves the archive intact.
 
@@ -544,11 +540,8 @@ Get the driver's permission before testing. Reproduce the relevant layout with f
 in a regression test. Keep the original response and real identifiers out of code and Sentry.
 
 Colorado uses the same staff permissions and review filter. After a new Colorado plate registration
-commits, `CO_PLATE_ADDED` reports the addition once across all city monitors. Saving a plate does
-not query the Colorado court. Older clients support one authorized Colorado Springs search for any state.
-An inconclusive response generates `COSPRINGS_LOOKUP_REVIEW` at most once per hour.
-Neither signal establishes a ticket. Both use fixed warning events with no vehicle or account
-details. The filter retains the latest local reference for each signal for up to 24 hours.
+commits, `CO_PLATE_ADDED` reports the addition once across all city monitors. The warning contains no
+vehicle or account details. The filter retains the latest local reference for up to 24 hours.
 Ask the driver for permission before testing with a real plate.
 
 For recurring parsers, the shared cache limits each problem to one event per hour per environment, city, parser version

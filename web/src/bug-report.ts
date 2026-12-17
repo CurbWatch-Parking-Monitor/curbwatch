@@ -19,7 +19,7 @@ import { Store } from "./store";
     } @else if (!reporter) {
       <p>
         Bug reporting is unavailable. Email
-        <a href="mailto:hello@curbwatch.io">hello&#64;curbwatch.io</a>
+        hello&#64;curbwatch.io
         to report the issue.
       </p>
     } @else if (sent) {
@@ -60,7 +60,7 @@ import { Store } from "./store";
         } @else if (failed) {
           <p role="alert" class="error">
             Couldn’t send your report. Try again or email
-            <a href="mailto:hello@curbwatch.io">hello&#64;curbwatch.io</a>.
+            hello&#64;curbwatch.io.
           </p>
         }
         <button class="primary" [disabled]="!canSend">

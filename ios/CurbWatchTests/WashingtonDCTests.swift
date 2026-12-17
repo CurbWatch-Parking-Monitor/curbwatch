@@ -24,13 +24,6 @@ import Testing
         #expect(map.blocks[1].masks[126] == 0)
     }
 
-    @Test func externalServicesUseFixedDestinations() {
-        #expect(DCTicketServices.lookup.host == "prodpci.etimspayments.com")
-        #expect(DCTicketServices.lookup.query == "ticketType=P")
-        #expect(DCTicketServices.alerts.host == "dmv.dc.gov")
-        #expect(DCTicketServices.alerts.query == nil)
-    }
-
     @MainActor @Test func hiddenStreetIsClearedWithoutChangingSection() {
         let panel = PanelModel()
         panel.showSection(.vehicles)

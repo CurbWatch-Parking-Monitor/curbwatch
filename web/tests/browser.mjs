@@ -186,6 +186,26 @@ const server = createServer(async (req, res) => {
     if(["bethesda-context","syracuse-context","region"].includes(id))return res.end(await readFile("../backend/map_context/"+id+".json"));
     res.writeHead(404);return res.end()
   }
+  if (path === "/api/v1/web/legal/") {
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify({
+      privacy: [
+        { kind: "h2", text: "Vehicles and tickets" },
+        { kind: "p", text: "Your monitoring history stays in your account." },
+        { kind: "li", text: "Contact hello@curbwatch.io for help." },
+      ],
+      terms: [{ kind: "h2", text: "Ticket checks and vehicle monitoring" }],
+    }));
+  }
+  if(path.startsWith("/api/v1/web/maps/")){
+    if(!signedIn){res.writeHead(401);return res.end()}
+    res.setHeader("Content-Type","application/json");
+    if(path.endsWith("/catalog/"))return res.end(JSON.stringify(catalog));
+    const id=path.split("/").at(-2);
+    if(files.has(id))return res.end(files.get(id));
+    if(["bethesda-context","syracuse-context","region"].includes(id))return res.end(await readFile("../backend/map_context/"+id+".json"));
+    res.writeHead(404);return res.end()
+  }
   if (path === "/api/v1/web/bootstrap/") {
     res.setHeader("Content-Type", "application/json");
     return res.end(
@@ -720,6 +740,19 @@ try {
   await page.goto(url + "/#vehicles");
   await locked();
   await shot("login");
+  const readPolicy = async (name, heading) => {
+    const from = page.url();
+    await click(name);
+    const reader = page.getByRole("dialog", { name, exact: true });
+    await reader.getByRole("heading", { name: heading }).waitFor();
+    assert.equal(await reader.locator("a").count(), 0);
+    await shot(name === "Privacy Policy" ? "privacy" : "terms");
+    await reader.getByRole("button", { name: "Done" }).click();
+    await reader.waitFor({ state: "hidden" });
+    assert.equal(page.url(), from);
+    assert.equal(ctx.pages().length, 1);
+  };
+  await readPolicy("Privacy Policy", "Vehicles and tickets");
   await click("Forgot password?");
   await click("I already have a code");
   await page.getByLabel("8-digit code").waitFor();
@@ -850,6 +883,7 @@ try {
         (await chart.locator("i").nth(10).boundingBox()).height,
     );
   }
+  assert.doesNotMatch(await page.locator(".sheet").innerText(), /Past block activity/);
   await shot("chart");
   await page.locator("button.more").click();
   await button("Sunday 8 AM").waitFor();
@@ -984,29 +1018,16 @@ try {
   assert.doesNotMatch(await settings.innerText(),
     /Data & privacy|Notifications|Nearby streets sends|OpenFreeMap|Add to Home Screen|Colorado parking tickets/);
   await settings.getByRole("button", { name: /Use Nearby streets|Stop sharing location/ }).waitFor();
-  await ctx.route(/\/(privacy|terms)\/$/, async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/privacy/" || path === "/terms/")
-      return route.fulfill({ path: "../landing" + path + "index.html", contentType: "text/html" });
-    return route.fulfill({ body: "" });
-  });
-  for (const [name, path] of [["Privacy Policy", "privacy"], ["Terms of Service", "terms"]]) {
-    const tab = page.waitForEvent("popup");
-    await settings.getByRole("link", { name }).click();
-    const opened = await tab;
-    await opened.waitForURL(url + "/" + path + "/");
-    await opened.locator("h1").waitFor();
-    assert.equal(await opened.evaluate(() => window.opener), null);
-    await opened.close();
-    assert.equal(page.url(), url + "/#settings/home");
-  }
+  await readPolicy("Terms and Conditions", "Ticket checks and vehicle monitoring");
+  assert.equal(await settings.locator("a").count(), 0);
   await shot("legal-links");
   if (!process.env.PWA_URL) {
     await page
       .locator("dialog")
       .getByRole("button", { name: "Report a bug" })
       .click();
-    await page.locator('dialog a[href="mailto:hello@curbwatch.io"]').waitFor();
+    await settings.getByText(/Bug reporting is unavailable/).waitFor();
+    assert.equal(await settings.locator("a").count(), 0);
     assert.equal(await button("Send report").count(), 0);
     await click("Back to settings");
   }
@@ -1086,8 +1107,7 @@ try {
         assert.equal(await page.locator("vite-error-overlay, webpack-dev-server-client-overlay").count(), 0);
         await page.getByRole("heading", { name: "Street sweeping" }).waitFor();
         assert.equal(await page.locator("cw-hourly-chart, .dial").count(), 0);
-        const address = page.getByRole("link", { name: "Check your address with Denver" });
-        assert.equal(await address.getAttribute("href"), "https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules");
+        assert.equal(await page.locator(".sweep a").count(), 0);
         await shot("denver");
         await click("Citywide tickets");
         await page.getByRole("heading", { name: /tickets citywide/ }).waitFor();
@@ -1116,6 +1136,7 @@ try {
         assert.equal(await countyForm.getByLabel("Vehicle").locator("option:checked").innerText(), "VA DEMO123");
         assert.match(await countyForm.getByLabel("Ticket location").locator("option:checked").innerText(), /Montgomery County/);
         await countyForm.getByText("50 of 51 saved tickets").waitFor();
+        assert.equal(await countyForm.locator("a").count(), 0);
         await shot("county-history");
         await click("Load more tickets");
         await countyForm.getByText(/Couldn’t verify the ticket history/).waitFor();

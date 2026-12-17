@@ -1,25 +1,4 @@
 import SwiftUI
-import UIKit
-
-extension View {
-    func observingPortal(_ purpose: String) -> some View {
-        environment(\.openURL, OpenURLAction { _ in
-            Analytics.shared.record("portal_opened", ["purpose": purpose])
-            return .systemAction
-        })
-    }
-}
-
-struct DCTicketLinks: View {
-    var body: some View {
-        Link(destination: DCTicketServices.lookup) {
-            Label("Look up DC parking tickets", systemImage: "arrow.up.right.square")
-        }.observingPortal("lookup")
-        Link(destination: DCTicketServices.alerts) {
-            Label("Sign up for DC ticket alerts", systemImage: "bell")
-        }.observingPortal("services")
-    }
-}
 
 /// The overview combines balances across the garage. Each row opens one vehicle's history.
 struct VehiclesPage: View {
@@ -42,9 +21,8 @@ struct VehiclesPage: View {
                 VStack(alignment: .leading, spacing: 18) {
                     CitySubscriptions(code: MontgomeryTicketServices.code, name: "Montgomery County")
                         .id(AccountSession.shared.user?.id)
-                    Text("New tickets can take up to seven days to appear. Verify balances with the county.")
+                    Text("New tickets can take up to seven days to appear.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Link("Check with Montgomery County", destination: MontgomeryTicketServices.lookup).observingPortal("lookup")
                     Button("View Syracuse vehicles") { showingSyracuse = true }
                 }
             }
@@ -82,9 +60,8 @@ struct VehiclesPage: View {
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
-                    DCTicketLinks()
-                        .font(.body.weight(.semibold))
-                    Message("Add a vehicle while signed in to start automatic ticket checks. You can also look up tickets or sign up for alerts on the DC DMV site.")
+                    CitySubscriptions(code: DCTicketServices.code, name: "DC")
+                        .id(AccountSession.shared.user?.id)
                     Button("View Syracuse vehicles") { showingSyracuse = true }
                 }
             }

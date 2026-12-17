@@ -38,6 +38,8 @@ def health(request):
 
 
 api = [
+    path("legal/", site.legal_documents),
+    path("web/legal/", site.legal_documents),
     path("analytics/events/", analytics.Events.as_view()),
     path("web/analytics/events/", analytics.WebEvents.as_view()),
     path("friends/", include(friends.routes(friends.Friends))),
@@ -70,7 +72,6 @@ api = [
     path("garage-cars/<uuid:pk>/", private.GarageDetail.as_view()),
     path("vehicles/garage/", private.GarageMonitoring.as_view()),
     path("vehicles/garage/<uuid:pk>/", private.GarageRegistrationDetail.as_view()),
-    path("vehicles/<uuid:pk>/colorado-springs/", private.ColoradoSpringsLookup.as_view()),
     path("vehicles/<uuid:pk>/", private.VehicleDetail.as_view()),
     path("tickets/", private.Tickets.as_view()),
     path("notifications/", private.Notifications.as_view()),

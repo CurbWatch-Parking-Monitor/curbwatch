@@ -1471,11 +1471,20 @@ try {
   );
   assert.equal(await alerts.isChecked(), false);
   await shot("detail");
-  await alerts.check();
-  await page
-    .locator("cw-vehicle-notifications input:enabled:checked")
-    .waitFor();
-  assert.equal(registration.notifications_enabled, true);
+  async function saveAlerts(enabled) {
+    // The checkbox changes before Angular disables it for the pending save.
+    const saved = page.waitForResponse(
+      r => r.url().endsWith("/vehicles/" + registration.id + "/") &&
+        r.request().method() === "PATCH",
+    );
+    await alerts.setChecked(enabled);
+    assert.equal((await saved).status(), 200);
+    await page.locator(
+      "cw-vehicle-notifications input:enabled" + (enabled ? ":checked" : ":not(:checked)"),
+    ).waitFor();
+    assert.equal(registration.notifications_enabled, enabled);
+  }
+  await saveAlerts(true);
   await page.getByLabel("Vehicle name (optional)").fill("Test car");
   assert.ok(await page.getByLabel("Registration state").isDisabled());
   await click("Save");
@@ -1488,11 +1497,7 @@ try {
     .waitFor();
   assert.equal(await alerts.isChecked(), true);
   rejectChange = false;
-  await alerts.uncheck();
-  await page
-    .locator("cw-vehicle-notifications input:enabled:not(:checked)")
-    .waitFor();
-  assert.equal(registration.notifications_enabled, false);
+  await saveAlerts(false);
   await click("Back");
   await page.locator(".cardrow").first().click();
   assert.equal(await alerts.isChecked(), false);
@@ -1520,10 +1525,7 @@ try {
   await click("Back to settings");
   await button("Stop monitoring NY TEST482").waitFor();
   assert.equal(await alerts.isChecked(), false);
-  await alerts.check();
-  await page
-    .locator("cw-vehicle-notifications input:enabled:checked")
-    .waitFor();
+  await saveAlerts(true);
   await click("Close settings");
   await page.locator(".cardrow").first().click();
   assert.equal(await alerts.isChecked(), true);

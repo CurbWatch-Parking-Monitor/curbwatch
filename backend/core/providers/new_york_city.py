@@ -7,6 +7,7 @@ from functools import lru_cache
 from itertools import product
 from zoneinfo import ZoneInfo
 
+from ..import_errors import ImportValidationError
 from . import nyc_source as source
 from .rollups import Activity
 
@@ -124,7 +125,7 @@ def geometry(wkt):
         for pair in path.split(","):
             x, y = map(float, pair.split())
             if not (-74.3 < x < -73.6 and 40.4 < y < 41):
-                raise ValueError("NYC centerline outside city bounds")
+                raise ImportValidationError("NYC centerline outside city bounds")
             points.extend((round(x, 6), round(y, 6)))
         if len(points) >= 4:
             lines.append(points)
@@ -244,7 +245,7 @@ class StreetIndex:
 def identify(record):
     ticket, issued, *_ = record
     if not ticket.isdigit() or int(ticket) == 0:
-        raise ValueError("Missing NYC summons")
+        raise ImportValidationError("Missing NYC summons")
     return ticket, date.fromisoformat(issued[:10]) if issued else None, None
 
 
@@ -261,11 +262,11 @@ def summarize(streets, features, start, end, review=None, *, check_duplicates=Fa
         if check_duplicates:
             number = int(identify(record)[0])
             if number in seen:
-                raise ValueError("Duplicate NYC parking summons in release")
+                raise ImportValidationError("Duplicate NYC parking summons in release")
             seen.add(number)
         day = date.fromisoformat(issued[:10])
         if not start <= day <= end:
-            raise ValueError("NYC issue outside requested window")
+            raise ImportValidationError("NYC issue outside requested window")
         result.rows += 1
         boro = COUNTY.get(county.upper())
         if not boro:
@@ -290,7 +291,7 @@ def summarize(streets, features, start, end, review=None, *, check_duplicates=Fa
 
 def build(streets, features, start, end, review=None):
     if (end - start).days != 363:
-        raise ValueError("Expected 52 complete weeks")
+        raise ImportValidationError("Expected 52 complete weeks")
     totals = (
         features
         if isinstance(features, Activity)
@@ -333,7 +334,7 @@ def build(streets, features, start, end, review=None):
 
 def validate_release(report):
     if report["eligible"] < 1_000_000 or report["mapped"] < 0.6 * report["eligible"]:
-        raise ValueError("Insufficient NYC parking coverage")
+        raise ImportValidationError("Insufficient NYC parking coverage")
     for name, metrics in report["boroughs"].items():
         if metrics["days"] != 364 or metrics["placed"] < metrics["total"] * 0.5:
             raise ValueError(f"Insufficient coverage for {name}")
@@ -350,6 +351,6 @@ def stage(previous=None):
     snapshot, report = build(streets, (row for dataset in issues for row in dataset), start, end)
     validate_release(report)
     if source.versions(list(versions)) != versions:
-        raise ValueError("NYC data changed during map build")
+        raise ImportValidationError("NYC data changed during map build")
     report.update(rows=sum(counts[1:]), blocks=len(streets.blocks), coverage_end=end.isoformat())
     return snapshot, report

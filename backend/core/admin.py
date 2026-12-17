@@ -266,7 +266,14 @@ class RecordAdmin(admin.ModelAdmin):
 @admin.register(City)
 class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
     related_records = ((Block, "city__code__exact"), (PublicViolation, "city__code__exact"))
-    list_display = ("code", "coverage_end", "last_success", "next_check", "failures")
+    list_display = (
+        "code",
+        "coverage_end",
+        "last_success",
+        "next_check",
+        "failures",
+        "import_status",
+    )
     form = CityForm
     fixed_on_change = ("code",)
     readonly_fields = (
@@ -279,6 +286,7 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
         "summary",
         "last_success",
         "failures",
+        "import_status",
     )
 
     def has_add_permission(self, request):

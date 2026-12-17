@@ -10,6 +10,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from ..import_errors import ImportValidationError
+
 FIRST = date(2007, 1, 1)
 ZONE = ZoneInfo("America/New_York")
 DAY = timedelta(days=1)
@@ -52,7 +54,7 @@ def revisions():
         with request(f"api/views/{dataset}.json") as response:
             version = json.load(read(response))["rowsUpdatedAt"]
         if type(version) is not int or version < 1:
-            raise ValueError("Missing Buffalo release version")
+            raise ImportValidationError("Missing Buffalo release version")
         result[dataset] = version
     return result
 
@@ -69,14 +71,14 @@ def roads():
     count = road_count()
     rows = query(ROADS, **{"$select": STREET_FIELDS, "$limit": count})
     if not count or len(rows) != count or road_count() != count:
-        raise ValueError("Incomplete Buffalo roads export")
+        raise ImportValidationError("Incomplete Buffalo roads export")
     return rows
 
 
 def issue_date(value):
     issued = datetime.fromisoformat(value)
     if issued.tzinfo or issued.time() != datetime.min.time():
-        raise ValueError("Unexpected Buffalo summons date")
+        raise ImportValidationError("Unexpected Buffalo summons date")
     return issued.date()
 
 
@@ -92,7 +94,7 @@ def inventory(first, end):
     )
     days = {issue_date(r["summdt"]): (int(r["n"]), int(r["lat"]), int(r["lon"])) for r in rows}
     if len(days) != len(rows) or any(not first <= day <= end for day in days):
-        raise ValueError("Invalid Buffalo daily inventory")
+        raise ImportValidationError("Invalid Buffalo daily inventory")
     return days
 
 
@@ -102,11 +104,11 @@ def coverage(end, days):
     for offset in range(364):
         day = end - offset * DAY
         if day not in days or days[day][0] <= 0:
-            raise ValueError("Missing Buffalo issuance day")
+            raise ImportValidationError("Missing Buffalo issuance day")
     usable = next((i for i in range(364) if not min(days[end - i * DAY][1:])), 364)
     weeks = usable // 7
     if weeks < 4:
-        raise ValueError("Insufficient continuous Buffalo map coverage")
+        raise ImportValidationError("Insufficient continuous Buffalo map coverage")
     return end - (weeks * 7 - 1) * DAY
 
 
@@ -118,20 +120,20 @@ def tickets(first, end, days, versions):
     with request(f"resource/{SUMMONSES}.csv", **params) as response:
         rows = csv.DictReader(io.TextIOWrapper(read(response), encoding="utf-8-sig", newline=""))
         if rows.fieldnames != FIELDS.split(","):
-            raise ValueError("Unexpected Buffalo summons columns")
+            raise ImportValidationError("Unexpected Buffalo summons columns")
         for row in rows:
             if None in row or None in row.values():
-                raise ValueError("Incomplete Buffalo summons")
+                raise ImportValidationError("Incomplete Buffalo summons")
             number = row["summno"].strip()
             if not number or number in seen:
-                raise ValueError("Missing or duplicate Buffalo summons number")
+                raise ImportValidationError("Missing or duplicate Buffalo summons number")
             seen.add(number)
             day = issue_date(row["summdt"])
             if day not in expected:
-                raise ValueError("Buffalo summons outside requested range")
+                raise ImportValidationError("Buffalo summons outside requested range")
             counts[day] += 1
             yield {"attributes": row}
     if counts != expected or inventory(first, end) != {d: days[d] for d in expected}:
-        raise ValueError("Incomplete Buffalo summons export")
+        raise ImportValidationError("Incomplete Buffalo summons export")
     if revisions() != versions:
-        raise ValueError("Buffalo source changed during download")
+        raise ImportValidationError("Buffalo source changed during download")

@@ -90,7 +90,12 @@ class Rollups(SimpleTestCase):
                 "query",
                 return_value=[{"issue_date": early, "n": 1}, {"n": 1}],
             ),
-            patch.object(nyc_source, "count", return_value=2),
+            patch.object(
+                nyc_source,
+                "view",
+                return_value={"columns": [{"cachedContents": {"count": "2", "null": "1"}}]},
+            ),
+            patch.object(nyc_source, "count", side_effect=AssertionError("redundant count")),
             patch.object(nyc_source, "extract") as download,
             patch.object(
                 nyc_source,
@@ -105,6 +110,36 @@ class Rollups(SimpleTestCase):
             )
             self.assertIn("IS NULL", download.call_args.args[2])
             self.assertEqual([nyc.identify(r)[1] for r in rows], [date(2012, 1, 1), None])
+
+    def test_full_inventory_validates_total_before_excluding_future_rows(self):
+        with (
+            patch.object(
+                nyc_source, "query", return_value=[{"n": 1}, {"issue_date": "2027-01-01", "n": 10}]
+            ) as query,
+            patch.object(nyc_source, "view", return_value={"columns": []}),
+            patch.object(nyc_source, "count", return_value=11) as count,
+        ):
+            self.assertEqual(nyc_source.inventory("a", nyc_source.FIRST_MONTH, END), {"": 1})
+            self.assertNotIn("$where", query.call_args.kwargs)
+            count.return_value = 12
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                nyc_source.inventory("a", nyc_source.FIRST_MONTH, END)
+
+    def test_dc_slices_require_stable_contents_and_complete_dates(self):
+        first = [ticket(1, MONTH), ticket(2, MONTH + DAY)]
+        with (
+            patch.object(dc_source, "membership", return_value=[1, 2]),
+            patch.object(dc_source, "request", return_value={"count": 2}),
+            patch.object(
+                dc_source, "records", side_effect=[first, first, first, first[::-1], first]
+            ) as records,
+        ):
+            self.assertEqual(list(dc_source.ticket_days("layer", MONTH, MONTH + DAY)), first)
+            self.assertIn("2026-10-03 00:00:00", records.call_args.kwargs["where"])
+            with self.assertRaisesRegex(ValueError, "contents"):
+                list(dc_source.ticket_days("layer", MONTH, MONTH + DAY))
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                list(dc_source.ticket_days("layer", MONTH, MONTH + 2 * DAY))
 
     def test_nyc_rejects_wrong_dates_even_when_total_matches(self):
         path = Mock()
@@ -281,6 +316,35 @@ class SyracuseIncremental(TestCase):
 
 
 class DCIncremental(TestCase):
+    @patch("core.public_imports.BATCH_ROWS", 20)
+    def test_dc_partial_month_retries_without_retiring_other_dates(self):
+        publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+
+        def fetch(url, first, last):
+            return [
+                ticket(day % 4 + 1, MONTH.replace(day=day), TICKET_NUMBER=str(day))
+                for day in range(first.day, last.day + 1)
+            ]
+
+        with (
+            patch.object(dc_source, "months", return_value={MONTH: ("layer", 31)}),
+            patch.object(dc_source, "ticket_days", side_effect=fetch) as read,
+            patch.object(dc, "fetch_streets", side_effect=streets),
+        ):
+            self.assertTrue(synchronize(dc.CODE, claim=claim, full=True)["pending"])
+            self.assertEqual(PublicViolation.objects.count(), 3)
+            self.assertNotIn(str(MONTH), City.objects.get().archive_state["months"])
+            with (
+                patch.object(dc_source, "ticket_days", side_effect=TimeoutError),
+                self.assertRaises(TimeoutError),
+            ):
+                synchronize(dc.CODE, full=True)
+            self.assertEqual(synchronize(dc.CODE, full=True)["history"]["published"], 31)
+            self.assertEqual(read.call_args_list[1].args[1], MONTH + 3 * DAY)
+            self.assertEqual(City.objects.get().archive_state["months"][str(MONTH)], ["layer", 31])
+
     def test_changed_month_only_and_archive_survives_window_advance(self):
         publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
         old = date(2025, 10, 1)
@@ -389,13 +453,33 @@ class NYCIncremental(TestCase):
         self.assertEqual(synchronize(nyc.CODE)["history"]["published"], 365)
         self.assertEqual({c.args[2] for c in self.read.call_args_list}, {date(2013, 7, 1)})
 
+    def test_fiscal_inventories_checkpoint_and_full_replay_revisits_unchanged_dates(self):
+        self.versions.update({"a": 1, "b": 1})
+        self.counts.update({"a": {}, "b": {}})
+        synchronize(nyc.CODE)
+        self.inventory.reset_mock()
+        self.read.reset_mock()
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        self.assertTrue(synchronize(nyc.CODE, claim=claim, full=True)["pending"])
+        self.assertEqual(self.inventory.call_count, 1)
+        self.read.assert_not_called()
+        self.assertEqual(synchronize(nyc.CODE, full=True)["tickets"], 364)
+        self.assertEqual(self.inventory.call_count, 4)
+        self.assertEqual(self.read.call_args_list[0].args[2], START)
+        self.assertLessEqual(
+            max((c.args[3] - c.args[2]).days for c in self.read.call_args_list), 11
+        )
+        self.assertNotIn("nyc_inventory", City.objects.get().archive_state)
+
     def test_resume_and_late_fiscal_posting(self):
         claim = str(uuid.uuid4())
         City.objects.update(lease=claim)
         seed = City.objects.get().revision
         self.assertTrue(synchronize(nyc.CODE, claim=claim)["pending"])
         self.assertEqual(City.objects.get().revision, seed)
-        self.assertEqual(ActivitySlice.objects.count(), 1)
+        # No partial month is published or cached as a complete activity slice.
+        self.assertEqual(ActivitySlice.objects.count(), 0)
         self.assertIsNone(City.objects.get().last_success)
         count = PublicViolation.objects.count()
         self.assertGreater(count, 0)

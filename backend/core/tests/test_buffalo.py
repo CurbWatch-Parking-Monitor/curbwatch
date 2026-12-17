@@ -238,6 +238,27 @@ class BuffaloIntegration(APITestCase):
             self.assertEqual(self.rows.call_count, 4)
             self.assertEqual(PublicViolation.objects.count(), 365)
 
+    @patch("core.public_imports.BATCH_ROWS", 60)
+    def test_recent_batches_retry_at_first_unfinished_day(self):
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim, admin_requested_at=timezone.now())
+        seed = City.objects.get().revision
+        self.assertTrue(synchronize(city.CODE, claim=claim, full=True)["pending"])
+        saved = City.objects.get()
+        self.assertEqual(PublicViolation.objects.count(), 60)
+        self.assertEqual(saved.revision, seed)
+        self.assertIsNotNone(saved.admin_requested_at)
+        with (
+            patch.object(source, "tickets", side_effect=TimeoutError),
+            self.assertRaises(TimeoutError),
+        ):
+            synchronize(city.CODE, full=True)
+        self.assertEqual(City.objects.get().archive_state, saved.archive_state)
+        self.assertEqual(synchronize(city.CODE, full=True)["history"]["published"], 364)
+        self.assertEqual(self.rows.call_args_list[1].args[0], FIRST + 60 * source.DAY)
+        self.assertIsNone(City.objects.get().admin_requested_at)
+        self.assertNotIn("buffalo_next", City.objects.get().archive_state)
+
     def test_repeated_summons_across_years_cannot_publish(self):
         early = date(2024, 12, 1)
         self.inventory.return_value = DAYS | {early: (1, 1, 1)}

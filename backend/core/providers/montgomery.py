@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from django.contrib.gis.geos import GEOSGeometry, LineString
 
+from ..import_errors import ImportValidationError
 from . import montgomery_source as source
 
 CODE = "us-md-montgomery-county"
@@ -29,7 +30,7 @@ class StreetIndex:
     def __init__(self, roads, district):
         boundary = GEOSGeometry(json.dumps(district))
         if boundary.geom_type not in ("Polygon", "MultiPolygon") or not boundary.valid:
-            raise ValueError("Invalid Bethesda district")
+            raise ImportValidationError("Invalid Bethesda district")
         self.lines = defaultdict(list)
         self.ranges = defaultdict(list)
         for road in roads:
@@ -37,7 +38,7 @@ class StreetIndex:
                 continue
             shape = road["the_geom"]
             if shape["type"] != "MultiLineString":
-                raise ValueError("Unexpected Montgomery County road geometry")
+                raise ImportValidationError("Unexpected Montgomery County road geometry")
             for line in shape["coordinates"]:
                 if not boundary.contains(LineString(line).interpolate_normalized(0.5)):
                     continue
@@ -89,7 +90,7 @@ class StreetIndex:
 def identify(feature):
     row = feature["attributes"]
     if not all(row.get(k) for k in ("ticket_location", "violation_code", "violation_description")):
-        raise ValueError("Incomplete Montgomery County ticket")
+        raise ImportValidationError("Incomplete Montgomery County ticket")
     return row["ticket_number"].strip(), source.issue_date(row["date_time"]), None
 
 
@@ -100,7 +101,7 @@ def build(streets, features, start, end, versions):
     for feature in features:
         _, day, _ = identify(feature)
         if not start <= day <= end:
-            raise ValueError("Ticket outside Montgomery County fiscal year")
+            raise ImportValidationError("Ticket outside Montgomery County fiscal year")
         methods[feature["placement"]] += 1
         if feature["placement"] == "mapped":
             key = feature["street"], feature["block"]
@@ -110,7 +111,7 @@ def build(streets, features, start, end, versions):
     mapped = methods["mapped"]
     candidates = mapped + methods["unmatched"] + methods["outside_range"]
     if not mapped or mapped < 0.7 * candidates or weekdays.keys() - streets.lines.keys():
-        raise ValueError("Insufficient Bethesda placement coverage")
+        raise ImportValidationError("Insufficient Bethesda placement coverage")
     result = defaultdict(list)
     for key, lines in sorted(streets.lines.items()):
         name, number = key

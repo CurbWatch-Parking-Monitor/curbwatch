@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from .import_errors import ImportValidationError
 from .models import PublicViolation
 from .providers import (
     buffalo,
@@ -21,6 +22,18 @@ from .providers import (
 )
 
 DAY = timedelta(days=1)
+# A complete date is the smallest safe unit for retiring missing records.
+BATCH_ROWS = 20_000
+
+
+def batch_end(first, last, counts, budget):
+    total = 0
+    for day in sorted(counts):
+        if first <= day <= last:
+            if total and total + counts[day] > budget:
+                return day - DAY
+            total += counts[day]
+    return last
 
 
 @dataclass
@@ -33,6 +46,17 @@ class Download:
     end: date | None = None
     undated: bool = False
     pending: bool = False
+    label: str = ""
+    # When a DC month spans multiple commits, verify the entire local month
+    # before advancing the cursor to the next layer.
+    completed_month: tuple[date, int] | None = None
+
+    def describe(self):
+        if self.label:
+            return self.label
+        if self.ranges:
+            return f"{self.ranges[0][0]} to {self.ranges[-1][1]}"
+        return "full feed" if self.ranges is None else "publication"
 
 
 def fingerprint(rows):
@@ -65,7 +89,7 @@ def syracuse_download(city, full):
             )
     version = syracuse.revision()
     if state.get("version", 0) > version:
-        raise ValueError("Stale Syracuse release")
+        raise ImportValidationError("Stale Syracuse release")
     if not full and state.get("version") == version:
         if state.get("pending"):
             return Download((), None, state | {"pending": False}, [])
@@ -115,7 +139,12 @@ def dc_download(city, full, since):
     else:
         origin = dc_source.FIRST_MONTH
         floor = origin
-        if old and not full and state.get("history_origin") == str(origin):
+        if (
+            old
+            and not full
+            and not state.get("remaining")
+            and state.get("history_origin") == str(origin)
+        ):
             # Always cover gaps since the last release, even after a long outage.
             floor = date.fromisoformat(max(old))
             if since:
@@ -123,16 +152,16 @@ def dc_download(city, full, since):
         layers = dc_source.months(today, floor, defer_history=not since or full)
         end = dc_source.month_end(max(layers))
         if city and end < city.coverage_end:
-            raise ValueError("Refusing older coverage")
+            raise ImportValidationError("Refusing older coverage")
         first = str(min(layers))
         if any(k >= first and date.fromisoformat(k) not in layers for k in old):
-            raise ValueError("DC archive is missing a previously published month")
+            raise ImportValidationError("DC archive is missing a previously published month")
         changed = {}
         for day, (url, count) in layers.items():
             saved = old.get(str(day))
             # On retry, force only outstanding months of this full run. A
             # failure late in a long DC import must not restart the entire archive.
-            force = full and (not state.get("full") or str(day) in state["remaining"])
+            force = (full and not state.get("full")) or str(day) in state.get("remaining", {})
             if force or not saved or saved[0] != url or (count is not None and saved[1] != count):
                 changed[day] = url, count
     if not changed:
@@ -148,14 +177,32 @@ def dc_download(city, full, since):
             if count <= 1:
                 raise ValueError(f"Incomplete DC archive month {day:%Y-%m}")
             changed[day] = (url, count)
-    if pending:
-        month = min(changed)
-        layer = changed.pop(month)
-        months[str(month)] = list(layer)
+    month = min(changed)
+    layer = changed[month]
+    url, count = layer
+    split = count > BATCH_ROWS
+    # Keep one large layer per plan. Tiny corrections can still share a lease.
+    pending = pending or (len(changed) > 1 and sum(n for _, n in changed.values()) > BATCH_ROWS)
+    first, last = month, dc_source.month_end(month)
+    partial = state.get("dc_partial", {})
+    if split:
+        if partial.get("layer") == list(layer):
+            first = date.fromisoformat(partial["next"])
+        last = min(last, first + 2 * DAY)
+        rows = dc_source.ticket_days(url, first, last)
+    more_days = last < dc_source.month_end(month)
+    if pending or more_days:
+        checkpoint = state.copy()
+        checkpoint.pop("dc_partial", None)
+        if more_days:
+            checkpoint["dc_partial"] = dict(layer=list(layer), next=str(last + DAY))
+        else:
+            changed.pop(month)
+            months[str(month)] = list(layer)
         return Download(
-            washington_dc.fetch_tickets({month: layer}, fresh=True),
+            rows if split else washington_dc.fetch_tickets({month: layer}, fresh=True),
             None,
-            state
+            checkpoint
             | {
                 "months": months,
                 "listed": str(today.replace(day=1)),
@@ -163,9 +210,10 @@ def dc_download(city, full, since):
                 "pending": True,
                 "remaining": {str(k): list(v) for k, v in changed.items()},
             },
-            [(month, dc_source.month_end(month))],
+            [(first, last)],
             end,
             pending=True,
+            completed_month=(month, count) if split and not more_days else None,
         )
     months.update({str(k): list(v) for k, v in changed.items()})
     streets = washington_dc.fetch_streets()
@@ -178,11 +226,12 @@ def dc_download(city, full, since):
         )
     )
     return Download(
-        washington_dc.fetch_tickets(changed, fresh=True),
+        rows if split else washington_dc.fetch_tickets(changed, fresh=True),
         streets,
         {"months": months, "network": network, "history_origin": str(dc_source.FIRST_MONTH)},
-        [(day, dc_source.month_end(day)) for day in changed],
+        [(first, last)] if split else [(day, dc_source.month_end(day)) for day in changed],
         end,
+        completed_month=(month, count) if split else None,
     )
 
 
@@ -196,7 +245,7 @@ def contiguous(days):
     return ranges
 
 
-def nyc_download(city, full, since):
+def nyc_download(city, full, since, progress=None):
     source = nyc_source
     state = city.archive_state
     today = datetime.now(new_york_city.ZONE).date()
@@ -207,7 +256,8 @@ def nyc_download(city, full, since):
     # unchanged release as evidence that the entire collection was loaded.
     history = state.get("history_origin") == str(floor)
     resume = False
-    if history and previous and (state.get("pending") or not (full or since)):
+    plan = state.get("nyc_inventory", {})
+    if not plan and history and previous and (state.get("pending") or not (full or since)):
         if source.fiscal_file(fiscal) in previous and source.versions(list(previous)) == previous:
             if not state.get("pending"):
                 return None
@@ -217,7 +267,17 @@ def nyc_download(city, full, since):
         end = date.fromisoformat(state["target_end"])
         start = end - 363 * DAY
         through = date.fromisoformat(state["through"])
+    elif (
+        plan
+        and source.fiscal_file(fiscal) in plan["versions"]
+        and source.versions(list(plan["versions"])) == plan["versions"]
+    ):
+        versions = plan["versions"]
+        end = date.fromisoformat(plan["end"])
+        start = end - 363 * DAY
+        through = date.fromisoformat(plan["through"])
     else:
+        plan = {}
         start, end, versions = source.release(today)
         through = today
         datasets = {source.fiscal_file(y) for y in range(min(source.FISCAL), fiscal + 1)}
@@ -225,11 +285,11 @@ def nyc_download(city, full, since):
         if missing:
             versions.update(source.versions(missing))
     if end < city.coverage_end:
-        raise ValueError("Refusing older coverage")
+        raise ImportValidationError("Refusing older coverage")
     if previous.keys() - versions.keys():
-        raise ValueError("NYC fiscal file missing from release")
+        raise ImportValidationError("NYC fiscal file missing from release")
     if any(versions[k] < v for k, v in previous.items()):
-        raise ValueError("Stale NYC fiscal release")
+        raise ImportValidationError("Stale NYC fiscal release")
 
     old = state.get("counts", {})
     if resume:
@@ -252,33 +312,76 @@ def nyc_download(city, full, since):
                 return old[dataset] | source.inventory(dataset, prior_end + DAY, through)
             return source.inventory(dataset, floor, through)
 
-        datasets = sorted(versions.keys() - {source.STREETS})
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            target = dict(zip(datasets, pool.map(inventory, datasets), strict=True))
+        target = plan.get("target", {}).copy()
+        fiscal_years = {dataset: year for year, dataset in source.FISCAL.items()}
+        datasets = sorted(
+            versions.keys() - {source.STREETS} - target.keys(),
+            key=lambda d: (fiscal_years.get(d, fiscal), d),
+        )
+        # A single slow file must not discard the rest of the fiscal inventory.
+        group = datasets[:1] if len(versions) > 4 else datasets
+        if len(group) == 1:
+            dataset = group[0]
+            if progress:
+                progress(f"Checking NYC FY{fiscal_years.get(dataset, fiscal)} inventory")
+            target[dataset] = inventory(dataset)
+        elif group:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                target.update(zip(group, pool.map(inventory, group), strict=True))
+        if group and len(versions) > 4:
+            plan = dict(versions=versions, target=target, through=str(through), end=str(end))
+            return Download(
+                (),
+                None,
+                state | dict(nyc_inventory=plan, pending=True),
+                [],
+                pending=True,
+                label=f"NYC inventory {len(target)}/{len(versions) - 1}",
+            )
         changed = set()
         for dataset, current in target.items():
             prior = old.get(dataset, {})
             for key in current.keys() | prior.keys():
-                if full or current.get(key) != prior.get(key):
+                # A weekly update during a long backfill should not restart all
+                # completed dates in unchanged fiscal files.
+                force = full and (
+                    "remaining_dates" not in state or previous.get(dataset) != versions[dataset]
+                )
+                if force or current.get(key) != prior.get(key):
                     changed.add(key)
+        if state.get("pending"):
+            changed.update(state.get("remaining_dates", ()))
         if any(
             sum(c.get(str(start + i * DAY), 0) for c in target.values()) < 5000 for i in range(364)
         ):
-            raise ValueError("Incomplete NYC issue day")
+            raise ImportValidationError("Incomplete NYC issue day")
 
     # Bound work per transaction, including a full repair or an upgrade from
     # the shorter import. Keep the seed live until the final batch validates.
     counts = {dataset: old.get(dataset, {}).copy() for dataset in target}
-    early = bool(changed and min(changed) < str(floor))
+    earliest = min(changed, default=None)
+    early = earliest is not None and earliest < str(floor)
+    selected = set()
+    volume = 0
+    months = set()
+    for day in sorted(changed):
+        if (early and day >= str(floor)) or (not early and day[:7] != earliest[:7]):
+            break
+        size = sum(days.get(day, 0) for days in target.values())
+        # Sparse early dates can span centuries. Bound partition creation too.
+        months.add(day[:7])
+        if selected and (volume + size > 60000 or len(months) > 12):
+            break
+        volume += size
+        selected.add(day)
     if early:
-        selected = {day for day in changed if day < str(floor)}
-        ranges = [(date.min, floor - DAY)]
-    elif changed:
-        month = min(changed)[:7]
-        selected = {day for day in changed if day.startswith(month)}
-        ranges = contiguous(date.fromisoformat(day) for day in selected)
+        # Include undated postings only in the first range. Do not reconcile
+        # any dates before or after a partially downloaded historical slice.
+        first = date.min if "" in selected else date.fromisoformat(min(selected))
+        last = date.fromisoformat(max(selected)) if max(selected) else date.min
+        ranges = [(first, last)]
     else:
-        selected, ranges = set(), []
+        ranges = contiguous(date.fromisoformat(day) for day in selected)
     for dataset, days in target.items():
         for key in selected:
             if key in days:
@@ -301,7 +404,10 @@ def nyc_download(city, full, since):
 
     # No centerlines or placement work for historical archive-only months.
     streets = None
-    if not pending or any(a <= end and b >= start for a, b in ranges):
+    # Do expensive placement once per completed month, not once per day.
+    # A partial month invalidates its cached slice until the last date lands.
+    month_done = not remaining or min(remaining)[:7] != earliest[:7]
+    if not pending or (month_done and any(a <= end and b >= start for a, b in ranges)):
         if (
             not ranges
             and state.get("network") == network
@@ -309,7 +415,7 @@ def nyc_download(city, full, since):
             and end == city.coverage_end
         ):
             if source.versions(list(versions)) != versions:
-                raise ValueError("NYC data changed during inventory")
+                raise ImportValidationError("NYC data changed during inventory")
             return Download((), None, result, [], end)
         source.prune_cache()
         path = source.extract(source.STREETS, source.ROAD_COLUMNS, None, network)
@@ -324,9 +430,9 @@ def nyc_download(city, full, since):
                     if row[2] in new_york_city.BY_CODE:
                         yield row
         if source.versions(list(versions)) != versions:
-            raise ValueError("NYC data changed during download")
+            raise ImportValidationError("NYC data changed during download")
 
-    return Download(rows(), streets, result, ranges, end, undated=early, pending=pending)
+    return Download(rows(), streets, result, ranges, end, undated="" in selected, pending=pending)
 
 
 def montgomery_download(city=None, full=False):
@@ -335,40 +441,58 @@ def montgomery_download(city=None, full=False):
     versions = source.revisions()
     previous = city.archive_state.get("versions", {}) if city else {}
     if any(versions[key] < v for key, v in previous.items()):
-        raise ValueError("Stale Montgomery County release")
-    if not full and previous == versions:
+        raise ImportValidationError("Stale Montgomery County release")
+    state = city.archive_state if city else {}
+    resume = previous == versions and state.get("county_next")
+    if not full and previous == versions and not state.get("pending"):
         return None
     days = source.inventory()
     start, end = source.coverage(days)
     if city and end < city.coverage_end:
-        raise ValueError("Refusing older Montgomery County coverage")
+        raise ImportValidationError("Refusing older Montgomery County coverage")
     streets = montgomery.StreetIndex(*source.roads())
     if city and len(streets.lines) < 0.9 * city.summary["blocks"]:
-        raise ValueError("Bethesda street inventory shrank unexpectedly")
+        raise ImportValidationError("Bethesda street inventory shrank unexpectedly")
+    first = (
+        date.fromisoformat(resume)
+        if resume and state.get("county_days") == {str(day): n for day, n in days.items()}
+        else start
+    )
+    last = batch_end(first, end, days, BATCH_ROWS) if city else end
+    selected = {day: n for day, n in days.items() if first <= day <= last}
+    extra = {}
+    if last < end:
+        extra = dict(
+            pending=True,
+            county_next=str(last + DAY),
+            county_days={str(day): n for day, n in days.items()},
+        )
     return Download(
-        streets.features(source.tickets(days, versions)),
+        streets.features(source.tickets(selected, versions)),
         streets,
         dict(
             versions=versions,
             map_start=str(start),
             through=str(end),
             expected_rows=sum(days.values()),
+            **extra,
         ),
-        [(start, end)],
+        [(first, last)],
         end,
+        pending=last < end,
     )
 
 
 def buffalo_download(city=None, full=False):
-    """Audit only the map year, or backfill the archive one calendar year per lease."""
+    """Reconcile bounded date ranges, retaining completed annual fingerprints."""
     source = buffalo_source
     end = datetime.now(source.ZONE).date().replace(day=1) - DAY
     versions = source.revisions()
     old = city.archive_state if city else {}
     if any(versions[key] < v for key, v in old.get("versions", {}).items()):
-        raise ValueError("Stale Buffalo source revision")
+        raise ImportValidationError("Stale Buffalo source revision")
     if city and end < city.coverage_end:
-        raise ValueError("Refusing older Buffalo coverage")
+        raise ImportValidationError("Refusing older Buffalo coverage")
     same = old.get("versions") == versions and old.get("through") == str(end)
     if same and old.get("pending"):
         days = {date.fromisoformat(d): tuple(n) for d, n in old["inventory"].items()}
@@ -378,10 +502,9 @@ def buffalo_download(city=None, full=False):
         days = source.inventory(source.FIRST if city else end - 363 * DAY, end)
     start = source.coverage(end, days)
     if city and (end - start).days + 1 < city.weeks * 7:
-        raise ValueError("Refusing shorter Buffalo coverage")
+        raise ImportValidationError("Refusing shorter Buffalo coverage")
 
-    # Do not retire records outside a fully downloaded range. Whole older years
-    # need no street geometry. The final batch covers all remaining map dates.
+    # Retire only complete dates. Street geometry is needed only for publication.
     first = end - 363 * DAY
     years = old.get("years", {}).copy()
     if full and not old.get("pending"):
@@ -392,13 +515,18 @@ def buffalo_download(city=None, full=False):
             low, high = date(year, 1, 1), date(year, 12, 31)
             history = {d: n for d, n in days.items() if low <= d <= high}
             if not history:
-                raise ValueError("Missing Buffalo archive year")
+                raise ImportValidationError("Missing Buffalo archive year")
             digest = fingerprint((str(d), history[d]) for d in sorted(history))
             if years.get(str(year)) == digest:
                 continue
-            years[str(year)] = digest
+            cursor = old.get("buffalo_next")
+            if same and cursor and low <= date.fromisoformat(cursor) <= high:
+                low = date.fromisoformat(cursor)
+            last = batch_end(low, high, {d: n[0] for d, n in history.items()}, BATCH_ROWS)
+            if last == high:
+                years[str(year)] = digest
             return Download(
-                source.tickets(low, high, history, versions),
+                source.tickets(low, last, history, versions),
                 None,
                 old
                 | dict(
@@ -408,14 +536,12 @@ def buffalo_download(city=None, full=False):
                     years=years,
                     inventory={str(d): n for d, n in days.items()},
                     network=None,
+                    buffalo_next=str(last + DAY),
                 ),
-                [(low, high)],
+                [(low, last)],
                 pending=True,
             )
 
-    network = buffalo.StreetIndex(source.roads())
-    if city and len(network.blocks) < 0.95 * city.summary["blocks"]:
-        raise ValueError("Buffalo road inventory shrank unexpectedly")
     recent = {d: n for d, n in days.items() if d >= first}
     counts = {str(d): list(n) for d, n in recent.items()}
     # Always revisit the last closed month, plus any earlier daily corrections.
@@ -425,8 +551,31 @@ def buffalo_download(city=None, full=False):
             date.fromisoformat(d) for d in old["counts"] if d >= str(first) and d not in counts
         )
         first = min([end.replace(day=1), *changed])
+    if same and old.get("pending") and old.get("buffalo_next"):
+        first = max(first, date.fromisoformat(old["buffalo_next"]))
+    last = batch_end(first, end, {d: n[0] for d, n in recent.items()}, BATCH_ROWS) if city else end
+    if last < end:
+        return Download(
+            source.tickets(first, last, recent, versions),
+            None,
+            old
+            | dict(
+                pending=True,
+                versions=versions,
+                through=str(end),
+                years=years,
+                inventory={str(d): n for d, n in days.items()},
+                network=None,
+                buffalo_next=str(last + DAY),
+            ),
+            [(first, last)],
+            pending=True,
+        )
+    network = buffalo.StreetIndex(source.roads())
+    if city and len(network.blocks) < 0.95 * city.summary["blocks"]:
+        raise ImportValidationError("Buffalo road inventory shrank unexpectedly")
     return Download(
-        source.tickets(first, end, recent, versions),
+        source.tickets(first, last, recent, versions),
         network,
         dict(
             versions=versions,

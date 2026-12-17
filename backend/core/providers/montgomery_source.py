@@ -8,6 +8,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from ..import_errors import ImportValidationError
+
 ROOT = "https://data.montgomerycountymd.gov/"
 ZONE = ZoneInfo("America/New_York")
 TICKETS = "uyb2-cfmc"
@@ -34,7 +36,7 @@ def read(path, **params):
 def query(dataset, **params):
     rows = read(f"resource/{dataset}.json", **{"$" + k: v for k, v in params.items()})
     if not isinstance(rows, list):
-        raise ValueError("Invalid Montgomery County response")
+        raise ImportValidationError("Invalid Montgomery County response")
     return rows
 
 
@@ -43,7 +45,7 @@ def revisions():
     for dataset in (TICKETS, ROADS, DISTRICTS):
         version = read(f"api/views/{dataset}.json")["rowsUpdatedAt"]
         if type(version) is not int or version < 1:
-            raise ValueError("Invalid Montgomery County release")
+            raise ImportValidationError("Invalid Montgomery County release")
         versions[dataset] = version
     return versions
 
@@ -59,7 +61,7 @@ def roads():
         limit=count,
     )
     if not count or len(rows) != count or len({r["objectid"] for r in rows}) != count:
-        raise ValueError("Incomplete Montgomery County street export")
+        raise ImportValidationError("Incomplete Montgomery County street export")
     (district,) = query(DISTRICTS, select="the_geom", where="name='BETHESDA'")
     return rows, district["the_geom"]
 
@@ -68,7 +70,7 @@ def issue_date(value):
     # This floating time column loses AM/PM. Only the local date is trustworthy.
     stamp = datetime.fromisoformat(value)
     if stamp.tzinfo is not None:
-        raise ValueError("Unexpected Montgomery County time zone")
+        raise ImportValidationError("Unexpected Montgomery County time zone")
     return stamp.date()
 
 
@@ -77,7 +79,7 @@ def inventory():
     rows = query(TICKETS, select=f"{group} as day,count(*) as n", group=group, limit=50000)
     days = {issue_date(r["day"]): int(r["n"]) for r in rows}
     if not days or len(days) != len(rows) or min(days.values()) < 1:
-        raise ValueError("Invalid Montgomery County daily inventory")
+        raise ImportValidationError("Invalid Montgomery County daily inventory")
     return days
 
 
@@ -85,7 +87,7 @@ def coverage(days):
     # The county replaces the file each fiscal year. Do not treat Sundays or
     # county holidays as missing downloads. Reject partial or mixed releases.
     if not days:
-        raise ValueError("Missing Montgomery County fiscal year")
+        raise ImportValidationError("Missing Montgomery County fiscal year")
     year = min(days).year
     start, end = date(year, 7, 1), date(year + 1, 6, 30)
     months = Counter((d.year, d.month) for d in days)
@@ -96,26 +98,33 @@ def coverage(days):
         or len(months) != 12
         or min(months.values()) < 15
     ):
-        raise ValueError("Incomplete Montgomery County fiscal year")
+        raise ImportValidationError("Incomplete Montgomery County fiscal year")
     return start, end
 
 
 def tickets(days, versions):
     expected = sum(days.values())
+    first, after = min(days), max(days) + timedelta(days=1)
+    where = f"date_time >= '{first}' AND date_time < '{after}'"
     seen = set()
     counts = Counter()
     for offset in range(0, expected, PAGE):
         size = min(PAGE, expected - offset)
-        page = query(TICKETS, select=FIELDS, order="ticket_number", limit=size, offset=offset)
+        page = query(
+            TICKETS, select=FIELDS, where=where, order="ticket_number", limit=size, offset=offset
+        )
         if len(page) != size:
-            raise ValueError("Truncated Montgomery County ticket page")
+            raise ImportValidationError("Truncated Montgomery County ticket page")
         for row in page:
             number = row["ticket_number"].strip()
             day = issue_date(row["date_time"])
             if not number or number in seen or day not in days:
-                raise ValueError("Missing, duplicate or out-of-range Montgomery County ticket")
+                raise ImportValidationError(
+                    "Missing, duplicate or out-of-range Montgomery County ticket"
+                )
             seen.add(number)
             counts[day] += 1
             yield row
-    if counts != days or inventory() != days or revisions() != versions:
-        raise ValueError("Incomplete or changing Montgomery County export")
+    current = {day: n for day, n in inventory().items() if first <= day < after}
+    if counts != days or current != days or revisions() != versions:
+        raise ImportValidationError("Incomplete or changing Montgomery County export")

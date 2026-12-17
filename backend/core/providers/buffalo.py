@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from functools import lru_cache
 
+from ..import_errors import ImportValidationError
 from .buffalo_source import DAY, ZONE, issue_date
 from .rollups import Activity
 
@@ -121,7 +122,7 @@ class StreetIndex:
         for road in roads:
             key = int(road["nysstreetid"])
             if key <= 0 or key in seen:
-                raise ValueError("Invalid or duplicate Buffalo segment")
+                raise ImportValidationError("Invalid or duplicate Buffalo segment")
             seen.add(key)
             if road["status"] != "Active":
                 continue
@@ -146,18 +147,18 @@ class StreetIndex:
                 continue
             geom = road["the_geom"]
             if geom["type"] != "MultiLineString" or not geom["coordinates"] or not label:
-                raise ValueError("Invalid Buffalo road geometry")
+                raise ImportValidationError("Invalid Buffalo road geometry")
             lines = []
             for path in geom["coordinates"]:
                 if len(path) < 2 or any(not (-79 < x < -78 and 42 < y < 43.5) for x, y in path):
-                    raise ValueError("Invalid Buffalo road coordinates")
+                    raise ImportValidationError("Invalid Buffalo road coordinates")
                 lines.append([round(n, 6) for pair in path for n in pair])
             self.blocks[key] = (
                 label,
                 {"block": min(numbers), "segment": key, "from": "", "to": "", "lines": lines},
             )
         if not self.blocks:
-            raise ValueError("No Buffalo road segments")
+            raise ImportValidationError("No Buffalo road segments")
 
     def resolve(self, row):
         raw = row["violation_address_number"].strip()
@@ -211,7 +212,7 @@ def summarize(streets, features, start, end):
 def build(streets, totals, start, end, versions):
     weeks, remainder = divmod((end - start).days + 1, 7)
     if remainder or not 4 <= weeks <= 52:
-        raise ValueError("Invalid Buffalo map window")
+        raise ImportValidationError("Invalid Buffalo map window")
     daily = {}
     weekly = {}
     for w in range(weeks):
@@ -221,12 +222,12 @@ def build(streets, totals, start, end, versions):
             d = str(first + i * DAY)
             n, m = totals.days[d], totals.days["mapped:" + d]
             if not m or m > n:
-                raise ValueError("Missing Buffalo daily placements")
+                raise ImportValidationError("Missing Buffalo daily placements")
             daily[d] = [n, m]
             rows += n
             placed += m
         if placed < 0.70 * rows:
-            raise ValueError("Buffalo weekly placement below 70%")
+            raise ImportValidationError("Buffalo weekly placement below 70%")
         weekly[str(first)] = [rows, placed]
     result = defaultdict(list)
     for key, (name, details) in sorted(streets.blocks.items()):

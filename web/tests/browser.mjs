@@ -1142,9 +1142,16 @@ try {
         await checkBase(webgl);
         await shot("stanford");
         await ctx.setOffline(true);
+        await see("Offline · saves unavailable");
         await checkBase(false);
         await checkCountyRoads();
+        // The overview needs the city catalog as well as the basemap.
+        // The offline canvas can be ready before WebKit goes back online.
+        const catalog = page.waitForResponse("**/web/cities/");
         await ctx.setOffline(false);
+        const coverage = await catalog;
+        assert.ok(coverage.ok());
+        assert.ok((await coverage.json()).results.some(({ code }) => code === MONTGOMERY));
         await checkBase(webgl);
         await see("204 matched tickets");
         const overview = page.waitForResponse("**/web/streets/overview/");
@@ -1154,6 +1161,7 @@ try {
         await checkBase(webgl);
         await shot("bethesda-overview");
         await ctx.setOffline(true);
+        await see("Offline · saves unavailable");
         await checkBase(false);
         await checkCountyRoads();
         await ctx.setOffline(false);
@@ -1229,8 +1237,9 @@ try {
         assert.equal(initial.code, NYC);
         assert.ok(initial.west < -74 && initial.east > -73.97);
         await button("Show all").waitFor();
+        // The first vector paint resets the cached canvas transform.
+        await checkBase(webgl);
         await checkEdges();
-        const canvas = page.locator("cw-map>canvas");
         // A short drag moves the bitmap and city pin together, without losing
         // either screen edge. Hold briefly before release to avoid inertia.
         const marker = button("Explore New York City");
@@ -1243,10 +1252,14 @@ try {
           -mapPadding,
         );
         await page.waitForTimeout(200);
+        // Measure both positions in one frame before release can redraw the bitmap.
+        const [shifted, moved] = await marker.evaluate((pin) => [
+          document.querySelector("cw-map>canvas").getBoundingClientRect().x,
+          pin.getBoundingClientRect().x,
+        ]);
         await page.mouse.up();
-        const shifted = await canvas.boundingBox();
-        const moved = await marker.boundingBox();
-        assert.ok(Math.abs(moved.x - pin.x - (shifted.x + mapPadding)) < 2);
+        assert.ok(shifted < -mapPadding - 25);
+        assert.ok(Math.abs(moved - pin.x - (shifted + mapPadding)) < 2);
         await checkEdges();
         await map.focus();
         const next = nextView();

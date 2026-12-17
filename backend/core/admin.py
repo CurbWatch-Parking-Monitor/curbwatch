@@ -272,9 +272,9 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
         "code",
         "coverage_end",
         "last_success",
+        "last_computation",
         "next_check",
         "failures",
-        "import_status",
     )
     form = CityForm
     fixed_on_change = ("code",)
@@ -293,6 +293,10 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
         "recompute_queued_at",
         "recomputed_at",
     )
+
+    @admin.display(description="Last computation", ordering="recomputed_at", empty_value="—")
+    def last_computation(self, obj):
+        return obj.recomputed_at
 
     def has_add_permission(self, request):
         return super().has_add_permission(request) and request.user.has_perm("core.add_block")

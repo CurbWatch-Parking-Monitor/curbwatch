@@ -276,6 +276,10 @@ class ColoradoSpringsLookup(Private, private.ColoradoSpringsLookup):
     pass
 
 
+class GarageRegistrationDetail(Private, private.GarageRegistrationDetail):
+    pass
+
+
 class VehicleDetail(Private, private.VehicleDetail):
     pass
 
@@ -314,6 +318,7 @@ urlpatterns = [
     path("account-data/", AccountData.as_view()),
     path("garage-cars/<uuid:pk>/", GarageDetail.as_view()),
     path("vehicles/garage/", GarageMonitoring.as_view()),
+    path("vehicles/garage/<uuid:pk>/", GarageRegistrationDetail.as_view()),
     path("vehicles/<uuid:pk>/colorado-springs/", ColoradoSpringsLookup.as_view()),
     path("vehicles/<uuid:pk>/", VehicleDetail.as_view()),
     path("tickets/", Tickets.as_view()),

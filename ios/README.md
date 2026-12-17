@@ -67,11 +67,11 @@ Nearby mode sends coordinates rounded to three decimal places for a 1 km map. Th
 
 ### Denver, Colorado
 
-With Nearby streets active, simulate downtown Denver (39.740, −104.990). Verify area or night sweeping guidance, the city address link and citywide ticket counts. No hourly estimate should appear. Check that saved stays use Mountain time. In Vehicles, verify the six Colorado links for five cities open without a plate or VIN and that no registration is enrolled for Denver.
+With Nearby streets active, simulate downtown Denver (39.740, −104.990). Verify area or night sweeping guidance, the city address link and citywide ticket counts. No hourly estimate should appear. Check that saved stays use Mountain time.
 
 ### Boulder and Colorado Springs
 
-Simulate Boulder (40.017, −105.279) and Colorado Springs (38.834, −104.823) with Nearby streets. Expect mapped blocks, Mountain time stays and no activity estimates. In Vehicles, verify street and garage tickets have separate Boulder forms. With a saved vehicle, verify copying the plate requires a tap. Only the Colorado Springs check button should request a one-time nCourt search. Test with synthetic responses. A review result should point back to the court without displaying a balance.
+Simulate Boulder (40.017, −105.279) and Colorado Springs (38.834, −104.823) with Nearby streets. Expect mapped blocks, Mountain time stays and no activity estimates.
 
 ### Buffalo
 
@@ -93,7 +93,7 @@ With the [default backend](../backend/README.md#washington-dc), sign in, enable 
 
 In DC, **Vehicles** includes Add and DC DMV services. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. The two DMV links also appear in account monitoring. They never include a saved plate. Saved Syracuse tickets are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
 
-Signed-in drivers use **Save and Monitor** with or without a vehicle name. The registration state defaults to NY and License Type to PAS (passenger). Monitoring notifications default to on. Change them on the vehicle or in Settings → Ticket monitoring. Muting alerts keeps ticket history up to date. The save enrolls the plate in all eligible garage cities and leaves the draft available for retry on failure. Demo data stays local. Settings → Ticket monitoring manages individual enrollments. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
+Signed-in drivers use **Save and Monitor** with or without a vehicle name. The registration state defaults to NY and License Type to PAS (passenger). Monitoring notifications default to on. Change them on the vehicle or in Settings → Ticket monitoring. Muting alerts keeps ticket history up to date. The save enrolls the plate in all eligible garage cities and leaves the draft available for retry on failure. Demo data stays local. Settings → Ticket monitoring manages each registration across all supported locations. Use an Apple team and profile with Push Notifications enabled. Debug targets development and Release targets production. Match the backend APNs environment to the build. Local parking reminders work independently.
 
 ## What's built
 

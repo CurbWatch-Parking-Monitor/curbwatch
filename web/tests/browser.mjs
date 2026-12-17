@@ -12,8 +12,7 @@ import { validateBatch } from "./events-schema.mjs";
 const observed = new Set();
 let historyReads = 0;
 let testingCounty = false;
-let testingColorado = false;
-let courtRequests = 0;
+let testingEnrollment = false;
 let repeatPage = true;
 const database = { profile: {}, cars: [], current: null };
 const history = new Map();
@@ -378,15 +377,20 @@ const server = createServer(async (req, res) => {
           })),
         ] }),
       );
-    if (testingColorado && path === "/api/v1/web/vehicles/") {
-      const car = { ...registration, state: "CO", plate: "CWTEST" };
-      return res.end(JSON.stringify({ results: [car, { ...car, id: "copy" }], count: 2, next: null }));
-    }
-    if (testingColorado && path === "/api/v1/web/vehicles/" + registration.id + "/colorado-springs/") {
+    if (path === "/api/v1/web/vehicles/garage/" && !database.cars.length && testingEnrollment) {
       assert.equal(req.method, "POST");
-      assert.deepEqual(await read(req), { confirmed: true });
-      courtRequests++;
-      return res.end(JSON.stringify({ result: courtRequests === 1 ? "no_payable_records" : "review_required" }));
+      assert.deepEqual(await read(req), {
+        plate: "CHECK1", state: "NY", license_type: "PAS", confirmed: true,
+      });
+      for (const city of [SYR, DC])
+        subscriptions.push({ ...registration, id: crypto.randomUUID(), plate: "CHECK1", city });
+      return res.end(JSON.stringify(subscriptions));
+    }
+    if (testingEnrollment && req.method === "DELETE") {
+      assert.equal(path, "/api/v1/web/vehicles/garage/" + subscriptions[0].id + "/");
+      subscriptions.length = 0;
+      res.writeHead(204);
+      return res.end();
     }
     if (testingCounty && path === "/api/v1/web/vehicles/") {
       const vehicle = { ...registration, plate: "DEMO123", state: "VA", city: MONTGOMERY };
@@ -949,13 +953,27 @@ try {
     0,
   );
   await shot("settings");
-  await click("Data & privacy");
-  await see("Map sources");
-  const sources = await page.locator("cw-settings").innerText();
-  assert.match(sources, /Vector tiles by OpenFreeMap/);
-  assert.match(sources, /Natural Earth · U.S. Census Bureau/);
-  assert.match(sources, /© OpenStreetMap contributors/);
-  await click("Back to settings");
+  const settings = page.locator("cw-settings");
+  assert.doesNotMatch(await settings.innerText(),
+    /Data & privacy|Notifications|Nearby streets sends|OpenFreeMap|Add to Home Screen|Colorado parking tickets/);
+  await settings.getByRole("button", { name: /Use Nearby streets|Use offline Syracuse/ }).waitFor();
+  await ctx.route(/\/(privacy|terms)\/$/, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/privacy/" || path === "/terms/")
+      return route.fulfill({ path: "../landing" + path + "index.html", contentType: "text/html" });
+    return route.fulfill({ body: "" });
+  });
+  for (const [name, path] of [["Privacy Policy", "privacy"], ["Terms of Service", "terms"]]) {
+    const tab = page.waitForEvent("popup");
+    await settings.getByRole("link", { name }).click();
+    const opened = await tab;
+    await opened.waitForURL(url + "/" + path + "/");
+    await opened.locator("h1").waitFor();
+    assert.equal(await opened.evaluate(() => window.opener), null);
+    await opened.close();
+    assert.equal(page.url(), url + "/#settings/home");
+  }
+  await shot("legal-links");
   if (!process.env.PWA_URL) {
     await page
       .locator("dialog")
@@ -1026,40 +1044,13 @@ try {
         await page.getByRole("heading", { name: "Street map" }).waitFor();
         assert.equal(await page.locator("cw-hourly-chart, .dial, .facts").count(), 0);
         await shot(id.slice(6));
-        testingColorado = true;
-        await click("Look up parking tickets");
-        await button("Copy plate").waitFor();
-        await button("Show summary").waitFor();
-        assert.equal(await page.locator("cw-colorado option").count(), 1);
-        assert.equal(await button("Add").count(), 0);
-        const first = page.locator("cw-colorado a").first();
-        if (id === BOULDER) {
-          assert.equal(await first.getAttribute("href"), "https://boulder.aimsparking.com/tickets/?cmd=search");
-          await page.getByText(/Enter the ticket number and plate/).waitFor();
-          assert.equal(await page.locator("cw-colorado a").nth(1).getAttribute("href"), "https://payments.metropolis.io/");
-          await page.evaluate(() => {
-            Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-              writeText: async (plate) => { window.copiedPlate = plate; },
-            } });
-          });
-          await click("Copy plate");
-          await see("Plate copied.");
-          assert.equal(await page.evaluate(() => window.copiedPlate), "CWTEST");
-          await page.evaluate(() => { delete navigator.clipboard; delete window.copiedPlate; });
-          await page.getByRole("status").filter({ hasText: "Plate copied." }).click();
-          await shot("boulder-vehicles");
-        } else {
-          assert.equal(new URL(await first.getAttribute("href")).host, "www.ncourt.com");
-          await click("Check CWTEST with nCourt");
-          await page.getByText(/The court found no payable records/).waitFor();
-          await shot("springs-check");
-          await click("Check CWTEST with nCourt");
-          await page.getByText(/Check the court site to verify/).waitFor();
-          assert.equal(courtRequests, 2);
-          assert.equal(await page.getByText(/The court found no payable records/).count(), 0);
-        }
-        testingColorado = false;
-        await button("Show summary").press("Enter");
+        assert.equal(await button("Look up parking tickets").count(), 0);
+        await click("Vehicles");
+        await button("Add").waitFor();
+        await button("Ticket monitoring").waitFor();
+        assert.equal(await page.locator("cw-garage a").count(), 0);
+        assert.doesNotMatch(await page.locator("cw-garage").innerText(), /Colorado parking tickets|nCourt/);
+        await shot(id.slice(6) + "-vehicles");
         await click("Ticket risk");
       }
       if (id === DENVER) {
@@ -1076,17 +1067,10 @@ try {
         await page.setViewportSize({ width: 1280, height: 800 });
         await shot("denver-summary");
         await click("Vehicles");
-        await page.getByRole("heading", { name: "Colorado parking tickets" }).waitFor();
-        assert.equal(await button("Add").count(), 0);
-        const links = page.locator("cw-garage a");
-        assert.equal(await links.count(), 6);
-        for (const link of await links.all()) {
-          const url = new URL(await link.getAttribute("href"));
-          assert.equal(url.protocol, "https:");
-          assert.equal(url.search, url.host === "www.ncourt.com" ? "?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD"
-            : url.host === "boulder.aimsparking.com" ? "?cmd=search" : "");
-          assert.equal(await link.getAttribute("rel"), "noreferrer");
-        }
+        await button("Add").waitFor();
+        await button("Ticket monitoring").waitFor();
+        assert.equal(await page.locator("cw-garage a").count(), 0);
+        assert.doesNotMatch(await page.locator("cw-garage").innerText(), /Colorado parking tickets|nCourt/);
         await shot("denver-vehicles");
         await click("Parked");
         await see("Check signs for sweeping times on your side of the street.");
@@ -1101,13 +1085,9 @@ try {
         testingCounty = true;
         await click("Montgomery County ticket history");
         const countyForm = page.locator("dialog");
-        await countyForm.getByText(/Montgomery County receives your plate/).waitFor();
-        assert.equal(await countyForm.locator("select").first().inputValue(), MONTGOMERY);
-        const states = countyForm.locator("select").nth(1);
-        assert.equal(await states.locator("option").count(), 51);
-        await states.selectOption({ label: "VA" });
-        assert.equal(await states.inputValue(), "VA");
-        await countyForm.getByRole("button", { name: /VA DEMO123/ }).click();
+        await countyForm.getByRole("heading", { name: "Ticket history" }).waitFor();
+        assert.equal(await countyForm.getByLabel("Vehicle").locator("option:checked").innerText(), "VA DEMO123");
+        assert.match(await countyForm.getByLabel("Ticket location").locator("option:checked").innerText(), /Montgomery County/);
         await countyForm.getByText("50 of 51 saved tickets").waitFor();
         await shot("county-history");
         await click("Load more tickets");
@@ -1301,8 +1281,7 @@ try {
     await button("Add").waitFor();
     await shot("buffalo-vehicles");
     await click("Buffalo ticket history");
-    await page.getByRole("combobox", { name: "City or county", exact: true }).selectOption(BUFFALO);
-    await page.getByText(/BuffaloNYBillPay receives/).waitFor();
+    await see("No plates enrolled.");
     await click("Close settings");
     await click("Ticket risk");
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1317,30 +1296,45 @@ try {
   const vehicleLinks = page.locator("cw-garage").getByRole("link");
   assert.equal(await vehicleLinks.count(), 0);
   await shot("vehicles-empty");
-  await click("Colorado parking tickets");
-  await page.getByRole("link", { name: /Colorado Springs parking tickets/ }).waitFor();
-  await click("Back");
+  assert.equal(await button("Colorado parking tickets").count(), 0);
   await click("Ticket monitoring");
-  await see("No enrolled vehicles.");
-  if (!process.env.PWA_URL)
-    await button("Authorize recurring checks").waitFor();
-  assert.equal(await page.locator('cw-settings a[href^="https:"]').count(), 0);
+  await button("Authorize recurring checks").waitFor();
+  assert.doesNotMatch(await settings.innerText(), /Monitored vehicles|Last success|failed checks/);
+  assert.equal(await settings.getByLabel("City or county").count(), 0);
   await shot("ticket-monitoring");
   if (!process.env.PWA_URL) {
-    const selector = page.locator("cw-settings").getByRole("combobox", { name: "City or county" });
-    await selector.getByRole("option", { name: "Example, NY" }).waitFor({ state: "attached" });
-    for (const [code, tenant] of [
-      ["us-md-frederick", "frederickmd"],
-      ["us-md-prince-georges-county", "princegeorgescountymd"],
-    ]) {
-      await selector.selectOption(code);
-      await page.getByText(/Passport receives your plate and state/).waitFor();
-      const state = page.locator("cw-settings").getByRole("combobox", { name: "Registration state" });
-      assert.equal(await state.inputValue(), "MD");
-      assert.equal(await page.locator("cw-settings a").first().getAttribute("href"), "https://" + tenant + ".rmcpay.com/");
-    }
-    await selector.selectOption(SYR);
+    testingEnrollment = true;
+    await settings.getByLabel("Plate number").fill("check-1");
+    await settings.getByLabel("License Type").selectOption("PAS");
+    page.once("dialog", dialog => dialog.accept());
+    await click("Authorize recurring checks");
+    const stop = button("Stop monitoring NY CHECK1");
+    await stop.waitFor();
+    assert.equal(await settings.getByLabel("Vehicle").locator("option").count(), 1);
+    assert.equal(await settings.getByRole("switch").isChecked(), false);
+    await shot("one-plate");
+    await settings.getByText("Additional permissions").click();
+    page.once("dialog", dialog => {
+      assert.match(dialog.message(), /Frederick.*Passport/);
+      return dialog.dismiss();
+    });
+    await settings.getByRole("button", { name: /Authorize Frederick/ }).click();
+    assert.equal(subscriptions.length, 2);
+    page.once("dialog", dialog => dialog.dismiss());
+    await stop.click();
+    assert.equal(subscriptions.length, 2);
+    page.once("dialog", dialog => dialog.accept());
+    await stop.click();
+    await stop.waitFor({state:"detached"});
+    assert.equal(subscriptions.length, 0);
+    testingEnrollment = false;
   }
+  await click("Close settings");
+  await page.evaluate(() => navigator.serviceWorker.dispatchEvent(
+    new MessageEvent("message", { data: { page: "vehicles" } }),
+  ));
+  await page.waitForURL("**/#settings/tickets");
+  await see("No plates enrolled.");
   await click("Close settings");
   await click("Add");
   const license = page.getByRole("combobox", {
@@ -1493,12 +1487,11 @@ try {
   await page.locator(".cardrow").getByText("$40.00 pending").waitFor();
   await shot("vehicles-saved");
   await click("Ticket monitoring");
-  await page
-    .locator("cw-settings")
-    .getByRole("button", { name: /NY TEST482/ })
-    .click();
+  await click("Ticket history");
   await see("4 of 4 saved tickets");
   await page.locator("cw-settings").getByText("Adjudication pending", { exact: true }).waitFor();
+  await click("Back to settings");
+  await button("Stop monitoring NY TEST482").waitFor();
   assert.equal(await alerts.isChecked(), false);
   await alerts.check();
   await page
@@ -1635,7 +1628,8 @@ try {
   await see(email);
   assert.equal(page.url(), url + "/#settings/account");
   await ctx.clearCookies();
-  await click("Notifications");
+  assert.equal(await button("Notifications").count(), 0);
+  await click("Ticket monitoring");
   await locked();
   if (!process.env.PWA_URL) {
     for (const name of ["session_started", "activity_viewed", "vehicles_opened", "parking_choice"])

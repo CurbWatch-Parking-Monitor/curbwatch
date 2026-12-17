@@ -530,10 +530,6 @@ private struct ResultSummary: View {
                 Text("Street map").font(.headline)
                 Text("Block ticket history is unavailable here. Check posted signs for parking rules.")
                     .foregroundStyle(.secondary)
-                Button("Look up parking tickets") {
-                    panel.showSection(.vehicles)
-                    panel.size = .full
-                }
             }
         } else if model.city?.citywide != nil {
             VStack(alignment: .leading, spacing: 12) {

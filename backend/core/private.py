@@ -541,11 +541,9 @@ class GarageMonitoring(APIView):
         return Response(VehicleData(vehicles, many=True).data)
 
 
-class VehicleNotifications(serializers.Serializer):
-    notifications_enabled = serializers.BooleanField()
+class GarageRegistrationDetail(generics.DestroyAPIView):
+    """Stop all locations and license types for one account registration."""
 
-
-class VehicleDetail(generics.DestroyAPIView):
     throttle_scope = "private"
     serializer_class = VehicleData
 
@@ -559,6 +557,19 @@ class VehicleDetail(generics.DestroyAPIView):
         self.perform_destroy(vehicle)
         plate_limits.stopped_registration(request.user, vehicle.plate, vehicle.state)
         return Response(status=204)
+
+    def perform_destroy(self, instance):
+        registration_rows(self.request.user, instance.plate, instance.state).delete()
+
+
+class VehicleNotifications(serializers.Serializer):
+    notifications_enabled = serializers.BooleanField()
+
+
+class VehicleDetail(GarageRegistrationDetail):
+    def perform_destroy(self, instance):
+        # Existing clients confirm deletion for one subscription only.
+        instance.delete()
 
     @extend_schema(request=VehicleNotifications, responses={200: VehicleNotifications})
     @transaction.atomic

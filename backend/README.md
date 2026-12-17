@@ -212,7 +212,7 @@ Keep the same project name and volume. To restore a dump into a fresh test insta
 
 The scheduler starts public imports at 03:00 in each registered city’s time zone and allows retries until 06:00. A missed window waits for the next night. The last validated map stays available if a download or validation fails.
 
-A signed-in driver can confirm a garage registration for Buffalo, Montgomery County, Syracuse, Washington, DC and New York City. Checks run about hourly except in NYC, which follows publication updates. Drivers can stop monitoring per city in Settings. Signed-out garage entries stay local. Baltimore and the seven Maryland Passport agencies each require separate confirmation.
+A signed-in driver can confirm a garage registration for Buffalo, Montgomery County, Syracuse, Washington, DC and New York City. Checks run about hourly except in NYC, which follows publication updates. Drivers can stop monitoring for a plate across all locations in Settings. Signed-out garage entries stay local. Baltimore and the seven Maryland Passport agencies each require separate confirmation.
 
 One Celery Beat scheduler queues a scan every minute. Due records have a claim ID and deadline in PostgreSQL. A crashed delivery becomes eligible again after 35 minutes. A failed operation backs off from 2 minutes to at most an hour. Duplicate deliveries cannot commit against a replaced claim.
 
@@ -386,7 +386,7 @@ Normal setup imports `us-co-boulder` and `us-co-colorado-springs`. The [v4 maps]
 
 The [generator](seeds/colorado.py) clips named local and secondary roads with numeric addresses to the incorporated city limits in 2026 Census TIGER/Line. It uses the Census TLID for a stable block key. To reproduce the seeds, download the three ZIP archives named in the script and run `uv run backend/seeds/colorado.py /path/to/zips` from the repository root. The coverage dates represent the map release. The address ranges describe the source edges and may extend beyond a clipped segment.
 
-Colorado Springs [Municipal Court](https://coloradosprings.gov/municipal-court/page/payments-and-parking-tickets) uses [nCourt](https://www.ncourt.com/x-press/x-onlinepayments.aspx?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD). Drivers can request a one-time search for an account vehicle. The adapter uses the public HTTP form directly, selects License Plate and submits only the saved plate with the court’s form fields. The search omits the registration state. Only a verified empty response is conclusive about payable records at query time. All other results need court review. No cases or balances enter ticket history. Recent tickets may take five days to appear.
+Colorado Springs [Municipal Court](https://coloradosprings.gov/municipal-court/page/payments-and-parking-tickets) uses [nCourt](https://www.ncourt.com/x-press/x-onlinepayments.aspx?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD). Older clients can request a one-time search for an account vehicle. The adapter uses the public HTTP form directly, selects License Plate and submits only the saved plate with the court’s form fields. The search omits the registration state. Only a verified empty response is conclusive about payable records at query time. All other results need court review. No cases or balances enter ticket history. Recent tickets may take five days to appear.
 
 [Boulder street tickets](https://boulder.aimsparking.com/tickets/?cmd=search) require both ticket and plate numbers. The [five downtown city garages](https://bouldercolorado.gov/services/city-parking-garages) use [Metropolis](https://payments.metropolis.io/), which accepts a plate and state. Drivers enter those details directly. [Metropolis terms](https://www.metropolis.io/terms) prohibit automated tools.
 
@@ -394,7 +394,7 @@ Colorado Springs [Municipal Court](https://coloradosprings.gov/municipal-court/p
 
 Normal setup installs `us-co-denver` from `seeds/denver.json.gz`. The map uses Mountain time. Each constructed, addressed Denver street segment uses its municipal `MASTERID` for a stable key. The [city sources](../THIRD_PARTY_NOTICES.md) supply night sweeping indicators and area schedules joined by `SSSID`. A missing schedule gives no assurance about parking. Check posted signs and [Denver’s address lookup](https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules) for side-specific restrictions.
 
-The [v3 snapshot](API.md#public-activity) keeps annual citation counts by type at city level. There are no individual Denver tickets in the public archive, block risk estimates or recurring Colorado plate checks. Vehicles opens links to the issuing cities without passing vehicle details.
+The [v3 snapshot](API.md#public-activity) keeps annual citation counts by type at city level. There are no individual Denver tickets in the public archive, block risk estimates or recurring Colorado plate checks.
 
 ~~~sh
 docker compose exec imports python manage.py audit_denver
@@ -540,7 +540,7 @@ in a regression test. Keep the original response and real identifiers out of cod
 
 Colorado uses the same staff permissions and review filter. After a new Colorado plate registration
 commits, `CO_PLATE_ADDED` reports the addition once across all city monitors. Saving a plate does
-not query the Colorado court. A driver can authorize one Colorado Springs search for any state.
+not query the Colorado court. Older clients support one authorized Colorado Springs search for any state.
 An inconclusive response generates `COSPRINGS_LOOKUP_REVIEW` at most once per hour.
 Neither signal establishes a ticket. Both use fixed warning events with no vehicle or account
 details. The filter retains the latest local reference for each signal for up to 24 hours.

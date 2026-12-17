@@ -207,6 +207,7 @@ DC monitoring uses `city=us-dc-washington` and sends the plate and registration 
 - **GET tickets/** lists normalized details by vehicle. Monetary fields use integer cents.
 - **GET notifications/** lists new and changed ticket events. **POST notifications/{id}/read/** marks one read. The first check establishes a baseline. Subsequent new tickets and status changes also queue enabled email and device alerts. Other changes stay in the inbox.
 - **PATCH vehicles/{uuid}/** accepts and returns `{"notifications_enabled":false}` or the equivalent with `true`. The choice applies to the same plate and state in all cities for this account. It silences new inbox items, email and push notifications and cancels pending deliveries. Ticket checks, history and developer webhooks continue.
+- **DELETE vehicles/garage/{uuid}/** and **DELETE web/vehicles/garage/{uuid}/** use any subscription ID for the signed-in driver to stop all checks for that plate and state in one transaction. Confirm before deleting. This removes the associated tickets and notifications, leaving the garage and parking stays intact.
 - **DELETE vehicles/{uuid}/** stops that subscription and removes its tickets and notifications. Automatic expansion leaves stopped subscriptions alone. Removing the last subscription for a plate and state ends future expansion. Parking history is independent.
 
 ## Account storage

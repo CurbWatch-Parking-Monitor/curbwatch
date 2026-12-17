@@ -9,6 +9,7 @@ import {
   ViewChild,
   ElementRef,
 } from "@angular/core";
+import { normalizePlate } from "./candidates.js";
 import { DatePipe } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import {
@@ -16,7 +17,6 @@ import {
   AccountTicket,
   CityInfo,
   Enrolled,
-  Inbox,
   History,
   message,
 } from "./store";
@@ -26,7 +26,7 @@ import { Developer } from "./developer";
 import { BugReport } from "./bug-report";
 import { settingsPages } from "./routes";
 import { states, licenseTypes, VehicleNotifications } from "./garage";
-import { City, SYR, BUFFALO, DC, MONTGOMERY, NYC, places, money } from "./risk.ts";
+import { City, MONTGOMERY, NYC, places, money } from "./risk.ts";
 @Component({
   selector: "cw-settings",
   imports: [
@@ -52,31 +52,15 @@ export class Settings {
   @ViewChild("dialog") dialog!: ElementRef<HTMLDialogElement>;
   store = inject(Store);
   pages = settingsPages;
-  accounts = [
-    "monitor",
-    "inbox",
-    "history",
-    "profile",
-    "report",
-    "developer",
-    "plans",
-  ];
+  accounts = ["monitor", "history", "profile", "report", "developer", "plans"];
   names: Record<string, { name: string }> = {
     ...places,
     [MONTGOMERY]: { name: "Montgomery County, MD" },
   };
-  agencies: Record<string, CityInfo> = {};
-  get maryland() {
-    return this.code.startsWith("us-md-");
-  }
-  locations = Object.entries(places);
-  countyStates = states.filter((s) => !["AS", "GU", "MP", "PR", "VI"].includes(s));
+  agencies: CityInfo[] = [];
   states = states;
   nyc = NYC;
-  buffalo = BUFFALO;
-  dc = DC;
   montgomery = MONTGOMERY;
-  syr = SYR;
   money = money;
   plans = [
     ["Free", "Street activity by hour and day, reminders and ticket history"],
@@ -95,9 +79,10 @@ export class Settings {
   ticketCount = 0;
   nextTicketPage?: number;
   selected?: Enrolled;
-  messages: Inbox[] = [];
+  registrations: Enrolled[] = [];
+  registration?: Enrolled;
+  locations: Enrolled[] = [];
   history: History[] = [];
-  code = SYR;
   plate = "";
   state = "NY";
   license = "";
@@ -136,7 +121,8 @@ export class Settings {
     }
   }
   show(page: string) {
-    if (page === "plans") this.store.events.record("plan_previewed",{action:"view"});
+    if (page === "plans")
+      this.store.events.record("plan_previewed", { action: "view" });
     if (page !== "profile") {
       this.photo?.close();
       this.photo = undefined;
@@ -146,12 +132,14 @@ export class Settings {
     this.changingPassword = false;
     this.password = this.newPassword = "";
     this.dialog?.nativeElement.scrollTo(0, 0);
-    if (page === "monitor" || page === "inbox" || page === "history") {
+    if (page === "monitor" || page === "tickets") {
       void this.run(async () => {
-        if (page === "monitor") await this.load();
-        else if (page === "history")
-          this.history = await this.store.pages<History>("parking/");
-        else this.messages = await this.store.pages<Inbox>("notifications/");
+        await this.load();
+        if (this.page === "tickets" && this.selected) await this.loadTickets();
+      });
+    } else if (page === "history") {
+      void this.run(async () => {
+        this.history = await this.store.pages<History>("parking/");
       });
     }
   }
@@ -166,92 +154,154 @@ export class Settings {
       }),
     );
   }
-  async load() {
-    const results = await this.store.pages<CityInfo>("cities/");
-    this.agencies = {};
-    for (const city of results) {
-      if (city.code.startsWith("us-md-") && city.summary?.ticket_only) {
-        this.agencies[city.code] = city;
-      }
-      if (!places[city.code]) this.names[city.code] = { name: city.name };
+  async load(preferred = this.selected) {
+    const [cities, vehicles] = await Promise.all([
+      this.store.pages<CityInfo>("cities/"),
+      this.store.pages<Enrolled>("vehicles/"),
+    ]);
+    for (const city of cities) {
+      if (!places[city.code]) this.names[city.code] = city;
     }
-    this.cities = results.filter((c) => c.ticket_checks);
-    if (this.city.code === MONTGOMERY && this.cities.some((c) => c.code === MONTGOMERY)) {
-      this.code = MONTGOMERY;
-      this.state = "MD";
-    } else if (!this.cities.some((c) => c.code === this.code)) {
-      this.code = this.cities[0]?.code || SYR;
-      if (this.maryland) this.state = "MD";
-    }
-    this.vehicles = await this.store.pages<Enrolled>("vehicles/");
+    this.cities = cities.filter(
+      (c) => c.ticket_checks && !c.summary?.ticket_only,
+    );
+    this.agencies = cities.filter(
+      (c) => c.ticket_checks && c.summary?.ticket_only && c.summary.provider,
+    );
+    this.vehicles = vehicles;
+    this.registrations = vehicles.filter(
+      (v, i) =>
+        vehicles.findIndex(
+          (car) => car.state === v.state && car.plate === v.plate,
+        ) === i,
+    );
+    const current =
+      vehicles.find((v) => v.id === preferred?.id) ??
+      vehicles.find((v) => v.city === this.city.code) ??
+      vehicles[0];
+    this.selectVehicle(current, false);
   }
-  pickState(plate: string) {
-    this.state = this.store.cars.find((c) => c.plate === plate)?.state || "NY";
+  selectVehicle(car?: Enrolled, fetch = true) {
+    this.locations = car
+      ? this.vehicles.filter(
+          (v) => v.plate === car.plate && v.state === car.state,
+        )
+      : [];
+    this.registration = this.locations[0];
+    this.selected =
+      this.locations.find((v) => v.city === this.city.code) ?? car;
+    if (fetch && this.page === "tickets" && this.selected)
+      this.inspect(this.selected);
   }
-  enroll() {
+  agencyPortal(code: string) {
+    return this.agencies.find((agency) => agency.code === code)?.summary
+      ?.portal;
+  }
+  get pendingPermissions() {
+    if (
+      !this.selected ||
+      ["AS", "GU", "MP", "PR", "VI"].includes(this.selected.state)
+    )
+      return [];
+    return this.agencies.filter(
+      (agency) => !this.locations.some((v) => v.city === agency.code),
+    );
+  }
+  authorizeAgency(v: Enrolled, agency: CityInfo) {
     if (
       !confirm(
-        this.agencies[this.code]
-          ? "Authorize recurring checks for this agency? CurbWatch keeps its ticket history until you stop monitoring."
-          : "Authorize recurring checks here and in new locations as we add them? Agencies that require separate permission are excluded.",
+        `Authorize recurring checks for ${v.state} ${v.plate} with ${agency.name}? ${agency.summary?.provider} receives your plate and state. CurbWatch saves matching tickets to your account.`,
       )
     )
       return;
     void this.run(async () => {
-      if (this.code !== SYR) this.store.events.record("registration_entered",{method:"typed",correction:"not_applicable"});
       await this.store.private("vehicles/", "POST", {
-        plate: this.plate,
-        state: this.state,
-        city: this.code,
+        city: agency.code,
+        plate: v.plate,
+        state: v.state,
         confirmed: true,
-        ...(this.code === NYC ? { license_type: this.license } : {}),
       });
+      await this.load();
+    });
+  }
+  enroll() {
+    const plate = normalizePlate(this.plate);
+    if (!/^[A-Z0-9]{1,10}$/.test(plate)) {
+      this.error = "Enter a valid plate.";
+      return;
+    }
+    if (
+      !confirm(
+        `Authorize recurring checks for ${this.state} ${plate} in all supported locations, including future ones? Agencies requiring separate permission are excluded. CurbWatch shares registration details with ticket services, including your license type with NYC Open Data, and saves matching tickets to your account.`,
+      )
+    )
+      return;
+    void this.run(async () => {
+      this.store.events.record("registration_entered", {
+        method: "typed",
+        correction: "not_applicable",
+      });
+      const saved = await this.store.private<Enrolled[]>(
+        "vehicles/garage/",
+        "POST",
+        {
+          plate,
+          state: this.state,
+          license_type: this.license,
+          confirmed: true,
+        },
+      );
+      if (
+        !saved.length ||
+        saved.some((v) => v.plate !== plate || v.state !== this.state)
+      )
+        throw Error("Couldn’t confirm the saved registration.");
       this.plate = "";
       this.license = "";
-      await this.load();
+      await this.store.loadAccount();
+      await this.load(saved[0]);
+      this.dialog.nativeElement.scrollTo(0, 0);
     });
   }
   remove(v: Enrolled) {
     if (
-      confirm(
-        "Stop monitoring " +
-          v.plate +
-          " in " +
-          (this.names[v.city]?.name || v.city) +
-          "? This deletes its tickets and notifications for this location. Your garage entry stays saved.",
+      !confirm(
+        `Stop monitoring ${v.state} ${v.plate} everywhere? This deletes its account tickets and notifications in all locations. Your garage entry stays saved.`,
       )
     )
-      void this.run(async () => {
-        await this.store.private("vehicles/" + v.id + "/", "DELETE");
-        await this.load();
-      });
+      return;
+    void this.run(async () => {
+      await this.store.private("vehicles/garage/" + v.id + "/", "DELETE");
+      await this.load();
+    });
   }
   inspect(v: Enrolled) {
-    if (this.busy) return;
     this.selected = v;
+    void this.run(() => this.loadTickets());
+  }
+  async loadTickets() {
+    this.store.events.record("ticket_history_viewed", { entry: "monitoring" });
     this.nextTicketPage = 1;
     this.tickets = [];
     this.ticketCount = 0;
-    this.store.events.record("ticket_history_viewed",{entry:"monitoring"});
-    this.show("tickets");
-    this.moreTickets();
+    await this.fetchTickets();
   }
   moreTickets() {
-    const v = this.selected, page = this.nextTicketPage;
-    if (!v || !page) return;
-    void this.run(async () => {
-      const data = await this.store.ticketPage(v.id, page, this.tickets.map((t) => t.number));
-      if (this.selected !== v || this.page !== "tickets") return;
-      this.ticketCount = data.count;
-      this.tickets.push(...data.results);
-      this.nextTicketPage = data.next ? page + 1 : undefined;
-    });
+    void this.run(() => this.fetchTickets());
   }
-  read(m: Inbox) {
-    void this.run(async () => {
-      await this.store.private("notifications/" + m.id + "/read/", "POST", {});
-      m.read_at = new Date().toISOString();
-    });
+  private async fetchTickets() {
+    const v = this.selected,
+      page = this.nextTicketPage;
+    if (!v || !page) return;
+    const data = await this.store.ticketPage(
+      v.id,
+      page,
+      this.tickets.map((t) => t.number),
+    );
+    if (this.selected !== v || this.page !== "tickets") return;
+    this.ticketCount = data.count;
+    this.tickets.push(...data.results);
+    this.nextTicketPage = data.next ? page + 1 : undefined;
   }
   togglePush() {
     void this.run(() => this.store.togglePush());

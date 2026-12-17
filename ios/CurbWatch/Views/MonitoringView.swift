@@ -2,7 +2,6 @@ import SentrySwift
 import SwiftUI
 
 struct MonitoringView: View {
-    private struct Page<T: Decodable>: Decodable { let results: [T] }
     private struct AgencyInfo: Decodable {
         let ticket_only: Bool?
         let provider: String?
@@ -16,117 +15,56 @@ struct MonitoringView: View {
         let summary: AgencyInfo?
     }
 
-    private struct Registration {
-        var number = ""
-        var state = PlateState(code: "MD")!
-    }
-    private struct Enrollment: Encodable {
+    private struct AgencyConsent: Encodable {
+        let city: String
         let plate: String
         let state: String
-        let city: String
-        var license_type: String? = nil
         let confirmed = true
     }
 
-    let vehicles: [Vehicle]
+    let model: RiskModel
+    @State private var agencies: [City] = []
+    @State private var authorizing: City?
+    private struct Cities: Decodable { let results: [City] }
+
     @State private var subscriptions: [MonitoredVehicle] = []
-    @State private var available: Set<String> = []
+    @State private var registration = ""
+    @State private var available = false
     @State private var busy = false
     @State private var error: String?
-    @State private var adding: Enrollment?
+    @State private var adding: GarageRegistration?
     @State private var stopping: MonitoredVehicle?
-    @State private var agencies: [City] = []
-    @State private var registrations: [String: Registration] = [:]
-    @State private var countyPlate = ""
-    @State private var countyState = PlateState(code: "MD")!
-    @State private var buffaloPlate = ""
-    @State private var buffaloState = PlateState.newYork
-    @State private var dcPlate = ""
-    @State private var dcState = PlateState(code: "DC")!
-    @State private var nyPlate = ""
-    @State private var nyState = PlateState.newYork
-    @State private var nyType = ""
+    @State private var plate = ""
+    @State private var state = PlateState.newYork
+    @State private var license = ""
+
+    private var locations: [MonitoredVehicle] {
+        subscriptions.filter { $0.registration == registration }
+    }
 
     var body: some View {
         Form {
-            AccountPushSettings()
-            nycEnrollment
-            if available.contains(MontgomeryTicketServices.code) {
-                plateEnrollment(name: "Montgomery County", code: MontgomeryTicketServices.code,
-                                number: $countyPlate, state: $countyState)
-            }
-            marylandAgencies
-            if available.contains(BuffaloTicketServices.code) {
-                plateEnrollment(name: "Buffalo", code: BuffaloTicketServices.code,
-                                number: $buffaloPlate, state: $buffaloState)
-            }
-            Section {
-                if available.contains(DCTicketServices.code) {
-                    TextField("Plate number", text: $dcPlate)
-                    .onChange(of: dcPlate.isEmpty) { _, empty in
-                        if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
-                    }
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                    Picker("Registration state", selection: $dcState) {
-                        ForEach(PlateState.byName) { state in
-                            Text("\(state.name) (\(state.code))").tag(state)
+            if let vehicle = locations.first {
+                Section {
+                    Picker("Vehicle", selection: $registration) {
+                        ForEach(Set(subscriptions.map(\.registration)).sorted(), id: \.self) { name in
+                            Text(name).tag(name)
                         }
                     }
-                    Button("Monitor DC tickets") {
-                        guard let plate = PlateText.validated(dcPlate) else { return }
-                        adding = Enrollment(plate: plate, state: dcState.code, city: DCTicketServices.code)
+                    NavigationLink("Ticket history") {
+                        MonitoringHistory(locations: locations)
+                            .sentryReplayMask()
                     }
-                    .disabled(PlateText.validated(dcPlate) == nil || subscriptions.contains {
-                        $0.city == DCTicketServices.code && $0.plate == PlateText.validated(dcPlate) && $0.state == dcState.code
-                    })
-                } else {
-                    Text("DC monitoring is currently unavailable.")
-                }
-                DCTicketLinks()
-            } header: {
-                Text("Washington, DC")
-            } footer: {
-                Text("DC matches your plate and registration state. CurbWatch checks tickets currently due about once an hour. A ticket disappearing from the portal does not confirm it was paid.")
-            }
-            Section("Plates monitored by this account") {
-                Text("Monitor up to five plates. Each plate and state counts once across all cities. Add up to three per hour and five in 24 hours. Stop monitoring a plate in every city to free a spot.")
-                if subscriptions.isEmpty { Text("No plates enrolled.") }
-                let groups = Dictionary(grouping: subscriptions, by: \.registration)
-                ForEach(groups.keys.sorted(), id: \.self) { registration in
-                    if let cities = groups[registration], let vehicle = cities.first {
-                        VStack(alignment: .leading) {
-                            Text(registration).font(.headline)
-                            MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $subscriptions)
-                        }
-                        ForEach(cities) { item in
-                            Button("Stop monitoring \(item.label)", role: .destructive) { stopping = item }
-                        }
-                    }
+                    MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $subscriptions)
+                        .id(vehicle.id)
+                    agencyPermissions(vehicle)
+                    Button("Stop monitoring \(registration)", role: .destructive) { stopping = vehicle }
                 }
             }
-            Section {
-                if !available.contains("us-ny-syracuse") {
-                    Text("Syracuse monitoring is currently unavailable.")
-                } else if vehicles.isEmpty {
-                    Text("Save a plate with its state in Vehicles first.")
-                } else {
-                    ForEach(vehicles) { vehicle in
-                        if let state = vehicle.state {
-                            if !subscriptions.contains(where: { $0.city == "us-ny-syracuse" && $0.plate == vehicle.plate && $0.state == state.code }) {
-                                Button("Monitor \(state.code) \(vehicle.plate)") {
-                                    adding = Enrollment(plate: vehicle.plate, state: state.code, city: "us-ny-syracuse")
-                                }
-                            }
-                        } else {
-                            Text("Set a state for \(vehicle.plate) in Vehicles first.")
-                        }
-                    }
-                }
-            } header: {
-                Text("Syracuse")
-            } footer: {
-                Text("CurbWatch saves enrolled plates and checks them hourly. Syracuse matches by plate alone. Verify the tickets belong to you. Monitoring continues after sign-out or removing a local plate.")
+            if available {
+                enrollment
+            } else if !busy && error == nil {
+                Text("New monitoring is currently unavailable.")
             }
             if busy { ProgressView() }
             if let error {
@@ -137,160 +75,137 @@ struct MonitoringView: View {
         .disabled(busy)
         .navigationTitle("Ticket monitoring")
         .task { await refresh() }
-        .confirmationDialog("Authorize recurring checks?", isPresented: Binding(
+        .confirmationDialog("Authorize recurring checks in all supported locations, including future ones?", isPresented: Binding(
             get: { adding != nil }, set: { if !$0 { adding = nil } }
-        ), presenting: adding) { enrollment in
-            Button(enrollment.city == NYCTicketServices.code ? "Authorize NYC checks for \(enrollment.plate)" : "Authorize hourly checks for \(enrollment.plate)") {
-                if enrollment.city != "us-ny-syracuse" {
-                    Analytics.shared.record("registration_entered", ["method": "typed", "correction": "not_applicable"])
-                }
-                Task { await refresh(enroll: enrollment) }
+        ), titleVisibility: .visible, presenting: adding) { item in
+            Button("Authorize checks for \(item.state) \(item.plate)") {
+                Analytics.shared.record("registration_entered", ["method": "typed", "correction": "not_applicable"])
+                Task { await refresh(enroll: item) }
             }
-        } message: { enrollment in
-            if enrollment.city == NYCTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch sends its plate, state and license type to NYC Open Data and saves matching parking tickets to your account. New tickets are published weekly. Alerts can arrive after the ticket date.")
-            } else if let agency = agencies.first(where: { $0.code == enrollment.city }),
-                      let provider = agency.summary?.provider, let name = agency.name {
-                Text("Only enroll a vehicle you’re authorized to monitor. CurbWatch sends its plate and state to \(provider) for \(name) and saves ticket history to your account.")
-            } else if enrollment.city == MontgomeryTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch sends its plate and state to Montgomery County and saves matching tickets to your account.")
-            } else if enrollment.city == BuffaloTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch sends its plate and registration state to BuffaloNYBillPay and saves matching tickets to your account.")
-            } else if enrollment.city == DCTicketServices.code {
-                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch stores its plate, state and ticket details for alerts. DC DMV receives the plate and state; CapSolver receives only the CAPTCHA image.")
-            } else {
-                Text("Only enroll a vehicle you’re authorized to monitor. Checks expand to new locations unless they require separate permission. CurbWatch stores its plate, state and ticket details and can notify you by email and push.")
-            }
+        } message: { _ in
+            Text("CurbWatch shares registration details with ticket services, including your license type with NYC Open Data, and saves matching tickets to your account.")
         }
-        .confirmationDialog("Stop checks here and remove this location’s tickets and notifications?", isPresented: Binding(
+        .confirmationDialog("Authorize recurring checks with this agency?", isPresented: Binding(
+            get: { authorizing != nil }, set: { if !$0 { authorizing = nil } }
+        ), titleVisibility: .visible, presenting: authorizing) { agency in
+            if let vehicle = locations.first {
+                Button("Authorize \(agency.name ?? agency.code) for \(vehicle.registration)") {
+                    let consent = AgencyConsent(city: agency.code, plate: vehicle.plate, state: vehicle.state)
+                    Task { await refresh(consent: consent) }
+                }
+            }
+        } message: { agency in
+            Text("\(agency.summary?.provider ?? agency.code) receives your plate and registration state for hourly checks. CurbWatch saves matching tickets to your account.")
+        }
+        .confirmationDialog("Stop monitoring this plate everywhere?", isPresented: Binding(
             get: { stopping != nil }, set: { if !$0 { stopping = nil } }
         ), titleVisibility: .visible, presenting: stopping) { item in
-            Button("Stop monitoring", role: .destructive) { Task { await refresh(remove: item.id) } }
+            Button("Stop monitoring \(item.registration)", role: .destructive) {
+                Task { await refresh(remove: item.id) }
+            }
+        } message: { _ in
+            Text("This deletes its account tickets and notifications in all locations. Your garage entry stays saved.")
         }
     }
 
-    private var marylandAgencies: some View {
-        ForEach(agencies, id: \.code) { agency in
-            let registration = Binding<Registration>(
-                get: { registrations[agency.code] ?? Registration() },
-                set: { registrations[agency.code] = $0 }
-            )
-            plateEnrollment(name: agency.name ?? agency.code, code: agency.code,
-                            number: registration.number, state: registration.state, agency: agency.summary)
+    @ViewBuilder
+    private func agencyPermissions(_ vehicle: MonitoredVehicle) -> some View {
+        let pending = agencies.filter { agency in !locations.contains { $0.city == agency.code } }
+        if !pending.isEmpty && !["AS", "GU", "MP", "PR", "VI"].contains(vehicle.state) {
+            DisclosureGroup("Additional permissions") {
+                Text("These Maryland agencies require separate permission for hourly checks.")
+                ForEach(pending, id: \.code) { agency in
+                    Button("Authorize \(agency.name ?? agency.code)") { authorizing = agency }
+                        .buttonStyle(.borderless)
+                }
+            }
         }
     }
 
-    private func plateEnrollment(
-        name: String, code: String, number: Binding<String>, state: Binding<PlateState>,
-        agency: AgencyInfo? = nil
-    ) -> some View {
-        let plate = PlateText.validated(number.wrappedValue)
-        let county = code == MontgomeryTicketServices.code || agency != nil
-        let states = PlateState.byName.filter { !county || !["AS", "GU", "MP", "PR", "VI"].contains($0.code) }
-        return Section {
-            TextField("\(name) plate number", text: number)
-                    .onChange(of: number.wrappedValue.isEmpty) { _, empty in
-                        if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
-                    }
+    private var enrollment: some View {
+        Section {
+            TextField("Plate number", text: $plate)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
-            Picker("Registration state", selection: state) {
-                ForEach(states) { item in
+                .onChange(of: plate.isEmpty) { _, empty in
+                    if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
+                }
+            Picker("Registration state", selection: $state) {
+                ForEach(PlateState.byName) { item in
                     Text("\(item.name) (\(item.code))").tag(item)
                 }
             }
-            Button("Monitor \(name) tickets") {
-                guard let plate else { return }
-                adding = Enrollment(plate: plate, state: state.wrappedValue.code, city: code)
-            }
-            .disabled(plate == nil || subscriptions.contains {
-                $0.city == code && $0.plate == plate && $0.state == state.wrappedValue.code
-            })
-            NavigationLink("\(name) ticket history") {
-                ScrollView { CitySubscriptions(code: code, name: name, entry: "monitoring").padding() }
-                    .navigationTitle("\(name) parking tickets")
-                    .sentryReplayMask()
-            }
-        } header: {
-            Text(name)
-        } footer: {
-            if let agency, let provider = agency.provider {
-                Text("\(provider) receives your plate and state. Checks run about hourly. Records can be delayed or incomplete.")
-                if let portal = agency.portal, portal.scheme == "https" {
-                    Link("Verify balances with \(name)", destination: portal).observingPortal("lookup")
+            Picker("License Type", selection: $license) {
+                Text("Choose a code").tag("")
+                ForEach(NYCTicketServices.types, id: \.self) { code in
+                    Text(code == "PAS" ? "PAS · Passenger" : code == "COM" ? "COM · Commercial" : code).tag(code)
                 }
-            } else if county {
-                Text("Montgomery County receives your plate and state. Tickets can take up to seven days to appear.")
-            } else {
-                Text("BuffaloNYBillPay receives your plate and state. A missing ticket does not confirm payment.")
             }
+            Button("Authorize recurring checks") {
+                guard let number = PlateText.validated(plate) else { return }
+                adding = GarageRegistration(plate: number, state: state.code, license_type: license)
+            }
+            .disabled(PlateText.validated(plate) == nil || license.isEmpty)
+        } header: {
+            Text("Monitor a plate")
+        } footer: {
+            Text("Checks cover all supported locations, including new ones as they’re added. Some Maryland agencies require separate permission. Only monitor vehicles you own or have permission to manage. Monitor up to five plates. Add up to three per hour and five in 24 hours.")
         }
     }
 
-    private var nycEnrollment: some View {
-        Section {
-            if available.contains(NYCTicketServices.code) {
-                TextField("NYC plate number", text: $nyPlate)
-                    .onChange(of: nyPlate.isEmpty) { _, empty in
-                        if !empty { Analytics.shared.record("vehicle_add_started", ["entry": "monitoring"]) }
-                    }
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                Picker("Registration state", selection: $nyState) {
-                    ForEach(PlateState.byName) { state in
-                        Text("\(state.name) (\(state.code))").tag(state)
-                    }
-                }
-                Picker("License Type", selection: $nyType) {
-                    Text("Choose a code").tag("")
-                    ForEach(NYCTicketServices.types, id: \.self) { type in
-                        Text(type).tag(type)
-                    }
-                }
-                Button("Monitor NYC parking tickets") {
-                    guard let plate = PlateText.validated(nyPlate) else { return }
-                    adding = Enrollment(plate: plate, state: nyState.code, city: NYCTicketServices.code, license_type: nyType)
-                }
-                .disabled(nyType.isEmpty || PlateText.validated(nyPlate) == nil || subscriptions.contains {
-                    $0.city == NYCTicketServices.code && $0.plate == PlateText.validated(nyPlate)
-                        && $0.state == nyState.code && $0.license_type == nyType
-                })
-            } else {
-                Text("NYC monitoring is currently unavailable.")
-            }
-            NavigationLink("NYC ticket history") {
-                ScrollView { NYCTicketHistory(entry: "monitoring").padding() }.navigationTitle("NYC parking tickets")
-                    .sentryReplayMask()
-            }
-            Link("Check with NYC Finance", destination: NYCTicketServices.lookup).observingPortal("lookup")
-        } header: {
-            Text("New York City")
-        } footer: {
-            Text("Match the license type on your registration, such as PAS for passenger plates. NYC publishes new and open tickets on Sundays and status changes Tuesday through Sunday. The first check saves existing tickets without sending alerts.")
-        }
-    }
-
-    private func refresh(enroll: Enrollment? = nil, remove: UUID? = nil) async {
-        guard !busy else { return }
+    private func refresh(enroll: GarageRegistration? = nil, remove: UUID? = nil, consent: AgencyConsent? = nil) async {
+        guard !busy, let owner = AccountSession.shared.user?.id else { return }
         busy = true
         error = nil
         defer { busy = false }
         let account = AccountSession.shared
         do {
             if let enroll {
-                _ = try await account.privateRequest("vehicles/", method: "POST", body: JSONEncoder().encode(enroll))
+                try await account.monitorGaragePlate(enroll, owner: owner)
+                await model.reloadAccount()
+                registration = "\(enroll.state) \(enroll.plate)"
+                plate = ""
+                license = ""
+            }
+            if let consent {
+                _ = try await account.privateRequest("vehicles/", method: "POST", body: JSONEncoder().encode(consent))
             }
             if let remove {
-                _ = try await account.privateRequest("vehicles/\(remove.uuidString.lowercased())/", method: "DELETE")
+                _ = try await account.privateRequest("vehicles/garage/\(remove.uuidString.lowercased())/", method: "DELETE")
             }
             subscriptions = try await account.monitoredVehicles()
+            if locations.isEmpty { registration = subscriptions.first?.registration ?? "" }
             let cities = try await MobileAPI.shared.send("cities/", method: "GET")
-            let enabled = try JSONDecoder().decode(Page<City>.self, from: cities).results.filter(\.ticket_checks)
-            available = Set(enabled.map(\.code))
-            agencies = enabled.filter {
-                $0.code.hasPrefix("us-md-") && $0.summary?.ticket_only == true &&
-                    $0.name != nil && $0.summary?.provider != nil
-            }
+            let enabled = try JSONDecoder().decode(Cities.self, from: cities).results.filter(\.ticket_checks)
+            available = enabled.contains { $0.summary?.ticket_only != true }
+            agencies = enabled.filter { $0.summary?.ticket_only == true && $0.name != nil && $0.summary?.provider != nil }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct MonitoringHistory: View {
+    let locations: [MonitoredVehicle]
+    @State private var selected: UUID?
+
+    var body: some View {
+        List {
+            if let item = locations.first(where: { $0.id == selected }) ?? locations.first {
+                Picker("Ticket location", selection: Binding(get: { item.id }, set: { selected = $0 })) {
+                    ForEach(locations) { vehicle in
+                        Text([vehicle.locationName, vehicle.license_type ?? ""].filter { !$0.isEmpty }.joined(separator: " ")).tag(vehicle.id)
+                    }
+                }
+                RegistrationHistory(vehicle: item).id(item.id)
+                if item.city == NYCTicketServices.code {
+                    Link("Check with NYC Finance", destination: NYCTicketServices.lookup).observingPortal("lookup")
+                } else if item.city == MontgomeryTicketServices.code {
+                    Link("Check with Montgomery County", destination: MontgomeryTicketServices.lookup).observingPortal("lookup")
+                } else if item.city == DCTicketServices.code {
+                    DCTicketLinks()
+                }
+            }
+        }
+        .navigationTitle("Ticket history")
+        .onAppear { Analytics.shared.record("ticket_history_viewed", ["entry": "monitoring"]) }
     }
 }

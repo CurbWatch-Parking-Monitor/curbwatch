@@ -21,90 +21,6 @@ struct DCTicketLinks: View {
     }
 }
 
-private struct ColoradoTicketLinks: View {
-    var city: String?
-    @State private var vehicles: [MonitoredVehicle] = []
-    @State private var selected: UUID?
-    @State private var checking = false
-    @State private var message = ""
-    @State private var copied = false
-
-    private var links: [ColoradoParking.Portal] {
-        let portals = ColoradoParking.portals
-        return portals.filter { $0.code == city } + portals.filter { $0.code != city }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Colorado parking tickets").font(.headline)
-            Text("These are one-time searches. Links open without your plate.")
-                .font(.footnote).foregroundStyle(.secondary)
-            if let vehicle = vehicles.first(where: { $0.id == selected }) {
-                Picker("Saved plate", selection: $selected) {
-                    ForEach(vehicles) { car in
-                        Text(car.registration).tag(Optional(car.id))
-                    }
-                }
-                .disabled(checking)
-                .onChange(of: selected) {
-                    message = ""
-                    copied = false
-                }
-                Button(copied ? "Plate copied" : "Copy plate") {
-                    UIPasteboard.general.string = vehicle.plate
-                    copied = true
-                }
-            } else if !message.isEmpty {
-                Text(message).font(.footnote)
-            }
-            ForEach(links) { portal in
-                if portal.code == ColoradoParking.springs, let vehicle = vehicles.first(where: { $0.id == selected }) {
-                    Text("Colorado Springs Municipal Court").font(.headline)
-                    Text("Checking sends this plate to nCourt once. Only check a vehicle you’re authorized to use. The court doesn’t filter by state.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button(checking ? "Checking…" : "Check \(vehicle.plate) with nCourt") {
-                        Task { await check(vehicle.id) }
-                    }.disabled(checking)
-                    if !message.isEmpty { Text(message).font(.callout) }
-                }
-                Link(destination: portal.url) {
-                    Label("\(portal.city) parking tickets", systemImage: "arrow.up.right.square")
-                }.observingPortal("lookup")
-                if let hint = portal.hint {
-                    Text(hint).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .task {
-            do {
-                let rows = try await AccountSession.shared.monitoredVehicles()
-                var seen = Set<String>()
-                vehicles = rows.filter { seen.insert($0.registration).inserted }
-                selected = vehicles.first?.id
-            } catch {
-                message = "Couldn’t load saved plates. Use the links below to check directly."
-            }
-        }
-    }
-
-    private func check(_ vehicle: UUID) async {
-        guard !checking, vehicle == selected else { return }
-        checking = true
-        message = ""
-        defer { checking = false }
-        do {
-            switch try await AccountSession.shared.checkColoradoSprings(vehicle: vehicle) {
-            case .noPayableRecords:
-                message = "The court found no payable records for this plate. Recent tickets may be missing."
-            case .reviewRequired:
-                message = "Check the court site to verify the result. The court searches across states."
-            }
-        } catch {
-            message = "Couldn’t check this plate. Try the court site directly."
-        }
-    }
-}
-
 /// The overview combines balances across the garage. Each row opens one vehicle's history.
 struct VehiclesPage: View {
     let model: RiskModel
@@ -117,18 +33,7 @@ struct VehiclesPage: View {
     @State private var showingSyracuse = false
 
     var body: some View {
-        if model.isColorado && !showingSyracuse {
-            PanelPage(obstruction: obstruction) {
-                PanelTitle(symbol: "licenseplate.fill", caption: "\(model.city?.city ?? "Colorado")", title: "Parking tickets") {
-                    EmptyView()
-                }
-            } content: {
-                VStack(alignment: .leading, spacing: 18) {
-                    ColoradoTicketLinks(city: model.ticketCity).id(AccountSession.shared.user?.id)
-                    Button("View Syracuse vehicles") { showingSyracuse = true }
-                }
-            }
-        } else if model.isMontgomery && !showingSyracuse {
+        if model.isMontgomery && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "Montgomery County, MD", title: "Parking tickets") {
                     EmptyView()
@@ -202,9 +107,7 @@ struct VehiclesPage: View {
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
-                if model.isColorado {
-                    Button("Back to Colorado tickets") { showingSyracuse = false }
-                } else if model.isMontgomery {
+                if model.isMontgomery {
                     Button("Back to Montgomery County tickets") { showingSyracuse = false }
                 } else if model.isWashingtonDC {
                     Button("Back to DC tickets") { showingSyracuse = false }
@@ -219,9 +122,6 @@ struct VehiclesPage: View {
                     }
                 } else {
                     VehiclesSummary(garage: garage, panel: panel)
-                }
-                if !model.isColorado {
-                    ColoradoTicketLinks().id(AccountSession.shared.user?.id)
                 }
                 Group {
                     if isEmpty {

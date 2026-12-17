@@ -13,8 +13,8 @@ struct MonitoredVehicle: Decodable, Identifiable {
 
     var registration: String { "\(state) \(plate)" }
 
-    var label: String {
-        let place = switch city {
+    var locationName: String {
+        switch city {
         case NYCTicketServices.code: "NYC"
         case BuffaloTicketServices.code: "Buffalo"
         case DCTicketServices.code: "DC"
@@ -25,7 +25,10 @@ struct MonitoredVehicle: Decodable, Identifiable {
         case "us-ny-syracuse": "Syracuse"
         default: city
         }
-        return [place, state, plate, license_type ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var label: String {
+        return [locationName, state, plate, license_type ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -34,32 +37,6 @@ enum ColoradoParking {
     static let springs = "us-co-colorado-springs"
     static let denver = "us-co-denver"
     static let sweeping = URL(string: "https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules")!
-    struct Portal: Identifiable {
-        let code: String
-        let city: String
-        let url: URL
-        var hint: String?
-        var id: URL { url }
-    }
-
-    static let portals = [
-        Portal(code: denver, city: "Denver", url: URL(string: "https://denvergov.org/Vehicles-Parking/Parking/Tickets-and-Towing/Pay-a-Parking-Ticket")!,
-               hint: "Use a plate, VIN or citation number."),
-        Portal(code: "aurora", city: "Aurora", url: URL(string: "https://www.auroragov.org/residents/park_aurora/how_to_pay_a_parking_citation")!),
-        Portal(code: boulder, city: "Boulder street", url: URL(string: "https://boulder.aimsparking.com/tickets/?cmd=search")!,
-               hint: "Enter the ticket number and plate in AIMS."),
-        Portal(code: boulder, city: "Boulder downtown garage", url: URL(string: "https://payments.metropolis.io/")!,
-               hint: "For the five city garages, choose Search by license plate and enter the plate and state in Metropolis."),
-        Portal(code: springs, city: "Colorado Springs", url: URL(string: "https://www.ncourt.com/x-press/x-onlinepayments.aspx?juris=936BE52E-C56E-460D-A461-3AF6C25A19FD")!,
-               hint: "Choose License Plate on the court site. Recent tickets may take five days to appear."),
-        Portal(code: "fort-collins", city: "Fort Collins", url: URL(string: "https://www.fortcollins.gov/Services/Parking/Pay-Your-Parking-Ticket")!)
-    ]
-
-    enum CourtResult: String, Decodable {
-        case noPayableRecords = "no_payable_records"
-        case reviewRequired = "review_required"
-    }
-
 }
 
 enum MontgomeryTicketServices {
@@ -110,19 +87,13 @@ struct GarageRegistration: Encodable, Sendable {
     let plate: String
     let state: String
     let license_type: String
-    var notifications_enabled = true
+    // Settings preserves the registration’s current alert preference.
+    var notifications_enabled: Bool? = nil
     let confirmed = true
     var car: AccountCar?
 }
 
 extension AccountSession {
-    func checkColoradoSprings(vehicle: UUID) async throws -> ColoradoParking.CourtResult {
-        struct Response: Decodable { let result: ColoradoParking.CourtResult }
-        let data = try await privateRequest("vehicles/\(vehicle.uuidString.lowercased())/colorado-springs/",
-                                            method: "POST", body: JSONEncoder().encode(["confirmed": true]))
-        return try JSONDecoder().decode(Response.self, from: data).result
-    }
-
     func monitorGaragePlate(_ registration: GarageRegistration, owner: Int) async throws {
         guard user?.id == owner else { throw CancellationError() }
         let data = try await privateRequest("vehicles/garage/", method: "POST",
@@ -130,7 +101,7 @@ extension AccountSession {
         let saved = try JSONDecoder().decode([MonitoredVehicle].self, from: data)
         guard !saved.isEmpty, saved.allSatisfy({ vehicle in
             vehicle.plate == registration.plate && vehicle.state == registration.state &&
-                (vehicle.notifications_enabled ?? true) == registration.notifications_enabled &&
+                (registration.notifications_enabled == nil || registration.notifications_enabled == (vehicle.notifications_enabled ?? true)) &&
                 (vehicle.city != NYCTicketServices.code || vehicle.license_type == registration.license_type)
         }) else { throw URLError(.badServerResponse) }
     }

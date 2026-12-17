@@ -135,11 +135,11 @@ export class Session {
     const initialAccount = this.store.restore();
     navigator.serviceWorker?.addEventListener("message", async ({ data }) => {
       if (data?.page !== "vehicles" && data?.page !== "parked") return;
-      const inbox = data.page === "vehicles";
+      const ticketAlert = data.page === "vehicles";
       // On a cold launch wait for the existing cookie check, never a future login.
       if (this.checking) await initialAccount;
       if (this.store.user) {
-        if (inbox) this.store.events.alert("web_push");
+        if (ticketAlert) this.store.events.alert("web_push");
         else if (
           !data.local ||
           this.store.current?.owner === this.store.user.id
@@ -153,8 +153,8 @@ export class Session {
       }
       if (!this.app?.city) {
         // A notification can arrive while the driver is still logging in.
-        history.replaceState(null, "", inbox ? "#settings/inbox" : "#parked");
-      } else if (inbox) this.app.configure("inbox");
+        history.replaceState(null, "", ticketAlert ? "#settings/tickets" : "#parked");
+      } else if (ticketAlert) this.app.configure("tickets");
       else this.app.go("parked");
     });
     await initialAccount;

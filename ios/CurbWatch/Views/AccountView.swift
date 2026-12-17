@@ -2,29 +2,31 @@ import SwiftUI
 
 struct LegalLinks: View {
     var body: some View {
-        Section {
-            Link("Privacy Policy", destination: MobileAPI.privacyURL)
-            Link("Terms and Conditions", destination: MobileAPI.termsURL)
+        Link(destination: MobileAPI.privacyURL) {
+            Label("Privacy Policy", systemImage: "arrow.up.right.square")
+        }
+        Link(destination: MobileAPI.termsURL) {
+            Label("Terms of Service", systemImage: "arrow.up.right.square")
         }
     }
 }
 
 struct AccountPushSettings: View {
-    var vehicles: [Vehicle]? = nil
+    let model: RiskModel
     @State private var isTestFlight = false
 
     var body: some View {
         Section {
-            if let vehicles {
+            if AccountSession.shared.signedIn {
                 NavigationLink {
-                    MonitoringView(vehicles: vehicles)
+                    MonitoringView(model: model)
                 } label: {
                     Label("Ticket monitoring", systemImage: "car")
                 }
             }
             TicketPushControls(showTest: isTestFlight)
         } header: {
-            Text("Monitored vehicles")
+            Text("Ticket alerts")
         } footer: {
             Text("Get new tickets and status changes on this iPhone even when CurbWatch is closed. The first check saves existing tickets without alerting you.")
         }

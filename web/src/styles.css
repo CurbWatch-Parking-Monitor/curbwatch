@@ -145,11 +145,31 @@ cw-map {
 .map-base {
   cursor: grab;
 }
-/* The camera buffer is downsampled. Keep the gesture target pixel-aligned
-   with the street layer even when the buffer dimensions round up or down. */
 .map-base .maplibregl-canvas {
   width: 100% !important;
   height: 100% !important;
+}
+/* Show the startup credit long enough to read. Sources stay in Data & privacy. */
+.map-attribution {
+  position: absolute;
+  top: var(--top);
+  left: var(--side);
+  max-width: calc(100% - 110px);
+  background: var(--glass);
+  color: var(--ink);
+  padding: 4px 8px;
+  border-radius: 8px;
+  pointer-events: none;
+  animation: map-credit 250ms 5s forwards;
+}
+@media (min-width: 730px) {
+  .expanded .map-attribution {
+    left: calc(var(--side) + 402px);
+    max-width: calc(100% - var(--side) - var(--right) - 525px);
+  }
+}
+@keyframes map-credit {
+  to { opacity: 0; visibility: hidden; }
 }
 .map-base:active {
   cursor: grabbing;
@@ -1576,5 +1596,8 @@ cw-bug-report {
   * {
     transition: none !important;
     animation: none !important;
+  }
+  .map-attribution {
+    animation: map-credit 0s 5s forwards !important;
   }
 }

@@ -10,11 +10,13 @@ import {
   ChangeDetectionStrategy,
 } from "@angular/core";
 import type { Map as MapGL } from "maplibre-gl";
+import { basemap } from "./basemap.ts";
 import {
   Block,
   BUFFALO,
-  City,
   DC,
+  City,
+  MONTGOMERY,
   Point,
   colors,
   nearest,
@@ -49,6 +51,13 @@ import {
 } from "./region.ts";
 
 type Shape = [string, number[], string];
+type RoadLabel = [
+  name: string,
+  x: number,
+  y: number,
+  angle: number,
+  length: number,
+];
 @Component({
   selector: "cw-map",
   imports: [Icon],
@@ -131,15 +140,25 @@ export class StreetMap {
   @ViewChild("base") base!: ElementRef<HTMLDivElement>;
   @ViewChild("labels") labels!: ElementRef<HTMLDivElement>;
   @ViewChild("surface") surface!: ElementRef<HTMLCanvasElement>;
-  dc = DC;
   sign?: Point;
   pin?: Point;
   dot?: Point;
   corner?: Point;
   zone = inject(NgZone);
   map?: MapGL;
+  private vectorReady = false;
+  private mapDark = false;
+  private retry?: number;
+  private readonly lifetime = new AbortController();
   shapes: Shape[] = [];
+  bethesda?: {
+    origin: Point;
+    bounds: Bounds;
+    path: Path2D;
+    labels: RoadLabel[];
+  };
   region?: Region;
+  readonly dc = DC;
   readonly buffalo = BUFFALO;
   readonly syracuse = SYR;
   cityPins: { code: string; name: string; x: number; y: number }[] = [];
@@ -177,7 +196,10 @@ export class StreetMap {
         this.painted = undefined;
         const fitted = this.zoom <= this.fit.zoom + 0.01;
         this.fit = overview(el.clientWidth, el.clientHeight);
-        this.map?.resize();
+        // setPixelRatio also resizes the camera and WebGL drawing buffer.
+        this.map?.setPixelRatio(
+          canvasRatio(el.clientWidth, el.clientHeight, devicePixelRatio),
+        );
         if (fitted) this.showAll();
         else if (this.wide) this.redraw();
         else this.fly(this.focus);
@@ -200,6 +222,14 @@ export class StreetMap {
           this.redraw();
         })
         .catch(() => {});
+      fetch("/bethesda-context.json")
+        .then((r) => r.json())
+        .then(({ origin, bounds, path, labels }) => {
+          this.bethesda = { origin, bounds, path: new Path2D(path), labels };
+          this.painted = undefined;
+          this.redraw();
+        })
+        .catch(() => {});
     });
     if (!document.createElement("canvas").getContext("webgl2")) {
       this.fallback(el);
@@ -210,14 +240,20 @@ export class StreetMap {
       if (this.destroyed) return;
       this.zone.runOutsideAngular(() => {
         lib.setWorkerUrl("/map-worker.mjs");
-        // MapLibre handles camera, multitouch and keyboard navigation. Draw the offline
-        // layers in a single pass so devices without WebGL can use the same renderer.
+        this.mapDark = this.dark;
         const map = (this.map = new lib.Map({
           container: el,
-          style: { version: 8, sources: {}, layers: [] },
-          // Only the camera and DOM controls use MapLibre. Its transparent
-          // WebGL surface sits behind the independent, full-size street canvas.
-          pixelRatio: 0.125,
+          style: basemap(this.dark),
+          pixelRatio: canvasRatio(
+            el.clientWidth,
+            el.clientHeight,
+            devicePixelRatio,
+          ),
+          transformRequest: (url) => ({
+            url,
+            credentials: "same-origin",
+            referrerPolicy: "no-referrer",
+          }),
           canvasContextAttributes: { powerPreference: "low-power" },
           center: this.center,
           zoom: this.zoom,
@@ -233,6 +269,7 @@ export class StreetMap {
           touchPitch: false,
           renderWorldCopies: false,
         }));
+        this.watchBasemap(map);
         // Let wheel and pinch events over a city label reach the map handlers.
         map.getCanvasContainer().append(this.labels.nativeElement);
         map.touchZoomRotate.disableRotation();
@@ -259,13 +296,54 @@ export class StreetMap {
       this.fallback(el);
     }
   }
+  private basemapReady(ready: boolean) {
+    if (ready === this.vectorReady || this.destroyed) return;
+    this.vectorReady = ready;
+    this.painted = undefined;
+    this.redraw();
+  }
+  private watchBasemap(map: MapGL) {
+    // A loaded style (or even an idle map) can contain only failed tiles.
+    // Leave the bundled map in place until real vector data has rendered.
+    let hasTiles = false;
+    const reload = () => {
+      clearTimeout(this.retry);
+      this.retry = undefined;
+      hasTiles = false;
+      if (navigator.onLine && !this.destroyed)
+        map.setStyle(basemap(this.dark), { diff: false });
+    };
+    const unavailable = () => {
+      this.basemapReady(false);
+      if (!this.retry && navigator.onLine && !this.destroyed)
+        this.retry = window.setTimeout(reload, 30000);
+    };
+    map.on("sourcedata", (e) => {
+      if (e.sourceId === "osm" && e.tile) hasTiles = true;
+    });
+    map.on("idle", () => {
+      if (hasTiles && !this.retry && navigator.onLine) this.basemapReady(true);
+    });
+    map.on("error", unavailable);
+    map.on("webglcontextlost", () => this.basemapReady(false));
+    map.on("webglcontextrestored", reload);
+    const { signal } = this.lifetime;
+    window.addEventListener("offline", unavailable, { signal });
+    window.addEventListener("online", reload, { signal });
+  }
   ngOnChanges() {
+    if (this.map && this.mapDark !== this.dark) {
+      this.mapDark = this.dark;
+      this.map.setStyle(basemap(this.dark));
+    }
     this.painted = undefined;
     this.redraw();
   }
   ngOnDestroy() {
     this.destroyed = true;
     this.observer?.disconnect();
+    this.lifetime.abort();
+    clearTimeout(this.retry);
     this.map?.remove();
     clearTimeout(this.moveTimer);
     cancelAnimationFrame(this.frame);
@@ -279,6 +357,7 @@ export class StreetMap {
   }
   showAll() {
     clearTimeout(this.moveTimer);
+    this.basemapReady(false);
     this.center = this.fit.center;
     this.zoom = this.fit.zoom;
     this.scale = scaleAt(this.zoom);
@@ -297,6 +376,12 @@ export class StreetMap {
     const w = el.clientWidth,
       h = el.clientHeight,
       narrow = w < 730;
+    if (
+      this.wide ||
+      Math.abs(this.center[0] - p[0]) * this.scale > w / 2 ||
+      Math.abs(north(this.center[1]) - north(p[1])) * this.scale > h / 2
+    )
+      this.basemapReady(false);
     if (this.wide || this.zoom < streetZoom) this.zoom = blockZoom;
     this.scale = scaleAt(this.zoom);
     const dx = narrow ? 0 : Math.min(165, w * 0.14),
@@ -550,6 +635,104 @@ export class StreetMap {
     c.width = Math.round(w * r);
     c.height = Math.round(h * r);
     g.scale(c.width / w, c.height / h);
+    const path = (a: number[]) => {
+      g.moveTo(x(a[0]), y(a[1]));
+      for (let i = 2; i < a.length; i += 2) g.lineTo(x(a[i]), y(a[i + 1]));
+    };
+    function stroke(color: string, width: number) {
+      g.lineWidth = width;
+      g.strokeStyle = color;
+      g.stroke();
+    }
+    g.lineJoin = g.lineCap = "round";
+    if (!this.vectorReady) {
+      // An empty activity response covers the request but supplies no streets.
+      this.drawBundled(
+        g,
+        x,
+        y,
+        visible,
+        wide,
+        covered && !layer?.empty,
+        extend,
+        path,
+        stroke,
+      );
+    }
+    layer?.draw(g, this.center, this.zoom, this.dark, this.vectorReady);
+    const selected = this.active;
+    // Paint all visible activity in one stroke per color. Drawing thousands
+    // of separate paths during a wheel or pinch gesture stalls the camera.
+    const groups = activityColors.map(() => [] as Block[]);
+    const highlights = new Set<Block>();
+    for (const b of visible) {
+      if (!wide && (b === selected || this.ticket.includes(b))) continue;
+      if (!wide && b.name === this.street) {
+        highlights.add(b);
+        continue;
+      }
+      const a = local.rate(b, win.day, win.start, win.count);
+      if (a) groups[a.level].push(b);
+      else if (b.weekdays && b.tickets) groups[3].push(b);
+    }
+    g.globalAlpha = this.vectorReady
+      ? 0.92
+      : wide
+        ? 0.85
+        : this.classic
+          ? 0.78
+          : 0.7;
+    groups.forEach((blocks, i) => {
+      g.beginPath();
+      for (const b of blocks) b.lines.forEach(path);
+      stroke(activityColors[i], activityWidth(this.zoom, this.vectorReady));
+    });
+    g.globalAlpha = 1;
+    if (wide) return;
+    if (selected) highlights.add(selected);
+    for (const b of this.ticket) highlights.add(b);
+    for (const b of highlights) {
+      const focus = selected === b,
+        isTicket = this.ticket.includes(b);
+      const a = this.city.rate(b, win.day, win.start, win.count);
+      const color =
+        isTicket || (b.weekdays && b.tickets)
+          ? "#2e6bff"
+          : a
+            ? colors[a.level]
+            : "#999da5";
+      g.beginPath();
+      b.lines.forEach(path);
+      if (focus || isTicket) {
+        stroke("#fff", 15);
+        if (!this.classic) stroke("#16363f", 12);
+        stroke(color, 9);
+        if (!this.classic && !isTicket && this.zoom > 14) {
+          g.setLineDash([4, 6]);
+          stroke("#ffffffed", 1.4);
+          g.setLineDash([]);
+        }
+      } else stroke(color, 7);
+    }
+  }
+
+  private drawBundled(
+    g: CanvasRenderingContext2D,
+    x: (lng: number) => number,
+    y: (lat: number) => number,
+    visible: Block[],
+    wide: boolean,
+    covered: boolean,
+    extend: boolean,
+    path: (line: number[]) => void,
+    stroke: (color: string, width: number) => void,
+  ) {
+    const w = g.canvas.clientWidth,
+      h = g.canvas.clientHeight;
+    const pad = this.padding,
+      sx = this.scale;
+    const padded = viewBounds(this.center, this.zoom, w, h);
+    const selected = this.active;
     const dark = this.dark,
       palette: Record<string, string> = dark
         ? {
@@ -576,7 +759,12 @@ export class StreetMap {
     g.fillRect(0, 0, w, h);
     if (wide) {
       this.region?.draw(g, x, y, this.zoom, dark, !covered);
-      layer?.draw(g, this.center, this.zoom, dark);
+    } else if (this.city.code === MONTGOMERY) {
+      // A county viewport never includes the blocks across the DC line.
+      g.save();
+      g.globalAlpha = 0.6;
+      this.region?.drawStreets(g, x, y, this.zoom, dark);
+      g.restore();
     } else if (extend && this.region && this.city.code !== SYR) {
       // Keep the cached street grid visible in the new margins until the
       // precise, selectable blocks arrive, including when offline.
@@ -596,19 +784,33 @@ export class StreetMap {
       this.region.drawStreets(g, x, y, this.zoom, dark);
       g.restore();
     }
-    const path = (a: number[]) => {
-      g.moveTo(x(a[0]), y(a[1]));
-      for (let i = 2; i < a.length; i += 2) g.lineTo(x(a[i]), y(a[i + 1]));
-    };
-    function stroke(color: string, width: number) {
-      g.lineWidth = width;
-      g.strokeStyle = color;
-      g.stroke();
-    }
     const size = Math.min(2.8, 2 ** (this.zoom - 16));
+    // The county's parking blocks cover only downtown. Keep the surrounding
+    // roads underneath both API layers, independent of their request bounds.
+    const county = this.bethesda?.bounds;
+    const context =
+      this.zoom >= gridZoom &&
+      county &&
+      padded.west < county.east &&
+      padded.east > county.west &&
+      padded.south < county.north &&
+      padded.north > county.south
+        ? this.bethesda
+        : undefined;
+    const unit = sx / 1e6;
+    const ox = context ? x(context.origin[0]) : 0;
+    const oy = context ? y(context.origin[1]) : 0;
+    if (context) {
+      g.save();
+      g.translate(ox, oy);
+      g.scale(unit, unit);
+      g.lineJoin = g.lineCap = "round";
+      g.strokeStyle = dark ? "#404956" : "#d4d1c6";
+      g.lineWidth = Math.max(0.5, Math.min(8, size * 8)) / unit;
+      g.stroke(context.path);
+      g.restore();
+    }
     const landmarks: Shape[] = [];
-    g.lineJoin = "round";
-    g.lineCap = "round";
     if (this.city.code === SYR && !wide) {
       const groups: Record<string, number[][]> = {};
       for (const shape of this.shapes) {
@@ -698,28 +900,6 @@ export class StreetMap {
       g.restore();
       return true;
     };
-    const selected = this.active;
-    // Paint all visible activity in one stroke per color. Drawing thousands
-    // of separate paths during a wheel or pinch gesture stalls the camera.
-    const groups = activityColors.map(() => [] as Block[]);
-    const highlights = new Set<Block>();
-    for (const b of visible) {
-      if (!wide && (b === selected || this.ticket.includes(b))) continue;
-      if (!wide && b.name === this.street) {
-        highlights.add(b);
-        continue;
-      }
-      const a = local.rate(b, win.day, win.start, win.count);
-      if (a) groups[a.level].push(b);
-      else if (b.weekdays && b.tickets) groups[3].push(b);
-    }
-    g.globalAlpha = wide ? 0.85 : this.classic ? 0.78 : 0.7;
-    groups.forEach((blocks, i) => {
-      g.beginPath();
-      for (const b of blocks) b.lines.forEach(path);
-      stroke(activityColors[i], activityWidth(this.zoom));
-    });
-    g.globalAlpha = 1;
     if (wide) {
       for (const p of this.cityPins)
         occupied.push([p.x + pad - 94, p.y + pad - 62, 188, 76]);
@@ -729,26 +909,6 @@ export class StreetMap {
         label(name, x(lng), y(lat), 0);
       }
       return;
-    }
-    if (selected) highlights.add(selected);
-    for (const b of this.ticket) highlights.add(b);
-    for (const b of highlights) {
-      const focus = selected === b,
-        isTicket = this.ticket.includes(b);
-      const a = this.city.rate(b, win.day, win.start, win.count);
-      const color = isTicket || (b.weekdays && b.tickets) ? "#2e6bff" : a ? colors[a.level] : "#999da5";
-      g.beginPath();
-      b.lines.forEach(path);
-      if (focus || isTicket) {
-        stroke("#fff", 15);
-        if (!this.classic) stroke("#16363f", 12);
-        stroke(color, 9);
-        if (!this.classic && !isTicket && this.zoom > 14) {
-          g.setLineDash([4, 6]);
-          stroke("#ffffffed", 1.4);
-          g.setLineDash([]);
-        }
-      } else stroke(color, 7);
     }
     const used = new Set<string>();
     const sorted = visible
@@ -771,5 +931,20 @@ export class StreetMap {
         used.add(b.name);
     }
     for (const [, a, name] of landmarks) label(name, x(a[0]), y(a[1]), 0, true);
+    if (context) {
+      g.globalAlpha = 0.72;
+      for (const [name, dx, dy, angle, length] of context.labels) {
+        if (length * unit < 40) break;
+        if (
+          name === selected?.name ||
+          used.has(name) ||
+          length * unit < name.length * 7
+        )
+          continue;
+        if (label(name, ox + dx * unit, oy + dy * unit, angle))
+          used.add(name);
+      }
+      g.globalAlpha = 1;
+    }
   }
 }

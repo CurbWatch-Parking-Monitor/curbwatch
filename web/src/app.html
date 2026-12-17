@@ -30,6 +30,9 @@
       (explore)="explore($event)"
       (select)="pick($event)"
     />
+    <small class="map-attribution">
+      © OpenStreetMap contributors (ODbL) · OpenFreeMap · © OpenMapTiles
+    </small>
     <button
       class="avatar glass"
       aria-label="Profile and settings"
@@ -709,7 +712,7 @@
       @if (failed) {
         <a href="/">Retry</a>
       } @else {
-        <small>Syracuse map data © OpenStreetMap contributors (ODbL)</small>
+        <small>© OpenStreetMap contributors (ODbL) · OpenFreeMap · © OpenMapTiles</small>
       }
     </div>
   }

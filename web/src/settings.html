@@ -52,7 +52,8 @@
       <h3>Map & parking</h3>
       <p class="fine">
         Nearby streets sends your position rounded to three decimals to
-        CurbWatch for streets within 1 km. Offline Syracuse uses local data.
+        CurbWatch for streets within 1 km. Syracuse parking data is available offline.
+        Online, OpenFreeMap receives your IP address and the map tiles in view.
       </p>
       <button class="row" (click)="area.emit(nearby ? 'offline' : 'nearby')">
         {{ nearby ? "Use offline Syracuse" : "Use Nearby streets"
@@ -499,6 +500,7 @@
       <a href="https://www.openstreetmap.org/copyright" target="_blank"
         >© OpenStreetMap contributors · ODbL</a
       >
+      <p class="fine">Vector tiles by OpenFreeMap · © OpenMapTiles</p>
       <small>CurbWatch Web · 0.1.0</small>
     }
     @if (store.note) {

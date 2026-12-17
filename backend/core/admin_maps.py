@@ -158,6 +158,7 @@ def change_map(city, data, old=None, new=None, item=None):
         city,
         rows,
         partial=True,
+        recalculated=new is not None,
         streets_changed={b.street for b in (old, new) if b},
         deleting=old.pk if not new else None,
         replaced_groups=groups,

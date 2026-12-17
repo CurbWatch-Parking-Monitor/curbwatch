@@ -140,6 +140,7 @@ def publish_files(
     city,
     blocks,
     *,
+    recalculated,
     chunks=None,
     partial=False,
     streets_changed=None,
@@ -192,7 +193,12 @@ def publish_files(
                 if chunks is None
                 else Block.objects.filter(city=city).only("street", "slots", "evidence").iterator(),
             )
-    City.objects.filter(pk=city.pk).update(atlas=city.atlas)
+    # A changed file can contain only corrected metadata or deleted blocks.
+    fields = ["atlas"]
+    if recalculated:
+        city.recomputed_at = timezone.now()
+        fields.append("recomputed_at")
+    city.save(update_fields=fields)
 
 
 def initialize(city, blocks):
@@ -202,7 +208,7 @@ def initialize(city, blocks):
     ):
         b.group = str(i // 192)
         calculate(b, city)
-    publish_files(city, blocks)
+    publish_files(city, blocks, recalculated=True)
 
 
 def rebuild_blocks(city):
@@ -238,7 +244,7 @@ def rebuild_blocks(city):
             count += len(group)
             yield str(index), group
 
-    publish_files(city, (), chunks=chunks())
+    publish_files(city, (), chunks=chunks(), recalculated=True)
     if not count or count != city.summary["blocks"]:
         raise ValueError("Block count differs from the published city")
     if baseline is not None:

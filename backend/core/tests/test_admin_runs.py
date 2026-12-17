@@ -9,7 +9,7 @@ from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import formats, timezone
 
 from core.archive import synchronize
 from core.import_errors import ImportValidationError
@@ -62,6 +62,8 @@ class AdminRuns(TestCase):
         other = City.objects.get(pk=CODE)
         city = City.objects.get(pk=code)
         next_check = city.next_check
+        previous = city.recomputed_at
+        self.assertIsNotNone(previous)
         city.atlas["baseline"] = {"rows": 10}
         city.save(update_fields=["atlas"])
         Block.objects.filter(city=city).update(windows=b"")
@@ -82,7 +84,7 @@ class AdminRuns(TestCase):
         revision = city.revision
         city.refresh_from_db()
         self.assertNotEqual(city.revision, revision)
-        self.assertIsNotNone(city.recomputed_at)
+        self.assertGreater(city.recomputed_at, previous)
         self.assertIsNone(city.recompute_requested_at)
         self.assertEqual(city.next_check, next_check)
         self.assertEqual(city.atlas["baseline"], {"rows": 10})
@@ -108,6 +110,7 @@ class AdminRuns(TestCase):
             recompute_map(CODE, city.recompute_requested_at.isoformat())
         after = City.objects.get(pk=CODE)
         self.assertEqual((after.atlas, after.revision), (city.atlas, city.revision))
+        self.assertEqual(after.recomputed_at, city.recomputed_at)
         self.assertIsNone(after.recompute_requested_at)
         self.assertFalse(Block.objects.filter(city=city).exclude(windows=b"").exists())
 
@@ -165,6 +168,9 @@ class AdminRuns(TestCase):
         self.assertContains(listing, ">Run full import</a>", count=len(codes))
         self.assertContains(listing, ">Check all plates</a>", count=len(codes))
         self.assertContains(listing, "Full import pending", count=1)
+        recorded = City.objects.get(pk=CODE).recomputed_at
+        self.assertContains(listing, formats.localize(timezone.localtime(recorded)))
+        self.assertContains(listing, 'class="field-last_computation">—</td>')
         for code in codes:
             with self.subTest(code=code):
                 detail = self.client.get(reverse("admin:core_city_change", args=[code]))
@@ -289,7 +295,12 @@ class AdminRuns(TestCase):
         self.assertIn("retry in 2 min", run.summary)
         self.assertEqual(city.import_status, run.summary)
         self.assertNotIn("TEST-1", str(logs.output))
-        self.assertContains(self.client.get(reverse("admin:core_city_changelist")), run.summary)
+        listing = self.client.get(reverse("admin:core_city_changelist"))
+        self.assertContains(listing, "Last computation")
+        self.assertNotContains(listing, "Import status")
+        self.assertNotContains(listing, run.summary)
+        detail = self.client.get(reverse("admin:core_city_change", args=[CODE]))
+        self.assertContains(detail, run.summary)
         City.objects.filter(pk=CODE).update(next_check=timezone.now())
         (job,) = queued()
         with mock_feed():

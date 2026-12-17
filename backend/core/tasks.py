@@ -127,9 +127,7 @@ def recompute_map(self, code, requested):
                 self.outcome(State.SKIPPED, "Request superseded")
                 return
             count = rebuild_blocks(city)
-            target.update(
-                recompute_requested_at=None, recompute_queued_at=None, recomputed_at=timezone.now()
-            )
+            target.update(recompute_requested_at=None, recompute_queued_at=None)
     except Exception:
         # Do not keep retrying an invalid map. A hard-killed worker instead
         # leaves its request outstanding for recovery after the lease expires.

@@ -277,6 +277,7 @@ def publish(code, prepared, lease=None, baseline=None):
         # without a ticket journal. Diff by stable key, preserving row IDs.
         incoming = {b.key: b for b in blocks}
         changed = []
+        recalculated = False
         removed = []
         groups = set()
         changed_streets = set()
@@ -293,6 +294,7 @@ def publish(code, prepared, lease=None, baseline=None):
                 new.evidence["hours"] = {str(k): v for k, v in new.evidence["hours"].items()}
             if old.slots != new.slots:
                 atlas.calculate(new, city)
+                recalculated = True
             else:
                 new.windows = old.windows
             if (
@@ -337,6 +339,7 @@ def publish(code, prepared, lease=None, baseline=None):
             city,
             Block.objects.filter(city=city, group__in=groups),
             partial=True,
+            recalculated=recalculated or bool(added),
             streets_changed=changed_streets,
             replaced_groups=groups,
         )

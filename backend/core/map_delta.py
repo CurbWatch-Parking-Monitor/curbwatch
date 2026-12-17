@@ -143,6 +143,7 @@ def update(city, provider, batch, counts, start, end):
     names = list(syracuse.CATEGORY_NAMES if provider is syracuse else provider.CATEGORIES)
     city.coverage_start = start
     changed = []
+    recalculated = False
     groups = set()
     before_end = city.coverage_end
     city.coverage_end = end
@@ -192,6 +193,7 @@ def update(city, provider, batch, counts, start, end):
         )
         if slots != old_masks or before_end != end:
             atlas.calculate(block, city)
+            recalculated = True
         changed.append(block)
         groups.add(block.group)
     if len(sources) != affected.count():
@@ -211,6 +213,7 @@ def update(city, provider, batch, counts, start, end):
             city,
             Block.objects.filter(city=city, group__in=groups),
             partial=True,
+            recalculated=recalculated,
             streets_changed={b.street for b in changed},
         )
         city.revision = sha256(

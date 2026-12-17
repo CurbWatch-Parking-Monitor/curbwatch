@@ -101,6 +101,7 @@ class AtlasTests(TestCase):
         ids = list(Block.objects.order_by("id").values_list("id", flat=True))
 
         def check(edited, version, expected):
+            before = City.objects.get().recomputed_at
             with (
                 patch.object(atlas, "calculate", wraps=atlas.calculate) as compute,
                 patch.object(
@@ -113,6 +114,11 @@ class AtlasTests(TestCase):
                 self.assertCountEqual(
                     [(c.args[0].street, c.args[0].number) for c in compute.call_args_list], expected
                 )
+            after = City.objects.get().recomputed_at
+            if expected:
+                self.assertGreater(after, before)
+            else:
+                self.assertEqual(after, before)
             self.assertFalse(MapChange.objects.exists())
             self.assertEqual(list(Block.objects.order_by("id").values_list("id", flat=True)), ids)
 

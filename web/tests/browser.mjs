@@ -991,8 +991,10 @@ try {
       [390, 844, DENVER, "14TH ST"],
       [390, 844, BOULDER, "Walnut St"],
       [1280, 800, SPRINGS, "E Pikes Peak Ave"],
-      [1280, 800, DC, "10th St NW"],
+      // A cached DC overview can cover Bethesda. Test the empty county
+      // response before visiting DC so the request is always necessary.
       [375, 812, MONTGOMERY, "Fairmont Ave"],
+      [1280, 800, DC, "10th St NW"],
       [320, 568, NYC, "W 40 St"],
       [390, 844, BUFFALO, "Main St"],
     ]) {
@@ -1169,10 +1171,15 @@ try {
         assert.ok((await coverage.json()).results.some(({ code }) => code === MONTGOMERY));
         await checkBase(webgl);
         await see("204 matched tickets");
-        const overview = page.waitForResponse("**/web/streets/overview/");
-        await map.press("-");
-        await button("Explore Bethesda, MD").waitFor();
-        assert.ok((await overview).ok());
+        const [overview] = await Promise.all([
+          page.waitForResponse((r) =>
+            r.url().endsWith("/web/streets/overview/") &&
+            r.request().postDataJSON().code === MONTGOMERY,
+          ),
+          map.press("-"),
+          button("Explore Bethesda, MD").waitFor(),
+        ]);
+        assert.ok(overview.ok());
         await checkBase(webgl);
         await shot("bethesda-overview");
         await ctx.setOffline(true);
@@ -1287,7 +1294,7 @@ try {
         await shot("nyc-overview-pan");
       }
     }
-    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[DC].point, places[MONTGOMERY].point, places[NYC].point, places[BUFFALO].point]);
+    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[MONTGOMERY].point, places[DC].point, places[NYC].point, places[BUFFALO].point]);
     await shot("buffalo");
     await click("Vehicles");
     await button("Buffalo ticket history").waitFor();

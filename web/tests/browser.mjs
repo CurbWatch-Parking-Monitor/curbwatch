@@ -436,15 +436,29 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// Exercise MapLibre's vector decoder and rendering without using a live
+// map service or sharing fixture locations from the browser tests.
+const tile = Buffer.from(fromGeojsonVt({
+  transportation: {
+    features: [{ type: 2, geometry: [[[0, 2048], [4096, 2048]]], tags: { class: "minor" } }],
+  },
+}, { version: 2, extent: 4096 }));
+const headers = { "access-control-allow-origin": "*" };
+// MapLibre workers can bypass Playwright's WebKit routing. Serve fixture
+// tiles on a second loopback port so they stay cross-origin and local.
+let localTiles = 0;
+const tileServer = createServer((req, res) => {
+  assert.match(req.url, /^\/fixture\/\d+\/\d+\/\d+\.pbf$/);
+  for (const name of ["cookie", "referer", "authorization"])
+    assert.equal(req.headers[name], undefined);
+  localTiles++;
+  res.writeHead(200, { ...headers, "Content-Type": "application/x-protobuf" });
+  res.end(tile);
+});
+
 async function mockTiles(ctx) {
-  // Exercise MapLibre's vector decoder and rendering without using a live
-  // map service or sharing fixture locations from the browser tests.
-  const tile = Buffer.from(fromGeojsonVt({
-    transportation: {
-      features: [{ type: 2, geometry: [[[0, 2048], [4096, 2048]]], tags: { class: "minor" } }],
-    },
-  }, { version: 2, extent: 4096 }));
-  const headers = { "access-control-allow-origin": "*" };
+  const origin = process.env.PWA_URL ? tileOrigin : "http://127.0.0.1:" + tileServer.address().port;
+  const start = localTiles;
   let tiles = 0;
   await ctx.route(tileOrigin + "/**", async (route) => {
     const request = route.request();
@@ -456,13 +470,13 @@ async function mockTiles(ctx) {
     if (pathname === "/planet")
       return route.fulfill({
         headers,
-        json: { tiles: [tileOrigin + "/fixture/{z}/{x}/{y}.pbf"], maxzoom: 14 },
+        json: { tiles: [origin + "/fixture/{z}/{x}/{y}.pbf"], maxzoom: 14 },
       });
     assert.match(pathname, /^\/fixture\/\d+\/\d+\/\d+\.pbf$/);
     tiles++;
     return route.fulfill({ headers, body: tile, contentType: "application/x-protobuf" });
   });
-  return () => tiles;
+  return () => tiles + localTiles - start;
 }
 
 async function checkMonitoring(browser, url) {
@@ -595,6 +609,7 @@ const browser = await (process.env.WEBKIT
   : chromium.launch({ executablePath: process.env.CHROMIUM_PATH }));
 try {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise((r) => tileServer.listen(0, "127.0.0.1", r));
   const url =
     process.env.PWA_URL || "http://127.0.0.1:" + server.address().port;
   assert.ok(
@@ -693,6 +708,13 @@ try {
   await shot("signup");
   await credentials();
   await click("Sign up");
+  await page.locator("cw-map").waitFor();
+  // Check the entire map screen, including any temporary sibling overlays.
+  assert.doesNotMatch(
+    await page.locator("main").textContent(),
+    /OpenStreetMap|OpenFreeMap|OpenMapTiles/,
+  );
+  await shot("map-startup");
   await page.getByText("Marshall St", { exact: true }).first().waitFor();
   assert.equal(page.url(), url + "/");
   await page.waitForFunction(() => navigator.serviceWorker?.controller != null);
@@ -969,8 +991,10 @@ try {
       [390, 844, DENVER, "14TH ST"],
       [390, 844, BOULDER, "Walnut St"],
       [1280, 800, SPRINGS, "E Pikes Peak Ave"],
-      [1280, 800, DC, "10th St NW"],
+      // A cached DC overview can cover Bethesda. Test the empty county
+      // response before visiting DC so the request is always necessary.
       [375, 812, MONTGOMERY, "Fairmont Ave"],
+      [1280, 800, DC, "10th St NW"],
       [320, 568, NYC, "W 40 St"],
       [390, 844, BUFFALO, "Main St"],
     ]) {
@@ -1135,18 +1159,31 @@ try {
         await checkBase(webgl);
         await shot("stanford");
         await ctx.setOffline(true);
+        await see("Offline · saves unavailable");
         await checkBase(false);
         await checkCountyRoads();
+        // The overview needs the city catalog as well as the basemap.
+        // The offline canvas can be ready before WebKit goes back online.
+        const catalog = page.waitForResponse("**/web/cities/");
         await ctx.setOffline(false);
+        const coverage = await catalog;
+        assert.ok(coverage.ok());
+        assert.ok((await coverage.json()).results.some(({ code }) => code === MONTGOMERY));
         await checkBase(webgl);
         await see("204 matched tickets");
-        const overview = page.waitForResponse("**/web/streets/overview/");
-        await map.press("-");
-        await button("Explore Bethesda, MD").waitFor();
-        assert.ok((await overview).ok());
+        const [overview] = await Promise.all([
+          page.waitForResponse((r) =>
+            r.url().endsWith("/web/streets/overview/") &&
+            r.request().postDataJSON().code === MONTGOMERY,
+          ),
+          map.press("-"),
+          button("Explore Bethesda, MD").waitFor(),
+        ]);
+        assert.ok(overview.ok());
         await checkBase(webgl);
         await shot("bethesda-overview");
         await ctx.setOffline(true);
+        await see("Offline · saves unavailable");
         await checkBase(false);
         await checkCountyRoads();
         await ctx.setOffline(false);
@@ -1222,8 +1259,9 @@ try {
         assert.equal(initial.code, NYC);
         assert.ok(initial.west < -74 && initial.east > -73.97);
         await button("Show all").waitFor();
+        // The first vector paint resets the cached canvas transform.
+        await checkBase(webgl);
         await checkEdges();
-        const canvas = page.locator("cw-map>canvas");
         // A short drag moves the bitmap and city pin together, without losing
         // either screen edge. Hold briefly before release to avoid inertia.
         const marker = button("Explore New York City");
@@ -1236,10 +1274,14 @@ try {
           -mapPadding,
         );
         await page.waitForTimeout(200);
+        // Measure both positions in one frame before release can redraw the bitmap.
+        const [shifted, moved] = await marker.evaluate((pin) => [
+          document.querySelector("cw-map>canvas").getBoundingClientRect().x,
+          pin.getBoundingClientRect().x,
+        ]);
         await page.mouse.up();
-        const shifted = await canvas.boundingBox();
-        const moved = await marker.boundingBox();
-        assert.ok(Math.abs(moved.x - pin.x - (shifted.x + mapPadding)) < 2);
+        assert.ok(shifted < -mapPadding - 25);
+        assert.ok(Math.abs(moved - pin.x - (shifted + mapPadding)) < 2);
         await checkEdges();
         await map.focus();
         const next = nextView();
@@ -1252,7 +1294,7 @@ try {
         await shot("nyc-overview-pan");
       }
     }
-    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[DC].point, places[MONTGOMERY].point, places[NYC].point, places[BUFFALO].point]);
+    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[MONTGOMERY].point, places[DC].point, places[NYC].point, places[BUFFALO].point]);
     await shot("buffalo");
     await click("Vehicles");
     await button("Buffalo ticket history").waitFor();
@@ -1604,5 +1646,6 @@ try {
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
+  tileServer.close();
   server.close();
 }

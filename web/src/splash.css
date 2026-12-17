@@ -1,0 +1,163 @@
+.splash {
+  --side: min(70vmin, 300px);
+  --duration: 2.78s;
+  --sweep: 1.08s cubic-bezier(0.45, 0, 0.2, 1) 0.78s;
+  --write: 0.63s cubic-bezier(0.3, 0.48, 0.3, 1) 1.23s;
+  --ring: #171636;
+  --car: url(#car-color);
+  --glow: #6738ea66;
+  display: none;
+  position: fixed;
+  inset: 0;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(to bottom right, #fcfcfd, #f3f1fa 60%, #e8e4f6);
+  color: #514c69;
+}
+
+cw-app:empty + .splash,
+cw-app:has(main[aria-busy="true"]) + .splash {
+  display: grid;
+}
+
+@media (prefers-color-scheme: dark) {
+  cw-app:empty + .splash {
+    --ring: url(#ring-color);
+    --car: white;
+    --glow: #597dffad;
+    color: #d4ceee;
+    background: linear-gradient(to bottom right, #0d0b24, #160f30 55%, #24133b);
+  }
+}
+cw-app:has(main.dark) + .splash {
+  --ring: url(#ring-color);
+  --car: white;
+  --glow: #597dffad;
+  color: #d4ceee;
+  background: linear-gradient(to bottom right, #0d0b24, #160f30 55%, #24133b);
+}
+
+.splash svg {
+  width: var(--side);
+  overflow: visible;
+  fill: var(--car);
+}
+.splash .ring {
+  fill: var(--ring);
+}
+.splash #sweep path,
+.splash #write use,
+.splash .pen {
+  fill: none;
+  stroke: white;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.splash .spark,
+.splash .pen,
+.splash .glint {
+  opacity: 0;
+}
+.splash .spark,
+.splash .pen {
+  filter: drop-shadow(0 0 25px #448dff);
+}
+.splash p {
+  position: absolute;
+  top: calc(50% + var(--side) / 2);
+  padding: 0 20px;
+  text-align: center;
+  text-wrap: balance;
+  color: inherit;
+  /* Only delay visibility, including when motion is reduced. */
+  animation: splash-message 0s var(--duration) backwards !important;
+}
+
+@keyframes splash-message {
+  from {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .splash .drive {
+    transform-origin: 570px 705px;
+    animation: splash-drive 0.58s cubic-bezier(0.33, 0.67, 0.67, 1) 0.12s
+      backwards;
+  }
+  .splash #sweep path,
+  .splash #write use {
+    stroke-dasharray: 1 2;
+    animation: splash-draw var(--sweep) backwards;
+  }
+  .splash #write use {
+    animation: splash-draw var(--write) backwards;
+  }
+  .splash .pen {
+    stroke-width: 55;
+    stroke-dasharray: 0.001 2;
+    animation:
+      splash-write var(--write) both,
+      splash-ignite 0.85s 1.23s;
+  }
+  .splash .spark {
+    transform-origin: center;
+    animation:
+      splash-trace var(--sweep) both,
+      splash-ignite 1.58s 0.5s;
+  }
+  .splash .glint {
+    animation: splash-glint 0.48s 1.92s;
+  }
+  .splash svg {
+    animation: splash-pulse 2.2s ease-in-out var(--duration) infinite;
+  }
+}
+
+@keyframes splash-drive {
+  from {
+    opacity: 0;
+    transform: translateX(-520px) rotate(2.2deg);
+  }
+  70% {
+    opacity: 1;
+  }
+}
+@keyframes splash-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes splash-trace {
+  to {
+    transform: rotate(268deg);
+  }
+}
+@keyframes splash-write {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes splash-ignite {
+  18%,
+  86% {
+    opacity: 1;
+  }
+}
+@keyframes splash-glint {
+  from {
+    transform: translateX(-240px) skewX(-15deg);
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(1250px) skewX(-15deg);
+  }
+}
+@keyframes splash-pulse {
+  50% {
+    filter: drop-shadow(0 0 16px var(--glow));
+  }
+}

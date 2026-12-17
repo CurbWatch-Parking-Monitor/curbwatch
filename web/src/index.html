@@ -27,6 +27,68 @@
     <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
-    <cw-app><p>Opening CurbWatch…</p></cw-app>
+    <cw-app></cw-app>
+    <!-- Keep one timeline through bootstrap, session restore and map loading. -->
+    <div class="splash" role="status" aria-label="Loading CurbWatch">
+      <svg viewBox="0 0 1024 1024" aria-hidden="true">
+        <defs>
+          <linearGradient id="ring-color" x1="15%" y1="10%" x2="85%" y2="90%">
+            <stop stop-color="#00c6ff" />
+            <stop offset=".48" stop-color="#3b7bff" />
+            <stop offset="1" stop-color="#8b2cf5" />
+          </linearGradient>
+          <linearGradient
+            id="car-color"
+            gradientUnits="userSpaceOnUse"
+            x1="325"
+            y1="343"
+            x2="779"
+            y2="707"
+          >
+            <stop stop-color="#007bff" />
+            <stop offset=".5" stop-color="#5b4df7" />
+            <stop offset="1" stop-color="#8e38f5" />
+          </linearGradient>
+          <linearGradient id="glint">
+            <stop stop-color="white" stop-opacity="0" />
+            <stop offset=".5" stop-color="white" stop-opacity=".65" />
+            <stop offset="1" stop-color="white" stop-opacity="0" />
+          </linearGradient>
+          <!-- The C starts at the front wheel. Its light forks at the W's left tip. -->
+          <mask id="sweep">
+            <circle cx="707" cy="772" r="40" fill="white" />
+            <path
+              d="M707 772 A325 325 0 1 1 765 308"
+              pathLength="1"
+              stroke-width="88"
+            />
+          </mask>
+          <path
+            id="w-spine"
+            d="M250 302 395 582 511 362 629 582 772 302"
+            pathLength="1"
+          />
+          <mask id="write">
+            <use href="#w-spine" stroke-width="100" />
+          </mask>
+          <mask id="mark" fill="white">
+            <use href="/splash.svg#car" />
+            <use href="/splash.svg#ring" />
+            <use href="/splash.svg#w" />
+          </mask>
+        </defs>
+        <g class="drive">
+          <use href="/splash.svg#car" />
+          <use class="ring" href="/splash.svg#ring" mask="url(#sweep)" />
+        </g>
+        <use href="/splash.svg#w" mask="url(#write)" />
+        <circle class="spark" cx="707" cy="772" r="30" fill="white" />
+        <use class="pen" href="#w-spine" />
+        <g mask="url(#mark)">
+          <rect class="glint" width="240" height="1024" fill="url(#glint)" />
+        </g>
+      </svg>
+      <p>CurbWatch is taking a little longer to load.</p>
+    </div>
   </body>
 </html>

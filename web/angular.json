@@ -22,7 +22,8 @@
             ],
             "styles": [
               "node_modules/maplibre-gl/dist/maplibre-gl.css",
-              "src/styles.css"
+              "src/styles.css",
+              "src/splash.css"
             ],
             "outputHashing": "all",
             "optimization": { "styles": { "inlineCritical": false } },

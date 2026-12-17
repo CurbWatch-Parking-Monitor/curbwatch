@@ -2,6 +2,11 @@
 {% block extrastyle %}
   {{ block.super }}
   <style>
+    ul.object-tools .city-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .city-actions strong { margin-inline: 4px; font-size: 14px; font-weight: 600; }
+    li + .city-actions strong { border-left: 1px solid var(--hairline-color); padding-left: 16px; }
+    ul.object-tools .city-actions a { background: var(--button-bg); }
+    ul.object-tools .city-actions a:is(:hover, :focus) { background: var(--button-hover-bg); }
     .model-city #result_list .field-run_buttons { white-space: nowrap; }
     #result_list .field-run_buttons a {
       display: inline-block;
@@ -30,7 +35,35 @@
       .model-city #result_list .field-run_buttons a { font-size: 12px; }
     }
     @media (max-width: 767px) {
+      ul.object-tools .city-actions {
+        display: grid;
+        align-items: stretch;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        width: 100%;
+      }
+      ul.object-tools .city-actions strong { grid-column: 1 / -1; margin: 6px 0 0; border: 0; padding: 0; }
+      ul.object-tools .city-actions a:link, ul.object-tools .city-actions a:visited {
+        display: grid;
+        place-items: center;
+        padding-inline: 4px;
+        text-align: center;
+        text-wrap: balance;
+      }
       #result_list .field-run_buttons a { padding-block: 10px; }
     }
+    @media (max-width: 360px) {
+      ul.object-tools .city-actions { grid-template-columns: 1fr; }
+    }
   </style>
+{% endblock %}
+{% block object-tools-items %}
+  {{ block.super }}
+  {% if all_city_actions %}
+    <li class="city-actions" role="group" aria-labelledby="all-cities">
+      <strong id="all-cities">All cities</strong>
+      {% for operation, label in all_city_actions.items %}
+        <a href="{% url 'admin:core_city_run_all' operation %}">{{ label }}</a>
+      {% endfor %}
+    </li>
+  {% endif %}
 {% endblock %}

@@ -31,6 +31,10 @@ def city_run(action, code=CODE):
     return reverse("admin:core_city_run", args=[code, action])
 
 
+def all_cities_run(action):
+    return reverse("admin:core_city_run_all", args=[action])
+
+
 @override_settings(CACHES=CACHE)
 class AdminRuns(TestCase):
     @classmethod
@@ -51,6 +55,106 @@ class AdminRuns(TestCase):
         self.client.force_login(self.admin)
         self.enterContext(patch("core.tasks.time.sleep"))
         self.enterContext(patch("core.tasks.nightly_window", return_value=False))
+
+    def test_all_city_controls_require_permissions_and_confirmation(self):
+        listing = reverse("admin:core_city_changelist")
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.admin)
+        self.owner.is_staff = True
+        self.owner.save()
+        self.owner.user_permissions.add(Permission.objects.get(codename="change_city"))
+        self.client.force_login(self.owner)
+        page = client.get(listing)
+        popup = client.get(listing, {"_popup": 1})
+        vehicles = client.get(reverse("admin:core_vehicle_changelist"))
+        limited = self.client.get(listing)
+        for action in ["recompute", "full", "plates"]:
+            url = all_cities_run(action)
+            self.assertContains(page, url, count=1)
+            for response in (popup, vehicles, limited):
+                self.assertNotContains(response, url)
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.post(url).status_code, 403)
+            self.assertContains(client.get(url), 'name="csrfmiddlewaretoken"')
+            self.assertEqual(client.post(url).status_code, 403)
+        self.assertEqual(client.get(all_cities_run("unknown")).status_code, 403)
+        self.owner.user_permissions.add(Permission.objects.get(codename="change_vehicle"))
+        page = self.client.get(listing)
+        self.assertContains(page, all_cities_run("plates"))
+        self.assertNotContains(page, all_cities_run("full"))
+        self.assertNotContains(page, all_cities_run("recompute"))
+        self.assertFalse(LogEntry.objects.exists())
+        self.assertFalse(City.objects.exclude(recompute_requested_at=None).exists())
+        self.assertEqual(queued(), [])
+
+    def test_recompute_all_cities_includes_local_maps_and_skips_empty_or_pending(self):
+        call_command("install_ticket_agencies", verbosity=0)
+        publish("us-ny-example", prepare("us-ny-example", fixture()))
+        url = all_cities_run("recompute")
+        self.assertContains(self.client.get(url), "3 eligible cities")
+        earlier = timezone.now() - timedelta(hours=1)
+        City.objects.filter(pk=CODE).update(recompute_requested_at=earlier)
+        self.assertContains(self.client.post(url, follow=True), "across 2 cities")
+        self.assertContains(self.client.post(url, follow=True), "No new work")
+        self.assertEqual(City.objects.get(pk=CODE).recompute_requested_at, earlier)
+        self.assertEqual(City.objects.exclude(recompute_requested_at=None).count(), 3)
+        self.assertCountEqual(
+            LogEntry.objects.values_list("object_id", flat=True), [nyc.CODE, "us-ny-example"]
+        )
+        self.assertFalse(City.objects.exclude(admin_requested_at=None).exists())
+        self.assertNotContains(self.client.get(url), 'class="default" type="submit"')
+
+    def test_run_all_imports_includes_bundled_maps_and_preserves_worker_claims(self):
+        street = next(iter(STREET_MAPS))
+        publish(street, prepare(street, fixture() | {"city": "Boulder, CO"}))
+        publish("us-ny-example", prepare("us-ny-example", fixture()))
+        url = all_cities_run("full")
+        self.assertContains(self.client.get(url), "3 eligible cities")
+        claim = uuid.uuid4()
+        City.objects.filter(pk=CODE).update(lease=claim)
+        self.assertContains(self.client.post(url, follow=True), "across 2 cities")
+        self.assertContains(self.client.post(url, follow=True), "No new work")
+        self.assertCountEqual(
+            LogEntry.objects.values_list("object_id", flat=True), [nyc.CODE, street]
+        )
+        self.assertCountEqual(
+            City.objects.exclude(admin_requested_at=None).values_list("pk", flat=True),
+            [nyc.CODE, street],
+        )
+        city = City.objects.get(pk=CODE)
+        self.assertEqual((city.lease, city.next_check), (claim, self.later))
+        self.assertFalse(City.objects.exclude(recompute_requested_at=None).exists())
+
+    def test_check_all_cities_counts_active_eligible_monitors_and_logs_by_city(self):
+        publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
+        publish(denver.CODE, prepare(denver.CODE, fixture() | {"city": "Denver, CO"}))
+        inactive = User.objects.create_user(
+            **dict(PROFILE, email="off@example.invalid"), is_active=False
+        )
+        for user, code, plate in [
+            (self.owner, dc.CODE, "SECOND"),
+            (self.owner, dc.CODE, "THIRD"),
+            (self.owner, denver.CODE, "UNSUPPORTED"),
+            (inactive, CODE, "INACTIVE"),
+            (self.owner, nyc.CODE, "BUSY"),
+        ]:
+            Vehicle.objects.create(
+                user=user, city_id=code, state="NY", plate=plate, next_check=self.later
+            )
+        url = all_cities_run("plates")
+        preview = self.client.get(url)
+        self.assertContains(preview, "4 active monitors")
+        self.assertContains(preview, "may incur charges")
+        self.assertNotContains(preview, self.car.plate)
+        Vehicle.objects.filter(plate="BUSY").update(lease=uuid.uuid4())
+        self.assertContains(self.client.post(url, follow=True), "3 active monitors across 2 cities")
+        self.assertContains(self.client.post(url, follow=True), "No new work")
+        self.assertCountEqual(
+            Vehicle.objects.exclude(admin_requested_at=None).values_list("plate", flat=True),
+            [self.car.plate, "SECOND", "THIRD"],
+        )
+        self.assertCountEqual(LogEntry.objects.values_list("object_id", flat=True), [CODE, dc.CODE])
+        self.assertFalse(City.objects.exclude(admin_requested_at=None).exists())
 
     def test_recompute_from_saved_blocks_only(self):
         from core import atlas, tasks

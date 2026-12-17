@@ -210,25 +210,8 @@ def summarize(streets, features, start, end):
 
 
 def build(streets, totals, start, end, versions):
-    weeks, remainder = divmod((end - start).days + 1, 7)
-    if remainder or not 4 <= weeks <= 52:
-        raise ImportValidationError("Invalid Buffalo map window")
-    daily = {}
-    weekly = {}
-    for w in range(weeks):
-        first = start + 7 * w * DAY
-        rows = placed = 0
-        for i in range(7):
-            d = str(first + i * DAY)
-            n, m = totals.days[d], totals.days["mapped:" + d]
-            if not m or m > n:
-                raise ImportValidationError("Missing Buffalo daily placements")
-            daily[d] = [n, m]
-            rows += n
-            placed += m
-        if placed < 0.70 * rows:
-            raise ImportValidationError("Buffalo weekly placement below 70%")
-        weekly[str(first)] = [rows, placed]
+    report = placement(totals, start, end, versions, len(streets.blocks))
+    weeks = len(report["weekly"])
     result = defaultdict(list)
     for key, (name, details) in sorted(streets.blocks.items()):
         block = details.copy()
@@ -252,16 +235,38 @@ def build(streets, totals, start, end, versions):
             for name, blocks in sorted(result.items())
         ],
     )
-    report = dict(
+    return snapshot, report
+
+
+def placement(totals, start, end, versions, block_count):
+    weeks, remainder = divmod((end - start).days + 1, 7)
+    if remainder or not 4 <= weeks <= 52:
+        raise ValueError("Invalid Buffalo map window")
+    daily = {}
+    weekly = {}
+    for w in range(weeks):
+        first = start + 7 * w * DAY
+        rows = placed = 0
+        for i in range(7):
+            d = str(first + i * DAY)
+            n, m = totals.days[d], totals.days["mapped:" + d]
+            if not m or m > n:
+                raise ValueError("Missing Buffalo daily placements")
+            daily[d] = [n, m]
+            rows += n
+            placed += m
+        if placed < 0.70 * rows:
+            raise ValueError("Buffalo weekly placement below 70%")
+        weekly[str(first)] = [rows, placed]
+    return dict(
         versions=versions,
         coverage_start=str(start),
         coverage_end=str(end),
         rows=totals.rows,
         mapped=totals.mapped.total(),
-        blocks=len(streets.blocks),
+        blocks=block_count,
         methods=dict(totals.methods),
         daily=daily,
         weekly=weekly,
         districts={key: [count, totals.mapped[key]] for key, count in totals.total.items()},
     )
-    return snapshot, report

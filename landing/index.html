@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Compare parking ticket activity by block and time in Syracuse, NY. Try the CurbWatch demo or join the free iPhone beta on TestFlight.">
+  <meta name="description" content="Compare parking ticket activity by block and time in Syracuse, NY. Sign in to open the map or join the free iPhone beta on TestFlight.">
   <title>CurbWatch — Street parking in Syracuse</title>
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="logo.svg?v=2" type="image/svg+xml">
@@ -64,30 +64,15 @@
             <h1>Know the block<br><span>before you park.</span></h1>
             <p>Compare parking ticket activity on Syracuse streets. See how often each block was ticketed during the hours you plan to park.</p>
             <div class="actions">
-              <button id="start" class="primary">
-                <svg viewBox="0 0 20 20" class="solid" aria-hidden="true"><path d="M4 3.8c0-1.5 1.6-2.3 2.9-1.6L17 8.4a1.9 1.9 0 0 1 0 3.2L6.9 17.8C5.6 18.5 4 17.7 4 16.2Z"/></svg>
-                Try the demo
-              </button>
+              <a class="primary" href="app/login/">Open the map <svg aria-hidden="true"><use href="#arrow"/></svg></a>
               <a class="secondary" href="https://testflight.apple.com/join/2WeyqEsX" aria-label="Join iOS beta on TestFlight">
                 <svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.3.8c.2 2.9-2.2 5.5-5 5.3C12 3.5 14.5 1 17.3.8ZM20.9 8.4c-3.8 2.3-3.7 7 .7 8.8-1.1 2.9-3.1 6.1-5.1 6.1-1.5 0-2.2-.9-4.1-.9-1.8 0-2.7.9-4.1.9C5.2 23.3 2 16.7 2 12.5 2 8.8 4.5 6 7.8 6c1.8 0 3.2 1.1 4.4 1.1 1.1 0 2.7-1.1 4.6-1.1 1.7 0 3.1.8 4.1 2.4Z"/></svg>
                 Join iOS beta
               </a>
             </div>
           </div>
-          <div id="tour" class="scene" inert>
-            <div id="chapter" aria-live="polite" aria-atomic="true">
-              <h2 id="step-title"></h2>
-              <p id="step-text"></p>
-            </div>
-            <div class="actions">
-              <button id="back" aria-label="Previous step"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
-              <button id="next" class="primary"><span></span><svg aria-hidden="true"><use href="#arrow"/></svg></button>
-              <span id="progress"></span>
-            </div>
-          </div>
         </section>
-
-        <section class="preview" aria-label="Interactive iPhone preview">
+        <section class="preview" aria-label="Parking timer example">
           <div class="phone">
             <div class="screen">
               <div class="status" aria-hidden="true">
@@ -98,69 +83,19 @@
                   <rect x="52" y="1" width="25" height="14" rx="4" fill="none" stroke="currentColor" opacity=".5"/><rect x="54" y="3" width="21" height="10" rx="2"/><path d="M78.5 6q3 2 0 4Z"/>
                 </svg>
               </div>
-              <div class="map">
-                <svg id="streets" viewBox="0 0 400 440" aria-label="Illustrative street map near Marshall Street" role="img">
-                  <defs>
-                    <pattern id="buildings" width="170" height="120" patternUnits="userSpaceOnUse">
-                      <rect width="170" height="120" class="land"/>
-                      <path class="building" d="M12 10h36v12h7v20H12zM60 10h29v32H60zM96 10h62v32h-20v-9H96zM12 55h30v15h13v40H12zM63 65h32V50h12v60H63zM114 52h43v58h-23V88h-20z"/>
-                    </pattern>
-                    <path id="roads" d="M-260-120H800M-260 0H800M-260 120H800M-260 240H800M-260 360H800M-260 480H800M-260 600H800M-170-250V720M0-250V720M170-250V720M340-250V720M510-250V720M680-250V720M456 120V480"/>
-                  </defs>
-                  <g transform="rotate(-12 200 220) translate(-55 -20)">
-                    <rect x="-260" y="-250" width="1060" height="970" fill="url(#buildings)"/>
-                    <path class="park" d="M456 120h54v360h-54zM0 240h90v63H0zM186 12h136v77h-92v16h-44zM132 372h182v60h-56v28H132z"/>
-                    <path class="footpath" stroke-width="3" d="m457 140 52 92-52 80 52 86M18 239l73 50M456 312h54M259 363l-54 77"/>
-                    <use href="#roads" class="curb" stroke-width="20"/>
-                    <use href="#roads" class="road" stroke-width="17"/>
-                    <path class="quiet" stroke-width="5" d="M0-120V352M10 0H332M170-90V-10M180 120H332M340-120V110M340 250V352M-155 360H160M170 250V350M180 360H330M510-20V110M170 10V110M350 0H500"/>
-                    <path class="busy" stroke-width="5" d="M349 240H500M456 10V230M510 128V230M510 250V350"/>
-                    <g id="nearby" stroke-width="5"></g>
-                    <g class="labels">
-                      <text x="255" y="-12">Harrison St</text>
-                      <text x="253" y="110">E Adams St</text>
-                      <text x="84" y="110">E Adams St</text>
-                      <text x="251" y="350">Waverly Ave</text>
-                      <text x="400" y="350">Waverly Ave</text>
-                      <text x="400" y="230">Marshall St</text>
-                      <text transform="translate(158 195) rotate(-90)">S Crouse Ave</text>
-                      <text transform="translate(358 176) rotate(90)">University Ave</text>
-                      <text transform="translate(158 322) rotate(-90)">S Crouse Ave</text>
-                      <text transform="translate(352 303) rotate(90)">University Ave</text>
-                      <text transform="translate(443 305) rotate(-90)">Walnut Pl</text>
-                      <text transform="translate(12 182) rotate(90)">Irving Ave</text>
-                      <text transform="translate(12 311) rotate(90)">Irving Ave</text>
-                    </g>
-                    <path id="highlight-outline" stroke="#183448" stroke-width="11"/>
-                    <path id="highlight" stroke-width="8"/>
-                    <path id="stripe" stroke="#fff" stroke-width="1.4" stroke-dasharray="4 6"/>
-                  </g>
-                </svg>
-                <div class="pin" aria-hidden="true">
-                  <span id="sign"></span>
-                  <svg><use href="#car"/></svg>
-                </div>
-              </div>
-              <div class="sheet">
-                <div id="panel"></div>
-                <div class="rail" aria-label="App controls" role="group">
-                  <button data-page="risk" aria-label="Ticket activity"><svg><use href="#meter"/></svg></button>
-                  <button data-page="park" aria-label="Parked"><svg><use href="#car"/></svg></button>
-                  <button data-page="vehicles" aria-label="Vehicles"><svg><use href="#plate"/></svg></button>
-                  <button data-page="locate" aria-label="Return to example location"><svg><use href="#location"/></svg></button>
-                  <button data-page="search" aria-label="Choose a street"><svg><use href="#search"/></svg></button>
-                </div>
+              <div class="timer-preview">
+                <img src="logo.svg" width="54" alt="">
+                <strong>CurbWatch</strong>
+                <div class="sample-time"><b>1h 36m</b>remaining</div>
+                <h2>Parked until 11:17 AM</h2>
+                <p>Reminder at 11:02 AM</p>
+                <a class="primary" href="app/signup/">Create an account</a>
               </div>
             </div>
           </div>
         </section>
       </main>
-      <button id="explore">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
-        Scroll to explore
-      </button>
     </div>
-    <div class="runway" aria-hidden="true"></div>
   </div>
   <footer>
     <span>© 2026 CurbWatch</span>
@@ -187,7 +122,7 @@
     <p>CurbWatch counts how often the city issued a ticket on that block during the same hours over 52 weeks. A reading of 38% means tickets appeared on 20 of 52 comparable days. Your individual odds can differ.</p>
     <h3>Save your spot</h3>
     <p>Start a timer and get a reminder 15 minutes before your stay ends. Check the signs at the curb for the rules that apply today.</p>
-    <button class="primary" id="about-demo">Try the demo</button>
+    <a class="primary" href="app/login/">Open the map</a>
   </dialog>
   <dialog id="faq" aria-labelledby="faq-title">
     <form method="dialog"><button aria-label="Close"><svg><use href="#close"/></svg></button></form>
@@ -196,14 +131,14 @@
       <p>On an iPhone with iOS 26 or later, <a href="https://testflight.apple.com/join/2WeyqEsX">join the free beta through Apple TestFlight</a>.</p>
       <p>The web app shows street activity in Buffalo, Syracuse, Washington, DC and New York City. You can enroll a vehicle for ticket checks in these cities. Buffalo ticket details are still being verified. Denver shows sweeping schedules and citywide ticket totals. Boulder and Colorado Springs have street maps and parking timers. In Vehicles, you can check a saved plate once with Colorado Springs Municipal Court or open the official Colorado ticket sites. Sign in to use the app or try a few blocks near Syracuse University here without an account.</p></details>
     <details><summary>Where does the data come from?</summary>
-      <p>The demo uses City of Syracuse Open Data from December 11, 2025 through December 9, 2026. The examples start at 10 AM on a Tuesday. The map is illustrative.</p></details>
+      <p>Activity comes from municipal records. Sign in to see coverage dates for your area.</p></details>
     <details><summary>Does green mean I can park there?</summary>
-      <p>Green means the block had tickets on fewer than 25% of comparable days. Orange means 25% to under 60%, and red means 60% or more. Always check posted signs and parking restrictions.</p></details>
+      <p>Green indicates lower recorded activity. Always check signs and parking restrictions.</p></details>
     <details><summary>How do I report unwanted monitoring?</summary>
       <p><a href="contact/index.html#report-abuse">Report abuse</a> without signing in. You can leave the email and vehicle fields blank.</p></details>
     <details><summary>What does CurbWatch save?</summary>
       <p>CurbWatch saves your profile, parking history and vehicles to your account. Nearby streets sends rounded coordinates to CurbWatch. Sign in to add a vehicle or look up tickets. CurbWatch sends the confirmed plate to Syracuse for a ticket check. Saving a vehicle starts recurring checks in available cities.</p>
-      <p>This demo uses a sample vehicle and location. Reloading clears the demo, while your theme preference can stay in this browser. Read the <a href="privacy/index.html">Privacy Policy</a> for details.</p></details>
+      <p>When you download offline maps, this browser stores encrypted street data for your signed-in session. Read the <a href="privacy/index.html">Privacy Policy</a> for details.</p></details>
   </dialog>
 </body>
 </html>

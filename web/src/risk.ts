@@ -8,11 +8,18 @@ export interface RawBlock {
   weekdays?: number[];
   sweeping?: string;
   slots?: [number, number][];
+  windows?: string;
+  volume?: [number, number][];
   tickets?: number;
   fine?: number | null;
   cats?: [number, number][];
 }
 export interface Snapshot {
+  insights?: {
+    grid: number[];
+    ranking: { name: string; n: number }[][];
+    categories: Record<string, number>;
+  };
   version?: number;
   city: string;
   timeZone: string;
@@ -35,6 +42,7 @@ export interface Block extends RawBlock {
   id: string;
   center: Point;
   masks: Map<number, bigint>;
+  runs?: string;
   bounds: number[];
   detail: string;
 }
@@ -117,6 +125,14 @@ export function windowAt(t: number, zone: string, hours?: number) {
     start: first % 24,
     count: hours ? hours + Number(p.minute >= 15 && p.minute <= 45) : 1,
   };
+}
+export function windowByte(runs: string, index: number) {
+  if (index < 0 || index >= 4200) throw Error("Invalid parking window");
+  for (let i = 0; i + 1 < runs.length; i += 2) {
+    index -= runs.charCodeAt(i);
+    if (index < 0) return runs.charCodeAt(i + 1);
+  }
+  throw Error("Incomplete activity table");
 }
 export function countBits(x: bigint) {
   let n = 0;
@@ -220,6 +236,7 @@ export class City {
           center,
           bounds: [w, s, e, n],
           id: b.key || name + "|" + b.block,
+          runs: b.windows ? atob(b.windows) : undefined,
           masks: new Map((b.slots || []).map(([k, m]) => [k, BigInt(m)])),
           detail: [
             b.block ? b.block + " block" : "",
@@ -256,6 +273,17 @@ export class City {
   }
   rate(b: Block, day: number, start: number, count = 1) {
     if (!b.tickets || this.data.weeks < 4) return null;
+    if (b.runs) {
+      const value = windowByte(b.runs, (day * 24 + start) * 25 + count - 1);
+      const n = value & 63,
+        fraction = n / this.data.weeks;
+      return {
+        n,
+        fraction,
+        percent: Math.round(100 * fraction),
+        level: value >>> 6,
+      };
+    }
     let bits = 0n;
     for (let i = start; i < start + count; i++) {
       const delta = Math.floor(i / 24),
@@ -311,6 +339,7 @@ export class City {
     return;
   }
   insight(slot: number) {
+    if (this.data.insights) return this.data.insights.ranking[slot] || [];
     return [...this.streets]
       .map(([name, blocks]) => ({
         name,
@@ -323,6 +352,17 @@ export class City {
       .slice(0, 5);
   }
   totals() {
+    if (this.data.insights) {
+      const { grid, categories } = this.data.insights;
+      return {
+        grid,
+        peak: Math.max(...grid, 1),
+        cats: Object.entries(categories)
+          .map(([name, n]) => ({ name, n }))
+          .filter((x) => x.n)
+          .sort((a, b) => b.n - a.n),
+      };
+    }
     const grid = Array(168).fill(0) as number[],
       cats = this.data.categories.map((name) => ({ name, n: 0 }));
     for (const b of this.blocks) {

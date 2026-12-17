@@ -11,6 +11,7 @@ from django.contrib.gis.geos import LineString, MultiLineString
 from django.db import transaction
 from django.utils import timezone
 
+from . import atlas
 from .models import Block, City
 
 
@@ -61,7 +62,7 @@ def encode_snapshot(data):
     return {"revision": sha256(raw).hexdigest(), "snapshot": raw}
 
 
-def prepare(code, data):
+def prepare(code, data, evidence=None):
     require(
         re.fullmatch(r"us-[a-z]{2}-[a-z0-9]+(?:-[a-z0-9]+)*", code) and len(code) <= 50,
         "Expected us-xx-city",
@@ -179,6 +180,8 @@ def prepare(code, data):
                 and sum(mask.bit_count() for mask in slots.values()) <= tickets,
                 "Inconsistent ticket counts",
             )
+            source = evidence.sources[id(b)] if evidence else ""
+            amounts = evidence.blocks.get(source, [None, None, 0, 0])[2:] if evidence else []
             totals.update(counts)
             blocks.append(
                 Block(
@@ -189,7 +192,18 @@ def prepare(code, data):
                     geometry=geometry(b["lines"]),
                     tickets=tickets,
                     slots=slots,
+                    source_key=source,
+                    evidence=(
+                        {
+                            "hours": evidence.hits.get(source, {}),
+                            "amount": amounts[0],
+                            "n": amounts[1],
+                        }
+                        if evidence
+                        else {}
+                    ),
                     map_details={
+                        **({"segment": b["segment"]} if "segment" in b else {}),
                         **({"weekdays": weekdays} if daily else {}),
                         **({"sweeping": b["sweeping"]} if "sweeping" in b else {}),
                         "from": b["from"],
@@ -233,20 +247,105 @@ def prepare(code, data):
 
 
 @transaction.atomic
-def publish(code, prepared, lease=None):
+def publish(code, prepared, lease=None, baseline=None):
     values, blocks = prepared
     city = City.objects.select_for_update().defer("snapshot").filter(pk=code).first()
     if lease and (city is None or city.lease != lease):
         return False
     if city and city.coverage_end is not None:
         require(values["coverage_end"] >= city.coverage_end, "Refusing older coverage")
-        if city.revision == values["revision"]:
+        if (
+            city.revision == values["revision"]
+            and city.atlas.get("model") == atlas.MODEL
+            and (not baseline or city.atlas.get("baseline") == baseline)
+        ):
             # A feed correction outside the map window can change history only.
             if "history" in values["summary"]:
                 city.summary = values["summary"]
                 city.save(update_fields=["summary"])
             return True
-    City.objects.update_or_create(code=code, defaults=values)
-    Block.objects.filter(city_id=code).delete()
-    Block.objects.bulk_create(blocks, batch_size=300)
+    compatible = (
+        city
+        and city.atlas.get("model") == atlas.MODEL
+        and city.weeks == values["weeks"]
+        and city.coverage_end.weekday() == values["coverage_end"].weekday()
+        and sorted(city.summary["categories"]) == sorted(values["summary"]["categories"])
+    )
+    city, _ = City.objects.update_or_create(code=code, defaults=values)
+    if compatible:
+        # Complete source files (including weekday-only releases) can arrive
+        # without a ticket journal. Diff by stable key, preserving row IDs.
+        incoming = {b.key: b for b in blocks}
+        changed = []
+        removed = []
+        groups = set()
+        changed_streets = set()
+        for old in Block.objects.filter(city=city).iterator(chunk_size=250):
+            new = incoming.pop(old.key, None)
+            if new is None:
+                changed_streets.add(old.street)
+                removed.append(old.pk)
+                groups.add(old.group)
+                continue
+            new.pk, new.group = old.pk, old.group
+            new.slots = {str(k): v for k, v in new.slots.items()}
+            if new.evidence:
+                new.evidence["hours"] = {str(k): v for k, v in new.evidence["hours"].items()}
+            if old.slots != new.slots:
+                atlas.calculate(new, city)
+            else:
+                new.windows = old.windows
+            if (
+                old.slots != new.slots
+                or old.tickets != new.tickets
+                or old.map_details != new.map_details
+                or old.source_key != new.source_key
+                or old.geometry != new.geometry
+                or old.street != new.street
+                or old.number != new.number
+                or old.evidence != new.evidence
+            ):
+                changed_streets.update((new.street, old.street))
+                changed.append(new)
+                groups.add(old.group)
+        added = list(incoming.values())
+        for index, new in enumerate(added):
+            new.group = f"{city.revision[:16]}-{index // 192}"
+            changed_streets.add(new.street)
+            groups.add(new.group)
+            atlas.calculate(new, city)
+        if removed:
+            Block.objects.filter(pk__in=removed).delete()
+        Block.objects.bulk_update(
+            changed,
+            [
+                "geometry",
+                "street",
+                "number",
+                "tickets",
+                "slots",
+                "map_details",
+                "source_key",
+                "windows",
+                "evidence",
+            ],
+            batch_size=100,
+        )
+        Block.objects.bulk_create(added, batch_size=200)
+        city.atlas.pop("baseline", None)
+        atlas.publish_files(
+            city,
+            Block.objects.filter(city=city, group__in=groups),
+            partial=True,
+            streets_changed=changed_streets,
+            replaced_groups=groups,
+        )
+    else:
+        atlas.initialize(city, blocks)
+        Block.objects.filter(city_id=code).delete()
+        Block.objects.bulk_create(blocks, batch_size=300)
+    city.mapchange_set.all().delete()
+    if baseline:
+        city.atlas["baseline"] = baseline
+        city.save(update_fields=["atlas"])
     return True

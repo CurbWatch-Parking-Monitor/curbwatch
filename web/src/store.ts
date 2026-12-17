@@ -238,6 +238,7 @@ export class Store {
       : null;
   user?: User;
   expiresAt = 0;
+  mapKey = "";
   pushKey = "";
   ticketPush = false;
   requestingNotifications = false;
@@ -507,6 +508,7 @@ export class Store {
       this.ticketPush = false;
     }
     this.expiresAt = expiresAt;
+    if (!user) this.mapKey = "";
     this.user = user;
     this.events.account(user?.id);
   }
@@ -516,6 +518,7 @@ export class Store {
       const b = await this.request<{
         user: User | null;
         expires_at?: string;
+        map_key?: string;
         push_key: string;
         ticket_push: boolean;
       }>("bootstrap/");
@@ -532,6 +535,7 @@ export class Store {
         b.user && expiresAt > Date.now() ? b.user : undefined,
         expiresAt,
       );
+      this.mapKey = this.user ? b.map_key || "" : "";
       this.ticketPush = b.ticket_push;
     } catch {
       if (g === this.generation) this.service = false;

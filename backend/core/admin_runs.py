@@ -15,7 +15,7 @@ from django.utils.decorators import method_decorator
 from django.utils.html import format_html, format_html_join
 from django.views.decorators.http import require_http_methods
 
-from .models import City, User, Vehicle
+from .models import Block, City, User, Vehicle
 from .providers import CHECKERS, IMPORTERS, STREET_MAPS, denver, washington_dc
 
 
@@ -37,6 +37,8 @@ class RunActions:
         if not self.has_change_permission(request, obj):
             return {}
         choices = {}
+        if self.model is City and request.user.has_perm("core.change_block"):
+            choices["recompute"] = "Recompute all blocks"
         if (
             self.model is City
             and self.can_replace(request)
@@ -54,6 +56,8 @@ class RunActions:
             url = reverse(f"admin:core_{self.opts.model_name}_run", args=[obj.pk, operation])
             if obj.admin_requested_at and self.model is Vehicle:
                 label = "Check pending"
+            if operation == "recompute" and obj.recompute_requested_at:
+                label = "Recompute pending"
             yield url, label
 
     def get_list_display(self, request):
@@ -95,7 +99,15 @@ class RunActions:
         )
         # All cities have the same action URLs. Only queue work a worker can consume.
         reason = None
-        if operation == "full":
+        blocks = 0
+        if operation == "recompute":
+            targets = City.objects.filter(pk=city.pk, recompute_requested_at__isnull=True)
+            blocks = Block.objects.filter(city=city).count()
+            if not blocks:
+                reason = "There are no street blocks to recompute for this agency."
+            elif city.recompute_requested_at:
+                reason = "A map recomputation is already queued or running."
+        elif operation == "full":
             if city.pk not in IMPORTERS and city.pk not in STREET_MAPS:
                 reason = (
                     "This issuer supports checks for enrolled plates only. "
@@ -117,7 +129,8 @@ class RunActions:
             )
             if self.model is Vehicle:
                 targets = targets.filter(pk=obj.pk, confirmed_at=obj.confirmed_at)
-        targets = targets.filter(lease__isnull=True, admin_requested_at__isnull=True)
+        if operation != "recompute":
+            targets = targets.filter(lease__isnull=True, admin_requested_at__isnull=True)
         if request.method == "POST":
             if reason:
                 self.message_user(request, reason, messages.INFO)
@@ -143,6 +156,7 @@ class RunActions:
                 "vehicle": obj if self.model is Vehicle else None,
                 "paid_provider": city.pk == washington_dc.CODE,
                 "reason": reason,
+                "blocks": blocks,
                 "streets_only": city.pk in STREET_MAPS,
                 "citywide": city.pk == denver.CODE,
                 "count": 0 if reason else targets.count(),
@@ -153,7 +167,15 @@ class RunActions:
     @transaction.atomic
     def queue_run(self, request, obj, operation, targets):
         now = timezone.now()
-        count = targets.update(admin_requested_at=now, next_check=Least("next_check", now))
+        if operation == "recompute":
+            count = targets.update(recompute_requested_at=now, recompute_queued_at=None)
+            if not count:
+                self.message_user(
+                    request, "A map recomputation is already queued or running.", messages.INFO
+                )
+                return
+        else:
+            count = targets.update(admin_requested_at=now, next_check=Least("next_check", now))
         if not count:
             message = (
                 "An import is already queued or running."
@@ -162,7 +184,9 @@ class RunActions:
             )
             self.message_user(request, message, messages.INFO)
             return
-        if operation == "full":
+        if operation == "recompute":
+            message = f"Queued recomputation of all street blocks in {obj.name}."
+        elif operation == "full":
             message = f"Queued a full public import for {obj.name}."
         elif self.model is City:
             message = f"Queued plate checks for {count} active monitor{'s' if count != 1 else ''} in {obj.name}."

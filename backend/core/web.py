@@ -11,6 +11,7 @@ from django.middleware.csrf import get_token
 from django.urls import path
 from django.utils import timezone
 from django.utils.cache import patch_vary_headers
+from django.utils.crypto import salted_hmac
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication, SessionAuthentication
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
@@ -18,7 +19,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import accounts, nearby, overview, private, public, recovery, verification, webpush
+from . import accounts, atlas, nearby, overview, private, public, recovery, verification, webpush
 from .auth import digest, valid_session
 from .models import ParkingReminder, PushDevice
 from .public import Timestamp
@@ -73,6 +74,9 @@ class Bootstrap(Public, APIView):
             auth = CookieAuthentication().authenticate(request)
             if auth:
                 result["user"] = accounts.Profile(auth[0]).data
+                result["map_key"] = salted_hmac(
+                    "curbwatch-web-atlas", str(auth[1].pk), algorithm="sha256"
+                ).hexdigest()
                 result["expires_at"] = auth[1].expires_at
                 result["ticket_push"] = PushDevice.objects.filter(
                     session=auth[1], platform="web"
@@ -95,6 +99,18 @@ class WebStays(Private, private.Stays):
         if request.data.get("owner") != request.user.pk:
             raise PermissionDenied("Sign in as the original driver to sync this stay.")
         return super().post(request)
+
+
+class Catalog(Private, atlas.Catalog):
+    pass
+
+
+class File(Private, atlas.File):
+    pass
+
+
+class Context(Private, atlas.Context):
+    pass
 
 
 class Cities(Private, public.Cities):
@@ -307,6 +323,9 @@ urlpatterns = [
     path("auth/password-change/", ChangePassword.as_view()),
     path("auth/password-reset/", Reset.as_view()),
     path("auth/password-reset/confirm/", Confirm.as_view()),
+    path("maps/catalog/", Catalog.as_view()),
+    path("maps/files/<str:digest>/", File.as_view()),
+    path("maps/context/<slug:name>/", Context.as_view()),
     path("cities/", Cities.as_view()),
     path("streets/nearby/", Nearby.as_view()),
     path("streets/viewport/", Viewport.as_view()),

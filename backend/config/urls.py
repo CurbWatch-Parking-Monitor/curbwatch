@@ -1,13 +1,14 @@
 from django.conf import settings
 from django.contrib import admin
 from django.db import connection
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.urls import include, path
 from django.views.generic import TemplateView
 
 from core import (
     accounts,
     analytics,
+    atlas,
     contact,
     devices,
     nearby,
@@ -26,6 +27,11 @@ handler404 = site.page_not_found
 
 
 def health(request):
+    # Only the local container probe needs this database check.
+    if request.META.get("REMOTE_ADDR") not in {"127.0.0.1", "::1"} or request.headers.get(
+        "X-Forwarded-For"
+    ):
+        raise Http404
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1")
     return JsonResponse({"status": "ok"})
@@ -51,6 +57,8 @@ api = [
     path("auth/delete-account/", accounts.DeleteAccount.as_view()),
     path("auth/logout/", accounts.Logout.as_view()),
     path("auth/me/", accounts.Me.as_view()),
+    path("maps/catalog/", atlas.Catalog.as_view()),
+    path("maps/files/<str:digest>/", atlas.File.as_view()),
     path("cities/", public.Cities.as_view()),
     path("cities/<slug:code>/snapshot/", public.Snapshot.as_view()),
     path("cities/<slug:code>/blocks/", public.Blocks.as_view()),

@@ -8,11 +8,12 @@ from django.utils.http import parse_etags
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, serializers
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .activity import activity
+from .atlas import legacy
 from .leaderboards import weekly_streets
 from .models import Block, City
 from .providers import CHECKERS
@@ -41,15 +42,14 @@ class CityInfo(serializers.ModelSerializer):
         ]
 
 
-class Public:
-    permission_classes = [AllowAny]
-    authentication_classes = []
+class MapAccess:
+    permission_classes = [IsAuthenticated]
     throttle_scope = "public"
 
 
-class Cities(Public, generics.ListAPIView):
+class Cities(MapAccess, generics.ListAPIView):
     serializer_class = CityInfo
-    queryset = City.objects.defer("snapshot").order_by("code")
+    queryset = City.objects.defer("snapshot", "atlas", "archive_state").order_by("code")
 
 
 class RankedStreet(serializers.Serializer):
@@ -67,27 +67,27 @@ class CityStreetWeek(serializers.Serializer):
     fewest = RankedStreet(many=True)
 
 
-class WeeklyStreets(Public, APIView):
+class WeeklyStreets(MapAccess, APIView):
     @extend_schema(responses=CityStreetWeek(many=True))
     def get(self, request):
         """Latest seven published days per city. Only public street counts are included."""
         data = CityStreetWeek(weekly_streets(), many=True).data
-        return Response(data, headers={"Cache-Control": "public, max-age=300"})
+        return Response(data, headers={"Cache-Control": "private, no-store"})
 
 
-class Snapshot(Public, APIView):
+class Snapshot(MapAccess, APIView):
     @extend_schema(responses={200: OpenApiTypes.OBJECT, 304: None})
     def get(self, request, code):
         city = get_object_or_404(
-            City.objects.only("revision", "snapshot"), pk=code, coverage_end__isnull=False
+            City.objects.defer("archive_state"), pk=code, coverage_end__isnull=False
         )
         tag = f'"{city.revision}"'
         if tag in parse_etags(request.headers.get("If-None-Match", "")):
             return HttpResponseNotModified(headers={"ETag": tag})
         return HttpResponse(
-            bytes(city.snapshot),
+            legacy(city),
             content_type="application/json",
-            headers={"ETag": tag, "Cache-Control": "public, max-age=300"},
+            headers={"ETag": tag, "Cache-Control": "private, no-store"},
         )
 
 
@@ -120,7 +120,7 @@ class BlockListItem(serializers.ModelSerializer):
         fields = ["key", "street", "number", "tickets", "revision"]
 
 
-class Blocks(Public, generics.ListAPIView):
+class Blocks(MapAccess, generics.ListAPIView):
     serializer_class = BlockListItem
 
     @extend_schema(parameters=[BlockSearch])
@@ -140,7 +140,7 @@ class Blocks(Public, generics.ListAPIView):
         )
 
 
-class Nearest(Public, APIView):
+class Nearest(MapAccess, APIView):
     # Keep precise coordinates out of proxy query-string logs.
     @extend_schema(request=Coordinates, responses=BlockInfo)
     def post(self, request, code):
@@ -173,6 +173,8 @@ class Window(serializers.Serializer):
 
 
 class Estimate(serializers.Serializer):
+    model = serializers.CharField()
+    metric = serializers.CharField()
     weekday = serializers.IntegerField()
     start_hour = serializers.IntegerField()
     hour_count = serializers.IntegerField()
@@ -183,13 +185,15 @@ class Estimate(serializers.Serializer):
     revision = serializers.CharField()
 
 
-class Activity(Public, APIView):
+class Activity(MapAccess, APIView):
     @extend_schema(parameters=[Window], responses=Estimate)
     def get(self, request, code, key):
         form = Window(data=request.query_params)
         form.is_valid(raise_exception=True)
         block = get_object_or_404(
-            Block.objects.select_related("city").defer("city__snapshot"), city_id=code, key=key
+            Block.objects.select_related("city").defer("city__snapshot", "city__atlas"),
+            city_id=code,
+            key=key,
         )
         return Response(
             activity(block, form.validated_data["start"], form.validated_data.get("hours"))

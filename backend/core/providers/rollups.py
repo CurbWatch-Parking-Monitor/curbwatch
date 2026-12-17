@@ -10,6 +10,8 @@ class Activity:
     def __init__(self, end):
         self.end = end
         self.blocks = {}
+        self.hits = {}
+        self.sources = {}
         self.rows = 0
         self.methods = Counter()
         self.total = Counter()
@@ -17,6 +19,9 @@ class Activity:
         self.days = Counter()
 
     def add(self, key, day, hour, category, fine=None):
+        stamp = day.toordinal() * 24 + hour
+        hours = self.hits.setdefault(str(key), {})
+        hours[stamp] = hours.get(stamp, 0) + 1
         slot = day.weekday() * 24 + hour
         bit = 1 << ((self.end - day).days // 7)
         block = self.blocks.setdefault(str(key), [{}, {}, 0.0, 0])
@@ -28,6 +33,7 @@ class Activity:
             block[3] += 1
 
     def apply(self, key, block, *, fines=True):
+        self.sources[id(block)] = str(key)
         values = self.blocks.get(str(key))
         if values:
             masks, counts, amount, n = values
@@ -56,6 +62,10 @@ class Activity:
         self.rows += data["rows"]
         for name in ("methods", "total", "mapped", "days"):
             getattr(self, name).update(data[name])
+        for key, hours in data.get("hits", {}).items():
+            dest = self.hits.setdefault(key, {})
+            for stamp, n in hours.items():
+                dest[int(stamp)] = dest.get(int(stamp), 0) + n
         for key, (slots, counts, amount, n) in data["blocks"].items():
             dest = self.blocks.setdefault(key, [{}, {}, 0.0, 0])
             for slot, mask in slots.items():

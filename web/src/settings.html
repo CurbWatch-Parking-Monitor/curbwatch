@@ -63,9 +63,53 @@
       }
       <h3>Map & parking</h3>
       <button class="row" (click)="area.emit(nearby ? 'offline' : 'nearby')">
-        {{ nearby ? "Use offline Syracuse" : "Use Nearby streets"
+        {{ nearby ? "Stop sharing location" : "Use Nearby streets"
         }}<cw-icon name="locate" />
       </button>
+      <details class="offline-maps">
+        <summary class="row">
+          Offline maps <span>{{ maps.format(maps.bytes) }}</span>
+        </summary>
+        <p class="fine">
+          All {{ maps.catalog.length }} cities update automatically when
+          connected, including on cellular. Opening a new browser session
+          requires a connection.
+        </p>
+        <p class="fine">
+          Remaining download {{ maps.format(maps.remaining) }}
+          @if (maps.available !== undefined) {
+            · {{ maps.format(maps.available) }} available
+          }
+        </p>
+        @for (c of maps.catalog; track c.code) {
+          <div class="row">
+            {{ c.header.city
+            }}<small>{{ maps.installed[c.code] ? "Saved" : "Pending" }}</small>
+          </div>
+          @if (maps.installed[c.code]; as saved) {
+            <small class="fine"
+              >Saved {{ maps.date(saved.saved) }} · Data through
+              {{ saved.header.coverageEnd }}</small
+            >
+          }
+        }
+        @if (maps.checked) {
+          <p class="fine">Last checked {{ maps.date(maps.checked) }}</p>
+        }
+        <p aria-live="polite">{{ maps.status }}</p>
+        <button
+          class="row blue"
+          [disabled]="maps.busy"
+          (click)="maps.sync(city.code, true)"
+        >
+          {{ maps.requested ? "Check for updates" : "Download all maps" }}
+        </button>
+        @if (maps.requested) {
+          <button class="row" [disabled]="maps.busy" (click)="maps.remove()">
+            Free up map storage
+          </button>
+        }
+      </details>
       <label class="row"
         >Map style<select
           [(ngModel)]="p.classic"

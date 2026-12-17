@@ -99,6 +99,8 @@ class Status(BaseModel):
 
 
 class Estimate(Coverage):
+    model: str
+    metric: str
     key: str
     street: str
     number: int

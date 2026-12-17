@@ -39,8 +39,9 @@ PY
 compose exec -T api python manage.py makemigrations --check --dry-run
 compose exec -T api python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yaml
 compose exec -T api python manage.py shell <<'PY'
-import hashlib, json, urllib.request, zlib
-from django.test import Client
+import gzip, hashlib
+from rest_framework.test import APIClient
+from core.models import User
 from core.models import City, PublicViolation
 from core.providers.ticket_agencies import TICKET_ONLY
 
@@ -56,14 +57,16 @@ street_maps = {"us-co-boulder": (40.017, -105.279), "us-co-colorado-springs": (3
 points.update(street_maps)
 assert set(City.objects.values_list("code", flat=True)) == monitoring | {denver} | set(street_maps)
 assert not PublicViolation.objects.exists()
-client = Client(HTTP_HOST="127.0.0.1")
-host = "http://127.0.0.1:8000/maps/v1/"
-with urllib.request.urlopen(host + "catalog.json", timeout=5) as response:
-    catalog = json.load(response)
-assert catalog["files"]
-for digest in catalog["files"]:
-    with urllib.request.urlopen(host + digest + ".cwmap", timeout=5) as response:
-        assert hashlib.sha256(zlib.decompress(response.read(), -15)).hexdigest() == digest
+client = APIClient(HTTP_HOST="127.0.0.1")
+assert client.get("/maps/v1/catalog.json").status_code == 404
+assert client.get("/api/v1/maps/catalog/").status_code == 401
+client.force_authenticate(User(email="map-test@example.invalid",pk=1))
+catalog = client.get("/api/v1/maps/catalog/").json()
+assert {c["code"] for c in catalog["cities"]} == set(points)
+for city in catalog["cities"]:
+    digest = city["files"][0]["hash"]
+    response = client.get("/api/v1/maps/files/" + digest + "/")
+    assert hashlib.sha256(gzip.decompress(response.content)).hexdigest() == digest
 cities = client.get("/api/v1/cities/").json()["results"]
 assert {city["code"] for city in cities if city["ticket_checks"]} == monitoring, "Monitoring defaults"
 for code, (lat, lon) in points.items():

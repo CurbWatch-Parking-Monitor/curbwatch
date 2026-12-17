@@ -5,6 +5,7 @@
 backend/**
 !backend/**/*.py
 !backend/requirements.txt
+!backend/map_context/*.json
 !backend/seeds/buffalo.json.gz
 !backend/seeds/denver.json.gz
 !backend/seeds/boulder.json.gz
@@ -33,4 +34,3 @@ landing/**
 !backend/core/templates/**/*.html
 !backend/templates/admin/*.html
 !backend/core/static/admin/curbwatch/*
-!ios/Tools/build_street_index.py

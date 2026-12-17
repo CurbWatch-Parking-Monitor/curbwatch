@@ -21,10 +21,6 @@ for (const size of [180, 192, 512])
     .png()
     .toFile(out + "icon-" + size + ".png");
 await copyFile(
-  "../ios/CurbWatch/Resources/syracuse-risk.json",
-  out + "syracuse.json",
-);
-await copyFile(
   "node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs",
   out + "map-worker.mjs",
 );

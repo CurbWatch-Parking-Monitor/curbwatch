@@ -225,6 +225,12 @@ def schema():
 
 @require_safe
 def openapi(request):
+    try:
+        if request.headers.get("Authorization"):
+            raise Problem(401, "unauthorized", "Send only X-API-Key.")
+        authorize(request.headers.get("X-API-Key"))
+    except Problem as exc:
+        return JsonResponse(exc.data, status=exc.status)
     return JsonResponse(schema())
 
 

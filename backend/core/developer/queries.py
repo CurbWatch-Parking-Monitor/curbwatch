@@ -44,7 +44,7 @@ def cities(*_):
         "results": [
             dict(**coverage(c), name=c.name, state=c.state, ticket_checks=accepting(c.pk))
             for c in City.objects.filter(coverage_end__isnull=False)
-            .defer("snapshot")
+            .defer("snapshot", "archive_state", "atlas")
             .order_by("code")
         ]
     }
@@ -60,7 +60,7 @@ def status(*_):
                 city=c.pk, map_updated_at=c.last_success or c.generated_at, **provider_status(c.pk)
             )
             for c in City.objects.filter(coverage_end__isnull=False)
-            .defer("snapshot")
+            .defer("snapshot", "archive_state", "atlas")
             .order_by("code")
         ],
     }
@@ -76,7 +76,9 @@ def estimates(args, compare=False):
     if compare:
         candidates = candidates.filter(city_id=Subquery(candidates.values("city_id")[:1]))
     results = []
-    for block in candidates.select_related("city").defer("city__snapshot")[: 5 if compare else 1]:
+    for block in candidates.select_related("city").defer(
+        "city__snapshot", "city__atlas", "city__archive_state"
+    )[: 5 if compare else 1]:
         results.append(
             dict(
                 **coverage(block.city),

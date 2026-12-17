@@ -18,7 +18,7 @@ const modes = process.env.EXTRA
 assert(
   runs > 0 && frames > 0 && Number.isInteger(runs) && Number.isInteger(frames),
 );
-const region = JSON.parse(await readFile("public/region.json", "utf8"));
+const region = JSON.parse(await readFile("../backend/map_context/region.json", "utf8"));
 const data = (await readFile(input, "utf8"))
   .trim()
   .split("\n")

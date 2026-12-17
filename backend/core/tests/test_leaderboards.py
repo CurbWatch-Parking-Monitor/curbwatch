@@ -52,6 +52,13 @@ def city_snapshot(code, name, streets):
 
 
 class Leaderboards(TestCase):
+    def signed_week(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        client.force_authenticate(User.objects.create(email="driver@example.invalid"))
+        return client.get("/api/v1/streets/leaderboards/")
+
     def setUp(self):
         self.city = city_snapshot(CODE, "Syracuse, NY", ["Example St", "E Water St", "Quiet Ave"])
 
@@ -105,10 +112,11 @@ class Leaderboards(TestCase):
         self.assertEqual(results("least-ticketed"), [])
 
     @override_settings(CACHES=CACHE)
-    def test_public_week_has_dates_ties_and_no_issuer_or_account_data(self):
+    def test_signed_in_week_has_dates_ties_and_no_issuer_or_account_data(self):
         city_snapshot(dc.CODE, "Washington, DC", ["Main St NW"])
         self.load([source(1, 0, "SECRET"), source(2, 6), source(3, 7)])
-        response = self.client.get("/api/v1/streets/leaderboards/")
+        self.assertEqual(self.client.get("/api/v1/streets/leaderboards/").status_code, 401)
+        response = self.signed_week()
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(b"SECRET", response.content)
         by_city = {row["code"]: row for row in response.json()}
@@ -121,10 +129,10 @@ class Leaderboards(TestCase):
         self.assertIsNone(by_city[dc.CODE]["ends_on"])
 
     @override_settings(CACHES=CACHE)
-    def test_public_week_limits_even_large_ties(self):
+    def test_signed_in_week_limits_even_large_ties(self):
         city_snapshot(CODE, "Syracuse, NY", ["Example St"] + [f"Quiet {s} Ave" for s in "ABCDE"])
         self.load([source(1, 0)])
-        city = self.client.get("/api/v1/streets/leaderboards/").json()[0]
+        city = self.signed_week().json()[0]
         self.assertEqual(len(city["most"]), 3)
         self.assertEqual(len(city["fewest"]), 3)
         self.assertEqual(city["fewest"][0]["tied_streets"], 5)

@@ -8,7 +8,9 @@ test("login, map, notification and consent links are valid destinations", () => 
   for (const tab of ["parked", "vehicles", "search"])
     assert.equal(appRoute("#" + tab).tab, tab);
   assert.equal(appRoute("#settings").settings, "home");
-  assert.equal(appRoute("#settings/inbox").settings, "inbox");
+  assert.equal(appRoute("#settings/tickets").settings, "tickets");
+  assert.equal(appRoute("#settings/inbox").settings, "tickets");
+  assert.equal(appRoute("#settings/privacy"), undefined);
   assert.equal(appRoute("#settings/report").settings, "report");
   const nonce = "a-_".padEnd(43, "X");
   assert.deepEqual(appRoute("#settings/developer/" + nonce), {

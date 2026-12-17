@@ -541,7 +541,7 @@ import Testing
                 #expect(request.plate == "TEST123")
                 #expect(request.state == "PA")
                 #expect(request.license_type == "COM")
-                #expect(!request.notifications_enabled)
+                #expect(request.notifications_enabled == false)
                 #expect(request.confirmed)
                 #expect(request.car?.tickets.isEmpty == true)
                 #expect(request.car?.success == nil)
@@ -549,6 +549,16 @@ import Testing
             #expect(saved.plate == "TEST123")
             #expect(store.vehicles.count == 1)
         }
+    }
+
+    @Test func settingsEnrollmentCoversAllLocationsWithoutChangingAlertPreferences() throws {
+        let registration = GarageRegistration(plate: "TEST123", state: "NY", license_type: "PAS")
+        let body = try JSONEncoder().encode(registration)
+        let fields = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(fields["confirmed"] as? Bool == true)
+        #expect(fields["license_type"] as? String == "PAS")
+        #expect(fields["city"] == nil)
+        #expect(fields["notifications_enabled"] == nil)
     }
 
     @Test func unnamedVehicleUsesPlateForDisplay() async throws {

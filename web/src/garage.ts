@@ -1,4 +1,3 @@
-import { ColoradoTickets } from "./colorado";
 import { DatePipe } from "@angular/common";
 import {
   Component,
@@ -70,7 +69,7 @@ export class VehicleNotifications {
   saving = false;
   error = "";
 
-  ngOnInit() {
+  ngOnChanges() {
     void this.load();
   }
   async load() {
@@ -115,7 +114,6 @@ export class VehicleNotifications {
     FormsModule,
     Icon,
     DatePipe,
-    ColoradoTickets,
     VehicleNotifications,
     TicketStatus,
   ],
@@ -146,7 +144,6 @@ export class Garage {
   buffalo = BUFFALO;
   dc = DC;
   nyc = NYC;
-  syr = SYR;
   plate = "";
   name = "";
   state = "NY";
@@ -183,7 +180,7 @@ export class Garage {
     return this.store.cars.reduce((a, c) => a + c.tickets.length, 0);
   }
   get localGarage() {
-    return this.city === SYR || this.local;
+    return this.city === SYR || this.inColorado || this.local;
   }
   get canPlace() {
     return (

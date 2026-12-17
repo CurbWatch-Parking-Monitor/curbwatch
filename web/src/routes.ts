@@ -8,9 +8,7 @@ export const settingsPages: Record<string, string> = {
   profile: "Profile",
   report: "Report a bug",
   monitor: "Ticket monitoring",
-  inbox: "Notifications",
   history: "Parking history",
-  privacy: "Data & privacy",
   plans: "Plan preview",
   tickets: "Ticket history",
 };
@@ -18,6 +16,8 @@ export const settingsPages: Record<string, string> = {
 // Fragments never reach Nginx. Validate the whole link even before sign-in.
 export function appRoute(hash: string) {
   if (["", "#login", "#signup"].includes(hash)) return { tab: "risk" as const };
+  // Older service workers may still open the former inbox on a ticket alert.
+  if (hash === "#settings/inbox") return { settings: "tickets" };
   const [name, page, nonce, ...rest] = hash.slice(1).split("/");
   if (name === "settings") {
     const settings = page || "home";

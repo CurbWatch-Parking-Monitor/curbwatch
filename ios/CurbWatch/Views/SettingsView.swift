@@ -94,21 +94,15 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Map")
-                } footer: {
-                    Text("Browse Bethesda, Boulder, Buffalo, Colorado Springs, Denver, Syracuse, New York City and Washington, DC. Nearby streets uses your approximate location to refresh blocks within 1 km. The map can download street data for the area in view.")
                 }
 
                 AccountSettingsSection(model: model, onSignOut: onSignOut)
 
                 NotificationSettingsSection(model: model)
-                AccountPushSettings(vehicles: AccountSession.shared.signedIn ? model.garage.vehicles : nil)
+                AccountPushSettings(model: model)
 
                 Section {
-                    NavigationLink {
-                        DataDetails(city: model.city)
-                    } label: {
-                        Label("Data & privacy", systemImage: "hand.raised.fill")
-                    }
+                    LegalLinks()
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     } label: {
@@ -265,38 +259,5 @@ private struct NotificationSettingsSection: View {
 
     private func openNotificationSettings() {
         if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-    }
-}
-
-private struct DataDetails: View {
-    let city: CityRiskMap?
-
-    var body: some View {
-        List {
-            Section("Parking risk") {
-                if let city {
-                    Text(city.attribution).font(.headline)
-                    Text("\(city.coverageStart.formatted(.dateTime.month(.wide).year())) – \(city.coverageEnd.formatted(.dateTime.month(.wide).year()))")
-                }
-                Text("CurbWatch uses past parking tickets to estimate risk. Check posted signs for current restrictions.")
-            }
-            Section("Location") {
-                Text("Nearby mode sends rounded coordinates to CurbWatch. Street names and Syracuse streets are included on this phone. Other cities may download and cache public street data by area. These requests reveal the area viewed without sending exact coordinates. Address searches send your query and a nearby region, when available, to Apple Maps.")
-            }
-            Section("Account") {
-                Text("CurbWatch uses your name and email for your account. Your account stores your editable profile, parking timer and saved vehicles.")
-            }
-            Section("Parking history") {
-                Text("CurbWatch saves the GPS pin or block midpoint, start time and planned duration to your account. I’ve Left records your departure and clears the pin. If a connection drops, CurbWatch can retry while the app stays open. Saved stays have no automatic deletion date.")
-            }
-            Section("Vehicles") {
-                Text("Additional Maryland issuers require separate enrollment. The selected service, Baltimore City Open Data or the issuing agency’s Passport portal, receives your plate and registration state for hourly checks.")
-                Text("Saving a vehicle authorizes recurring checks in supported cities. CurbWatch sends your plate to the Syracuse ticket portal. BuffaloNYBillPay receives your plate and state for Buffalo checks. Montgomery County receives your plate and registration state when county monitoring is enabled. A one-time Colorado Springs check sends your saved plate to nCourt only when you request it. For NYC monitoring, CurbWatch stores your plate, state and license type and sends them to NYC Open Data to find matching tickets.")
-            }
-            LegalLinks()
-        }
-        .scrollBounceBehavior(.always, axes: .vertical)
-        .navigationTitle("Data & privacy")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

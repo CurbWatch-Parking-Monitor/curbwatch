@@ -987,6 +987,9 @@ input[type="checkbox"] {
 .row select {
   width: auto;
 }
+.settings > .row > select {
+  width: 7.75rem;
+}
 label {
   font-weight: 550;
   font-size: 0.9rem;
@@ -1057,20 +1060,6 @@ input[role="switch"]:disabled {
 }
 .city-picker .cities button:nth-last-child(-n + 2) {
   grid-column: span 3;
-}
-cw-colorado {
-  display: grid;
-  gap: 7px;
-  min-width: 0;
-}
-cw-colorado .row {
-  flex-wrap: wrap;
-}
-cw-colorado .soft {
-  flex-shrink: 0;
-}
-cw-colorado h3:not(:first-child) {
-  margin-top: 10px;
 }
 .sweep {
   display: grid;

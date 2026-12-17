@@ -7,7 +7,16 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from core.models import Delivery, Notification, PushDevice, Session, Ticket, User, Vehicle
+from core.models import (
+    Delivery,
+    Notification,
+    PlateActivity,
+    PushDevice,
+    Session,
+    Ticket,
+    User,
+    Vehicle,
+)
 from core.providers import buffalo, montgomery, new_york_city, washington_dc
 from core.snapshots import prepare, publish
 from core.tasks import dispatch, reconcile
@@ -108,6 +117,38 @@ class GarageTests(APITestCase):
         self.assertEqual(
             {c.kwargs["args"][1] for c in send.call_args_list}, {r["id"] for r in first.json()}
         )
+
+    def test_stop_registration_covers_all_cities_and_types_only_for_this_owner_and_state(self):
+        vehicles = self.client.post(URL, DATA, format="json").json()
+        Vehicle.objects.create(
+            user=self.user,
+            plate="00TEST",
+            state="NY",
+            city_id=new_york_city.CODE,
+            license_type="PAS",
+        )
+        rows = Vehicle.objects.filter(user=self.user, plate="00TEST", state="NY")
+        self.assertEqual(rows.count(), 6)
+        for vehicle in rows:
+            Ticket.objects.create(vehicle=vehicle, number="TEST", details={})
+        other = User.objects.create_user(**dict(PROFILE, email="other@example.invalid"))
+        for owner, state, plate in [
+            (other, "NY", "00TEST"),
+            (self.user, "PA", "00TEST"),
+            (self.user, "NY", "01TEST"),
+        ]:
+            Vehicle.objects.create(user=owner, city_id=CODE, plate=plate, state=state)
+        path = URL + vehicles[0]["id"] + "/"
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        self.assertEqual(rows.count(), 6)
+        self.client.force_authenticate(self.user)
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        self.assertFalse(rows.all().exists())
+        self.assertFalse(Ticket.objects.exists())
+        self.assertEqual(Vehicle.objects.count(), 3)
+        self.assertEqual(self.client.delete(path).status_code, 404)
+        self.assertEqual(PlateActivity.objects.filter(kind=PlateActivity.Kind.STOP).count(), 1)
 
     def test_mute_is_per_owner_plate_and_state_and_survives_reenrollment(self):
         other = User.objects.create_user(**dict(PROFILE, email="other@example.invalid"))
@@ -236,6 +277,11 @@ class GarageTests(APITestCase):
         self.assertEqual(write(path, mute, self.user.pk, client.patch).status_code, 403)
         self.assertEqual(write(path, mute, other, client.patch).json(), mute)
         self.assertFalse(Vehicle.objects.filter(notifications_enabled=True).exists())
+
+        stop = f"vehicles/garage/{Vehicle.objects.first().pk}/"
+        self.assertEqual(write(stop, {}, self.user.pk, client.delete).status_code, 403)
+        self.assertEqual(write(stop, {}, other, client.delete).status_code, 204)
+        self.assertFalse(Vehicle.objects.exists())
 
     def test_database_garage_restore_edit_remove_and_isolation(self):
         url = API + "account-data/"

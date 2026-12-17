@@ -44,20 +44,7 @@ struct CitySubscriptions: View {
                 }
                 MonitoringNotificationsToggle(vehicle: vehicle, vehicles: $vehicles)
                     .id(vehicle.id)
-                if code == NYCTicketServices.code, let published = vehicle.source_updated_at {
-                    Text("NYC data updated \(NYCTicketServices.timestamp(published))")
-                }
-                if let checked = vehicle.last_success {
-                    Text("Last checked \(NYCTicketServices.timestamp(checked))")
-                } else {
-                    Text("Waiting for the first successful check.")
-                }
-                if (vehicle.failures ?? 0) > 0 {
-                    Text("The latest check failed.").foregroundStyle(.secondary)
-                }
-                if vehicle.last_success != nil {
-                    VehicleTicketHistory(vehicle: vehicle.id).id(vehicle.id)
-                }
+                RegistrationHistory(vehicle: vehicle)
             } else {
                 if available {
                     if code.hasPrefix("us-md-") {
@@ -100,6 +87,29 @@ struct CitySubscriptions: View {
             }
             if !vehicles.contains(where: { $0.id == selected }) { selected = vehicles.first?.id }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct RegistrationHistory: View {
+    let vehicle: MonitoredVehicle
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if vehicle.city == NYCTicketServices.code, let published = vehicle.source_updated_at {
+                Text("NYC data updated \(NYCTicketServices.timestamp(published))")
+            }
+            if let checked = vehicle.last_success {
+                Text("Last checked \(NYCTicketServices.timestamp(checked))")
+            } else {
+                Text("Waiting for the first successful check.")
+            }
+            if (vehicle.failures ?? 0) > 0 {
+                Text("The latest check failed.").foregroundStyle(.secondary)
+            }
+            if vehicle.last_success != nil {
+                VehicleTicketHistory(vehicle: vehicle.id).id(vehicle.id)
+            }
+        }
     }
 }
 

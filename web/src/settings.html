@@ -35,26 +35,33 @@
       }
       @if (store.loadError) {
         <p class="error">{{ store.loadError }}</p>
-        <button class="soft" (click)="store.loadAccount()">Reload account</button>
+        <button class="soft" (click)="store.loadAccount()">
+          Reload account
+        </button>
       }
       @if (store.legacy; as legacy) {
         <h3>Import earlier records</h3>
-        <p>Found {{ legacy.cars.length }} vehicles and {{ legacy.stays.length }} stays in this browser. Check the registration details. Your earlier profile will also be imported if available.</p>
+        <p>
+          Found {{ legacy.cars.length }} vehicles and
+          {{ legacy.stays.length }} stays in this browser. Check the
+          registration details. Your earlier profile will also be imported if
+          available.
+        </p>
         @for (car of legacy.cars; track car.plate) {
-          <label>License Type · {{ car.state }} {{ car.plate }}
+          <label
+            >License Type · {{ car.state }} {{ car.plate }}
             <select [(ngModel)]="car.license_type">
-              @for (t of types; track t) { <option>{{ t }}</option> }
+              @for (t of types; track t) {
+                <option>{{ t }}</option>
+              }
             </select>
           </label>
         }
-        <button class="soft" [disabled]="busy" (click)="importData()">Import and monitor</button>
+        <button class="soft" [disabled]="busy" (click)="importData()">
+          Import and monitor
+        </button>
       }
       <h3>Map & parking</h3>
-      <p class="fine">
-        Nearby streets sends your position rounded to three decimals to
-        CurbWatch for streets within 1 km. Download maps below to use saved streets offline.
-        Online, OpenFreeMap receives your IP address and the map tiles in view.
-      </p>
       <button class="row" (click)="area.emit(nearby ? 'offline' : 'nearby')">
         {{ nearby ? "Stop sharing location" : "Use Nearby streets"
         }}<cw-icon name="locate" />
@@ -180,18 +187,16 @@
           </button>
         }
       }
-      <button class="row" (click)="show('privacy')">
-        Data & privacy <cw-icon name="right" />
-      </button>
+      <a class="row" href="/privacy/" target="_blank" rel="noopener noreferrer">
+        Privacy Policy <cw-icon name="external" />
+      </a>
+      <a class="row" href="/terms/" target="_blank" rel="noopener noreferrer">
+        Terms of Service <cw-icon name="external" />
+      </a>
       @if (install) {
         <button class="soft" (click)="install.prompt()">
           Install CurbWatch
         </button>
-      } @else {
-        <p class="fine">
-          Use your browser’s Install or Add to Home Screen option. On iPhone and
-          iPad, open from the Home Screen for push notifications.
-        </p>
       }
     }
     @if (page === "report") {
@@ -207,24 +212,21 @@
         <button class="row" (click)="show('monitor')">
           Ticket monitoring <cw-icon name="right" />
         </button>
-        <button class="row" (click)="show('inbox')">
-          Notifications <cw-icon name="right" />
-        </button>
         @if (store.pushKey) {
           <button class="soft" (click)="togglePush()">
             {{ store.ticketPush ? "Disable" : "Enable" }} ticket push
           </button>
         } @else {
           <p class="fine">
-            Web Push is unavailable. Check Notifications for new and changed
-            tickets.
+            Web Push is unavailable. Check Ticket monitoring for updates.
           </p>
         }
         <button class="soft" (click)="changingPassword = true">
           Change password
         </button>
         <p class="fine">
-          Your records stay in your account. Monitoring continues after sign-out.
+          Your records stay in your account. Monitoring continues after
+          sign-out.
         </p>
         <button class="soft danger" [disabled]="busy" (click)="signOut()">
           Sign out
@@ -253,195 +255,202 @@
         <button class="bare" (click)="show('account')">Back</button>
       }
     }
+    @if ((page === "monitor" || page === "tickets") && selected) {
+      <label
+        >Vehicle
+        <select
+          [ngModel]="registration"
+          (ngModelChange)="selectVehicle($event)"
+          [disabled]="busy"
+        >
+          @for (car of registrations; track car.id) {
+            <option [ngValue]="car">{{ car.state }} {{ car.plate }}</option>
+          }
+        </select>
+      </label>
+    }
     @if (page === "monitor") {
-      @if (!cities.length && !busy && !error) {
-        <p>
-          Monitoring is currently unavailable. Existing enrollments appear
-          below.
-        </p>
+      @if (selected; as v) {
+        <button class="row" [disabled]="busy" (click)="show('tickets')">
+          Ticket history <cw-icon name="right" />
+        </button>
+        <cw-vehicle-notifications [registration]="v" />
+        @if (pendingPermissions.length) {
+          <details>
+            <summary class="row">Additional permissions</summary>
+            <p class="fine">
+              These Maryland agencies require separate permission for hourly
+              checks.
+            </p>
+            @for (agency of pendingPermissions; track agency.code) {
+              <button
+                class="row"
+                [disabled]="busy"
+                (click)="authorizeAgency(v, agency)"
+              >
+                Authorize {{ agency.name }}
+                <small>{{ agency.summary?.provider }}</small>
+              </button>
+            }
+          </details>
+        }
+        <button class="bare danger" [disabled]="busy" (click)="remove(v)">
+          Stop monitoring {{ v.state }} {{ v.plate }}
+        </button>
       }
       @if (cities.length) {
+        <h3>Monitor a plate</h3>
         <label
-          >City or county<select
-            [(ngModel)]="code"
-            (ngModelChange)="plate = ''; state = $event === dc ? 'DC' : $event.startsWith('us-md-') ? 'MD' : 'NY'"
-          >
-            @for (c of cities; track c.code) {
-              <option [value]="c.code">{{ names[c.code].name }}</option>
-            }
-          </select></label
-        >
-        @if (code === syr) {
-          <label
-            >Saved vehicle<select
-              [(ngModel)]="plate"
-              (ngModelChange)="pickState($event)"
-            >
-              <option value="">Choose a saved plate</option>
-              @for (c of store.cars; track c.plate) {
-                <option [value]="c.plate">{{ c.state }} · {{ c.plate }}</option>
-              }
-            </select></label
-          >
-          <p class="fine">
-            Syracuse matches by plate alone. Verify all results. Add
-            plates from Vehicles first.
-          </p>
-        } @else {
-          <label>Plate<input [(ngModel)]="plate" maxlength="14" (focus)="!plate && store.events.record('vehicle_add_started',{entry:'monitoring'})" /></label>
-        }
+          >Plate number<input
+            [(ngModel)]="plate"
+            [disabled]="busy"
+            maxlength="14"
+            autocapitalize="characters"
+            (focus)="
+              !plate &&
+                store.events.record('vehicle_add_started', {
+                  entry: 'monitoring',
+                })
+            "
+        /></label>
         <label
-          >Registration state<select [(ngModel)]="state">
-            @for (s of (maryland ? countyStates : states); track s) {
+          >Registration state
+          <select [(ngModel)]="state" [disabled]="busy">
+            @for (s of states; track s) {
               <option>{{ s }}</option>
             }
-          </select></label
-        >
-        @if (code === nyc) {
-          <label
-            >License Type<select [(ngModel)]="license">
-              <option value="">Choose a code</option>
-              @for (t of types; track t) {
-                <option>{{ t }}</option>
-              }
-            </select></label
-          >
-          <p class="fine">
-            NYC publishes new tickets weekly. Your plate, state and registration
-            type are sent to NYC Open Data.
-          </p>
-        }
-        @if (agencies[code]; as agency) {
-          <p class="fine">
-            {{ agency.summary?.provider }} receives your plate and state for {{ agency.name }}.
-            Checks run about hourly. Records can be delayed or incomplete.
-            Verify balances on the
-            <a [href]="agency.summary?.portal" target="_blank" rel="noreferrer">{{ agency.name }} portal</a>.
-          </p>
-        }
-        @if (code === montgomery) {
-          <p class="fine">
-            Montgomery County receives your plate and state. Tickets can take up to seven days to appear.
-            Verify balances with the <a href="https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp" target="_blank" rel="noreferrer" (click)="store.events.record('portal_opened',{purpose:'lookup'})">county portal</a>.
-          </p>
-        }
-        @if (code === buffalo) {
-          <p class="fine">
-            BuffaloNYBillPay receives your plate and registration state.
-            A missing ticket does not confirm payment.
-          </p>
-        }
-        @if (code === dc) {
-          <p class="fine">
-            DC DMV receives plate and state, and CapSolver receives only the
-            CAPTCHA image. Missing tickets are not proof of payment.
-          </p>
-        }
+          </select>
+        </label>
+        <label
+          >License Type
+          <select [(ngModel)]="license" [disabled]="busy">
+            <option value="">Choose a code</option>
+            @for (t of types; track t) {
+              <option [value]="t">
+                {{
+                  t === "PAS"
+                    ? "PAS · Passenger"
+                    : t === "COM"
+                      ? "COM · Commercial"
+                      : t
+                }}
+              </option>
+            }
+          </select>
+        </label>
         <p class="fine">
-          Enroll only vehicles you are authorized to monitor. The first check
-          establishes a baseline. Buffalo, DC, Syracuse and Montgomery County checks run about hourly.
+          Checks cover all supported locations, including new ones as they’re
+          added. Some Maryland agencies require separate permission. Only
+          monitor vehicles you own or have permission to manage.
+        </p>
+        <p class="fine">
+          Monitor up to five plates. Add up to three per hour and five in 24
+          hours.
         </p>
         <button
           class="primary"
-          [disabled]="busy || !plate || (code === nyc && !license)"
+          [disabled]="busy || !plate.trim() || !license"
           (click)="enroll()"
         >
           Authorize recurring checks
         </button>
+      } @else if (!busy && !error) {
+        <p>New monitoring is currently unavailable.</p>
       }
-      <p class="fine">
-        Monitor up to five plates. Each plate and state counts once across all
-        cities. Add up to three per hour and five in 24 hours. Stop monitoring
-        a plate in every city to free a spot.
-      </p>
-      <h3>Monitored vehicles</h3>
-      @for (v of vehicles; track v.id) {
-        <div>
-          <button class="row" [disabled]="busy" (click)="inspect(v)">
-            {{ names[v.city]?.name || v.city }} · {{ v.state }} {{ v.plate }}
-            {{ v.license_type }}<cw-icon name="right" />
-          </button>
-          <p class="fine">
-            Last success {{ (v.last_success | date: "medium") || "pending" }} ·
-            {{ v.failures }} failed checks
-            @if (v.source_updated_at) {
-              · Source {{ v.source_updated_at | date: "mediumDate" }}
+    }
+    @if (page === "tickets") {
+      @if (selected; as v) {
+        <label
+          >Ticket location
+          <select
+            [ngModel]="v"
+            (ngModelChange)="inspect($event)"
+            [disabled]="busy"
+          >
+            @for (item of locations; track item.id) {
+              <option [ngValue]="item">
+                {{ names[item.city]?.name || item.city }}
+                {{ item.license_type }}
+              </option>
             }
-          </p>
-          <button class="bare danger" (click)="remove(v)">
-            Stop monitoring
-          </button>
-        </div>
-      } @empty {
-        <p>No enrolled vehicles.</p>
-      }
-    }
-    @if (page === "tickets") { @if (selected; as v) {
-    <h2>{{ v.state }} {{ v.plate }}</h2>
-    <p>{{ names[v.city]?.name || v.city }}</p>
-    @if (v.failures) {
-      <p class="fine">Latest check failed. Showing saved history.</p>
-    } @else if (!v.last_success) {
-      <p class="fine">Waiting for the first scheduled check.</p>
-    }
-    @if (ticketCount) { <p>{{ tickets.length }} of {{ ticketCount }} saved tickets</p> }
-    <cw-vehicle-notifications [registration]="v" />
-    } @for (t of tickets; track t.number) {
-    <article>
-      <div class="ticket-meta">
-        <h3>{{ t.number }}</h3>
-        <cw-ticket-status [ticket]="t.details" [city]="selected?.city" [full]="true" />
-      </div>
-      <p>{{ t.details.description }} {{ t.details.location_name }}</p>
-      <p>
-        {{ t.details.issue_day || t.details.issued_on || (t.details.issued_at |
-        date: "medium") }}
-      </p>
-      <p>
-        Fine {{ money(t.details.fine_cents) }} · Balance {{
-        money(t.details.balance_cents) }}
-      </p>
-      @if (selected?.city === nyc) {
-      <p>
-        Penalties {{ money(t.details.penalty_cents) }} · Interest {{
-        money(t.details.interest_cents) }} · Paid {{ money(t.details.paid_cents)
-        }}
-      </p>
-      }
-    </article>
-    } @empty {
-    @if (!busy && !error && selected?.last_success) { <p>No tickets reported yet.</p> }
-    }
-    @if (nextTicketPage) {
-      <button class="soft" [disabled]="busy" (click)="moreTickets()">
-        {{ busy ? "Loading…" : error ? "Retry" : "Load more tickets" }}
-      </button>
-    }
-    }
-    @if (page === "inbox") {
-      @for (m of messages; track m.id) {
-        <div class="row">
-          {{ m.event === "new_ticket" ? "New ticket" : "Ticket updated" }} ·
-          {{ m.created_at | date: "mediumDate" }}
-          @if (!m.read_at) {
-            <button class="soft" (click)="read(m)">Mark read</button>
-          } @else {
-            <small>Read</small>
+          </select>
+        </label>
+        @if (v.city === montgomery) {
+          <a
+            href="https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp"
+            target="_blank"
+            rel="noreferrer"
+            (click)="
+              store.events.record('portal_opened', { purpose: 'lookup' })
+            "
+            >Check with Montgomery County</a
+          >
+        } @else if (agencyPortal(v.city); as portal) {
+          <a [href]="portal" target="_blank" rel="noreferrer"
+            >Check with {{ names[v.city].name }}</a
+          >
+        }
+        @if (v.failures) {
+          <p class="fine">Latest check failed. Showing saved history.</p>
+        } @else if (!v.last_success) {
+          <p class="fine">Waiting for the first scheduled check.</p>
+        }
+        @if (ticketCount) {
+          <p>{{ tickets.length }} of {{ ticketCount }} saved tickets</p>
+        }
+        @for (t of tickets; track t.number) {
+          <article>
+            <div class="ticket-meta">
+              <h3>{{ t.number }}</h3>
+              <cw-ticket-status
+                [ticket]="t.details"
+                [city]="v.city"
+                [full]="true"
+              />
+            </div>
+            <p>{{ t.details.description }} {{ t.details.location_name }}</p>
+            <p>
+              {{
+                t.details.issue_day ||
+                  t.details.issued_on ||
+                  (t.details.issued_at | date: "medium")
+              }}
+            </p>
+            <p>
+              Fine {{ money(t.details.fine_cents) }} · Balance
+              {{ money(t.details.balance_cents) }}
+            </p>
+            @if (v.city === nyc) {
+              <p>
+                Penalties {{ money(t.details.penalty_cents) }} · Interest
+                {{ money(t.details.interest_cents) }} · Paid
+                {{ money(t.details.paid_cents) }}
+              </p>
+            }
+          </article>
+        } @empty {
+          @if (!busy && !error && v.last_success) {
+            <p>No tickets reported yet.</p>
           }
-        </div>
-      } @empty {
-        <p>No notifications.</p>
+        }
+        @if (nextTicketPage) {
+          <button class="soft" [disabled]="busy" (click)="moreTickets()">
+            {{ busy ? "Loading…" : error ? "Retry" : "Load more tickets" }}
+          </button>
+        }
+      } @else if (!busy && !error) {
+        <p>No plates enrolled.</p>
       }
-      <button class="soft" (click)="show('monitor')">
-        View monitored tickets
-      </button>
     }
     @if (page === "history") {
       @if (store.user) {
         <h3>Saved to your account</h3>
         @for (s of history; track $index) {
           <article>
-            <b>{{ s.display?.street || names[s.city]?.name }} · {{ s.hours }} hr</b>
+            <b
+              >{{ s.display?.street || names[s.city]?.name }} ·
+              {{ s.hours }} hr</b
+            >
             <p>{{ s.start | date: "medium" }}</p>
             @if (s.left_at) {
               <p>Left {{ s.left_at | date: "medium" }}</p>
@@ -453,7 +462,10 @@
       }
     }
     @if (page === "profile") {
-      <p>Your profile is saved to your account separately from your login details.</p>
+      <p>
+        Your profile is saved to your account separately from your login
+        details.
+      </p>
       <label>Name<input [(ngModel)]="profile.name" maxlength="100" /></label
       ><label>Email<input [(ngModel)]="profile.email" type="email" /></label>
       <div class="pair">
@@ -515,37 +527,18 @@
         change to your features.
       </p>
       @for (plan of plans; track plan[0]) {
-        <button class="pass" (click)="p.plan = plan[0]; store.saveProfile(); store.events.record('plan_previewed',{action:'select'})">
+        <button
+          class="pass"
+          (click)="
+            p.plan = plan[0];
+            store.saveProfile();
+            store.events.record('plan_previewed', { action: 'select' })
+          "
+        >
           <b>{{ plan[0] }}</b> {{ p.plan === plan[0] ? "✓ Selected" : "" }}
           <p>{{ plan[1] }}</p>
         </button>
       }
-    }
-    @if (page === "privacy") {
-      <h2>{{ city.data.city }}</h2>
-      <p>{{ city.data.coverageStart }} – {{ city.data.coverageEnd }}</p>
-      <p>{{ city.data.attribution }}</p>
-      <p>
-        Activity describes past enforcement. Check signs before parking.
-      </p>
-      <p>Your profile, vehicles, tickets, preferences and saved parking locations are stored in your account. Sign out on shared devices.</p>
-      <p>Browser notifications · {{ store.notificationPermission }}</p>
-      <p>
-        Use your browser’s site settings to manage camera, notification and
-        location permissions.
-      </p>
-      <a href="/privacy/" target="_blank">Privacy Policy</a
-      ><a href="/terms/" target="_blank">Terms and Conditions</a>
-      <h2>Map sources</h2>
-      <p class="fine">
-        Regional map · Natural Earth · U.S. Census Bureau · Denver, Buffalo,
-        Syracuse, DC, Montgomery County &amp; NYC Open Data
-      </p>
-      <a href="https://www.openstreetmap.org/copyright" target="_blank"
-        >© OpenStreetMap contributors · ODbL</a
-      >
-      <p class="fine">Vector tiles by OpenFreeMap · © OpenMapTiles</p>
-      <small>CurbWatch Web · 0.1.0</small>
     }
     @if (store.note) {
       <p role="status">{{ store.note }}</p>

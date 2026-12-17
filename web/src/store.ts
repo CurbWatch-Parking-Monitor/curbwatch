@@ -94,13 +94,6 @@ export type CityInfo = {
 };
 export type AccountTicket = { vehicle: string; number: string; details: Ticket };
 export type Page<T> = { results: T[]; next: string | null };
-export type Inbox = {
-  id: number;
-  ticket: number;
-  event: string;
-  read_at: string | null;
-  created_at: string;
-};
 export type History = {
   display?: {
     street?: string;

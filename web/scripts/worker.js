@@ -61,7 +61,7 @@ self.addEventListener("notificationclick", (e) => {
         }
       }
       const opened = await clients.openWindow(
-        page === "vehicles" ? "/#settings/inbox" : "/#parked",
+        page === "vehicles" ? "/#settings/tickets" : "/#parked",
       );
       opened?.postMessage({ page, kind, local });
     })(),

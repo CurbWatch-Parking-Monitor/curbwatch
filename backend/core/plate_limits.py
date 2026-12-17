@@ -40,7 +40,7 @@ class RegistrationLimit(APIException):
                     "code": "plate_capacity",
                     "detail": (
                         f"You can monitor up to {ACTIVE_LIMIT} plates. To free a spot, stop monitoring "
-                        "one plate in every city under Settings → Ticket monitoring."
+                        "one plate under Settings → Ticket monitoring."
                     ),
                 }
             )

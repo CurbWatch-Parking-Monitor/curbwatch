@@ -69,6 +69,7 @@ api = [
     path("account-data/", private.AccountData.as_view()),
     path("garage-cars/<uuid:pk>/", private.GarageDetail.as_view()),
     path("vehicles/garage/", private.GarageMonitoring.as_view()),
+    path("vehicles/garage/<uuid:pk>/", private.GarageRegistrationDetail.as_view()),
     path("vehicles/<uuid:pk>/colorado-springs/", private.ColoradoSpringsLookup.as_view()),
     path("vehicles/<uuid:pk>/", private.VehicleDetail.as_view()),
     path("tickets/", private.Tickets.as_view()),

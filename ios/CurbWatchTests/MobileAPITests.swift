@@ -69,17 +69,6 @@ import Testing
         let bad = body.replacingOccurrences(of: #""block":100"#, with: #""block":100,"tickets":12"#)
         let malformed = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(bad.utf8))
         #expect(throws: CityRiskMap.LoadError.self) { try malformed.map() }
-        for portal in ColoradoParking.portals {
-            #expect(portal.url.scheme == "https")
-            switch portal.url.host {
-            case "www.ncourt.com":
-                #expect(portal.url.query == "juris=936BE52E-C56E-460D-A461-3AF6C25A19FD")
-            case "boulder.aimsparking.com":
-                #expect(portal.url.query == "cmd=search")
-            default:
-                #expect(portal.url.query == nil)
-            }
-        }
     }
 
     @Test func coloradoStreetsDoNotInferTicketCounts() throws {
@@ -101,9 +90,6 @@ import Testing
             let malformed = try JSONDecoder().decode(MobileAPI.Area.self, from: Data(bad.utf8))
             #expect(throws: CityRiskMap.LoadError.self) { try malformed.map() }
         }
-        #expect(ColoradoParking.portals.filter { $0.code == ColoradoParking.boulder }.count == 2)
-        let result = try JSONDecoder().decode(ColoradoParking.CourtResult.self, from: Data(#""review_required""#.utf8))
-        #expect(result == .reviewRequired)
     }
 
     @Test func serverKeySurvivesDecoding() throws {

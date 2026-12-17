@@ -166,7 +166,9 @@ The related links open filtered lists or start new records with the parent selec
 
 ### City data and operations
 
-After migration `0020_admin_run_requests`, use the **Run** column or open a record and select an action beside **History**. Both city actions stay visible to authorized staff, including while a job is pending. Review the scope and confirm to queue work. Superusers have all three actions. Other staff need the permissions below.
+On **Cities**, use **All cities** above the table to recompute blocks, run all imports or check plates across every eligible city. Review the totals and confirm once. Each action skips unsupported cities and work already queued or running. Each affected city gets its own history entry.
+
+For a single city or monitor, use the **Run** column or open the record and select an action beside **History**. The same permissions apply to individual and all-city actions.
 
 | Location | Action | Required permissions |
 | --- | --- | --- |

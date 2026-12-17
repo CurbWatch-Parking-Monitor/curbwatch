@@ -5,6 +5,7 @@ from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Count, Exists, OuterRef
 from django.db.models.functions import Least
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
@@ -18,13 +19,39 @@ from django.views.decorators.http import require_http_methods
 from .models import Block, City, User, Vehicle
 from .providers import CHECKERS, IMPORTERS, STREET_MAPS, denver, washington_dc
 
+ALL_CITY_ACTIONS = {
+    "recompute": "Recompute blocks",
+    "full": "Run all imports",
+    "plates": "Check plates",
+}
+
+
+def run_targets(operation, codes):
+    codes = set(codes)
+    if operation == "recompute":
+        return City.objects.filter(
+            Exists(Block.objects.filter(city_id=OuterRef("pk"))),
+            pk__in=codes,
+            recompute_requested_at__isnull=True,
+        )
+    if operation == "full":
+        targets = City.objects.filter(pk__in=codes & (IMPORTERS.keys() | STREET_MAPS.keys()))
+    else:
+        targets = Vehicle.objects.filter(
+            city_id__in=codes & CHECKERS.keys(),
+            user_id__in=User.objects.filter(is_active=True).values("pk"),
+        )
+    # Keep lease and enrollment predicates on the UPDATE so a worker claim
+    # or a change in registration cannot be overwritten after confirmation.
+    return targets.filter(lease__isnull=True, admin_requested_at__isnull=True)
+
 
 class RunActions:
     change_list_template = "admin/core/run_list.html"
 
     def get_urls(self):
         key = "slug" if self.model is City else "uuid"
-        return [
+        urls = [
             path(
                 f"<{key}:object_id>/run/<slug:operation>/",
                 self.admin_site.admin_view(self.run_view),
@@ -32,6 +59,23 @@ class RunActions:
             ),
             *super().get_urls(),
         ]
+
+        if self.model is City:
+            urls.insert(
+                0,
+                path(
+                    "run-all/<slug:operation>/",
+                    self.admin_site.admin_view(self.run_all_view),
+                    name="core_city_run_all",
+                ),
+            )
+        return urls
+
+    def changelist_view(self, request, extra_context=None):
+        if self.model is City and "_popup" not in request.GET:
+            actions = {key: ALL_CITY_ACTIONS[key] for key in self.run_choices(request, None)}
+            extra_context = {**(extra_context or {}), "all_city_actions": actions}
+        return super().changelist_view(request, extra_context)
 
     def run_choices(self, request, obj):
         if not self.has_change_permission(request, obj):
@@ -84,6 +128,57 @@ class RunActions:
         return super().render_change_form(request, context, add, change, form_url, obj)
 
     @method_decorator(require_http_methods(["GET", "POST"]))
+    def run_all_view(self, request, operation):
+        if operation not in self.run_choices(request, None):
+            raise PermissionDenied
+        url = reverse("admin:core_city_changelist")
+        cities = {
+            city.pk: city
+            for city in self.get_queryset(request).only("code", "name").order_by("pk")
+            if operation in self.run_choices(request, city)
+        }
+        targets = run_targets(operation, cities.keys())
+        field = "city_id" if operation == "plates" else "pk"
+        if request.method == "POST":
+            total = affected = 0
+            with transaction.atomic():
+                for code, city in cities.items():
+                    count, _ = self.queue_run(
+                        request, city, operation, targets.filter(**{field: code})
+                    )
+                    if count:
+                        total += count
+                        affected += 1
+            if affected:
+                scope = f"{affected} {'city' if affected == 1 else 'cities'}"
+                job = {
+                    "recompute": "block recomputation",
+                    "full": "full imports",
+                    "plates": f"plate checks for {total} active monitor{'s' if total != 1 else ''}",
+                }[operation]
+                self.message_user(request, f"Queued {job} across {scope}.", messages.SUCCESS)
+            else:
+                self.message_user(request, "No new work to queue.", messages.INFO)
+            return HttpResponseRedirect(url)
+
+        counts = targets.aggregate(count=Count("pk"), city_count=Count(field, distinct=True))
+        label = ALL_CITY_ACTIONS[operation]
+        return TemplateResponse(
+            request,
+            "admin/core/confirm_run.html",
+            {
+                **self.admin_site.each_context(request),
+                "opts": self.opts,
+                "title": f"{label} · All cities",
+                "operation": operation,
+                "label": label,
+                "all_cities": True,
+                **counts,
+                "cancel_url": url,
+            },
+        )
+
+    @method_decorator(require_http_methods(["GET", "POST"]))
     def run_view(self, request, object_id, operation):
         if not self.has_change_permission(request):
             raise PermissionDenied
@@ -98,10 +193,10 @@ class RunActions:
             else get_object_or_404(City.objects.only("name"), pk=obj.city_id)
         )
         # All cities have the same action URLs. Only queue work a worker can consume.
+        targets = run_targets(operation, [city.pk])
         reason = None
         blocks = 0
         if operation == "recompute":
-            targets = City.objects.filter(pk=city.pk, recompute_requested_at__isnull=True)
             blocks = Block.objects.filter(city=city).count()
             if not blocks:
                 reason = "There are no street blocks to recompute for this agency."
@@ -115,22 +210,14 @@ class RunActions:
                     if city.pk in CHECKERS
                     else "This city has no automatic import source. Upload a public map on the city page."
                 )
-            targets = City.objects.filter(pk=city.pk)
         else:
             if city.pk not in CHECKERS:
                 reason = (
                     "This city has no recurring plate lookup provider. "
                     "Only confirmed city monitors can be checked."
                 )
-            # Keep lease and registration predicates on the UPDATE itself so
-            # concurrent worker claims or enrollment changes cannot be overwritten.
-            targets = Vehicle.objects.filter(
-                city=city, user_id__in=User.objects.filter(is_active=True).values("pk")
-            )
             if self.model is Vehicle:
                 targets = targets.filter(pk=obj.pk, confirmed_at=obj.confirmed_at)
-        if operation != "recompute":
-            targets = targets.filter(lease__isnull=True, admin_requested_at__isnull=True)
         if request.method == "POST":
             if reason:
                 self.message_user(request, reason, messages.INFO)
@@ -142,7 +229,8 @@ class RunActions:
                     request, "Registration changed. Review it before checking.", messages.WARNING
                 )
             else:
-                self.queue_run(request, obj, operation, targets)
+                count, message = self.queue_run(request, obj, operation, targets)
+                self.message_user(request, message, messages.SUCCESS if count else messages.INFO)
             return HttpResponseRedirect(url)
         return TemplateResponse(
             request,
@@ -164,26 +252,19 @@ class RunActions:
             },
         )
 
-    @transaction.atomic
+    @transaction.atomic(savepoint=False)
     def queue_run(self, request, obj, operation, targets):
         now = timezone.now()
         if operation == "recompute":
             count = targets.update(recompute_requested_at=now, recompute_queued_at=None)
-            if not count:
-                self.message_user(
-                    request, "A map recomputation is already queued or running.", messages.INFO
-                )
-                return
         else:
             count = targets.update(admin_requested_at=now, next_check=Least("next_check", now))
         if not count:
-            message = (
-                "An import is already queued or running."
-                if operation == "full"
-                else "No eligible monitors. Checks already queued or running are skipped."
-            )
-            self.message_user(request, message, messages.INFO)
-            return
+            return 0, {
+                "recompute": "A map recomputation is already queued or running.",
+                "full": "An import is already queued or running.",
+                "plates": "No eligible monitors. Checks already queued or running are skipped.",
+            }[operation]
         if operation == "recompute":
             message = f"Queued recomputation of all street blocks in {obj.name}."
         elif operation == "full":
@@ -201,4 +282,4 @@ class RunActions:
             action_flag=CHANGE,
             change_message=message,
         )
-        self.message_user(request, message, messages.SUCCESS)
+        return count, message

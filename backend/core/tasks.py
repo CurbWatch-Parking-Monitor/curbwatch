@@ -4,6 +4,7 @@ import logging
 import time
 import uuid
 from datetime import timedelta
+from urllib.error import HTTPError
 
 from celery import shared_task
 from django.db import transaction
@@ -21,7 +22,17 @@ from .developer.queries import ticket_data
 from .enrollment import extend_monitoring, monitoring_cities
 from .friends import buddy, feed, stats
 from .friends import service as friends
-from .models import City, EmailChallenge, Notification, PasswordChallenge, Session, Ticket, Vehicle
+from .import_errors import ImportValidationError
+from .models import (
+    City,
+    EmailChallenge,
+    Notification,
+    PasswordChallenge,
+    Session,
+    TaskRun,
+    Ticket,
+    Vehicle,
+)
 from .monitoring import MonitoredTask, State, expire_runs
 from .partitions import maintain_archive
 from .plate_checks import PlateLookup, claim_due
@@ -43,12 +54,18 @@ log = logging.getLogger(__name__)
 
 
 def enqueue_imports(queryset):
-    # Claim at most a minute's work. Expired claims can safely be reissued.
+    # Apollo runs one import process. Reserve at most one more batch while
+    # it works, so cities don't lose their claims waiting behind slow jobs.
     with transaction.atomic():
         targets = []
+        capacity = (
+            2 - City.objects.filter(lease__isnull=False, next_check__gt=timezone.now()).count()
+        )
+        if capacity <= 0:
+            return 0
         for target in (
             queryset.select_for_update(skip_locked=True)
-            .only("pk", "timezone", "admin_requested_at")
+            .only("pk", "timezone", "admin_requested_at", "lease", "import_status")
             .order_by("next_check")[:20]
         ):
             now = timezone.now()
@@ -58,9 +75,17 @@ def enqueue_imports(queryset):
                 target.save(update_fields=["next_check", "lease"])
                 continue
             targets.append(target)
+            fields = ["next_check", "lease"]
+            if target.lease:
+                target.import_status = (
+                    f"Previous claim expired without completion · {target.import_status}"[:255]
+                )
+                fields.append("import_status")
             target.lease = uuid.uuid4()
             target.next_check = timezone.now() + timedelta(minutes=35)
-            target.save(update_fields=["next_check", "lease"])
+            target.save(update_fields=fields)
+            if len(targets) >= capacity:
+                break
     for target in targets:
         refresh.apply_async(args=["imports", str(target.pk), str(target.lease)], queue="imports")
     return len(targets)
@@ -177,8 +202,37 @@ def reconcile(vehicle, rows):
     return result
 
 
+def import_error(exc):
+    # Report the failing code location even for an opaque provider exception.
+    # Never echo arbitrary exception text, URLs, credentials or ticket data.
+    location = ""
+    tb = exc.__traceback__
+    while tb:
+        module = tb.tb_frame.f_globals.get("__name__", "")
+        if module.startswith("core."):
+            location = f"{module.split('.')[-1]}.{tb.tb_frame.f_code.co_name}:{tb.tb_lineno}"
+        tb = tb.tb_next
+    reason = type(exc).__name__
+    if isinstance(exc, HTTPError):
+        reason += f" {exc.code}"
+    elif isinstance(exc, ImportValidationError):
+        reason += f" {exc}"
+    return f"{reason} ({location})" if location else reason
+
+
 def retry_later(task, query, target, exc):
     delay = min(60, 2 ** min(6, target.failures + 1))
+    if isinstance(target, City):
+        detail = f"{target.import_status} · {import_error(exc)} · retry in {delay} min"[:255]
+        if query.update(
+            lease=None,
+            failures=target.failures + 1,
+            next_check=timezone.now() + timedelta(minutes=delay),
+            import_status=detail,
+        ):
+            task.outcome(State.RETRY, detail, exc)
+            log.error("Import failed: %s", detail)
+        return
     if query.update(
         lease=None,
         failures=target.failures + 1,
@@ -191,7 +245,7 @@ def retry_later(task, query, target, exc):
 
 def refresh_import(task, pk, claim):
     query = City.objects.filter(pk=pk, lease=claim)
-    target = query.only("timezone", "admin_requested_at", "failures").first()
+    target = query.only("timezone", "admin_requested_at", "failures", "import_status").first()
     if not target:
         return
     try:
@@ -201,13 +255,29 @@ def refresh_import(task, pk, claim):
             task.outcome(State.SKIPPED, "Outside the nightly import window")
             query.update(lease=None, next_check=next_night(now, target.timezone))
             return
-        result = synchronize(pk, claim=claim, full=full)
+
+        # Renew at execution, not just at dispatch. Persist the stage before
+        # expensive work so even a hard worker kill leaves a useful run.
+        previous = target.import_status
+
+        def progress(stage):
+            target.import_status = f"{pk} · {stage}"[:255]
+            if not target.failures and not previous.startswith("Previous claim expired"):
+                query.update(import_status=target.import_status)
+            if run := getattr(task.request, "run_pk", None):
+                TaskRun.objects.filter(pk=run).update(summary=target.import_status)
+
+        progress("Checking source and inventory")
+        if not query.update(next_check=now + timedelta(minutes=35)):
+            return
+        result = synchronize(pk, claim=claim, full=full, progress=progress)
         if result is not None:
             if result.get("pending"):
                 detail = "Saved full import batch for" if full else "Saved archive batch for"
             else:
                 detail = "Completed full import for" if full else "Imported"
-            task.outcome(State.SUCCESS, f"{detail} {target.code}")
+            label = result.get("batch", "")
+            task.outcome(State.SUCCESS, f"{detail} {target.code} {label}".rstrip()[:255])
     except Exception as exc:
         retry_later(task, query, target, exc)
 

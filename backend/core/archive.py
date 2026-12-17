@@ -13,6 +13,7 @@ from django.utils import timezone
 from psycopg.types.json import Jsonb
 
 from . import leaderboards
+from .import_errors import ImportValidationError
 from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
 from .providers import (
@@ -67,7 +68,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                     feature = json.loads(line)
                     number, day, status = provider.identify(feature)
                     if not isinstance(number, str) or not number.strip():
-                        raise ValueError("Missing source ticket number")
+                        raise ImportValidationError("Missing source ticket number")
                     if provider is new_york_city:
                         # Keep the ten-field map record compatible with earlier imports.
                         badge = None
@@ -75,7 +76,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                         if len(feature) == nyc_source.ISSUE_WIDTH:
                             officer = identifier(feature.pop())
                         elif len(feature) != nyc_source.ISSUE_WIDTH - 1:
-                            raise ValueError("Unexpected NYC issue columns")
+                            raise ImportValidationError("Unexpected NYC issue columns")
                     else:
                         fields = officer_fields(feature["attributes"])
                         badge, officer = fields.get("badge_number"), fields.get("officer_id")
@@ -84,14 +85,14 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                     copy.write_row((number, day, status, Jsonb(feature), badge, officer))
         except IntegrityError as exc:
             if provider in (washington_dc, new_york_city, montgomery, buffalo):
-                raise ValueError("Duplicate ticket in municipal download") from exc
+                raise ImportValidationError("Duplicate ticket in municipal download") from exc
             raise
         cursor.execute("ANALYZE incoming")
         prepare_months(cursor)
         where, args = scoped(ranges, undated)
         cursor.execute(f"SELECT 1 FROM incoming saved WHERE ({where}) IS NOT TRUE LIMIT 1", args)
         if cursor.fetchone():
-            raise ValueError("Ticket outside requested range")
+            raise ImportValidationError("Ticket outside requested range")
         cursor.execute(
             """
             SELECT DISTINCT nullif(k.route, '-infinity'::date)
@@ -249,8 +250,6 @@ def rebuild(city, provider, batch, moved, counts):
     if provider is montgomery:
         # A county release is a complete fiscal year, without hourly masks.
         start = date.fromisoformat(batch.state["map_start"])
-        if any(not day or not start <= day <= end for day in moved):
-            raise ValueError("Montgomery County ticket number reused across fiscal years")
         features = (
             PublicViolation.objects.filter(city=city, in_feed=True, issued_on__range=(start, end))
             .values_list("feature", flat=True)
@@ -260,7 +259,7 @@ def rebuild(city, provider, batch, moved, counts):
             batch.streets, features, start, end, batch.state["versions"]
         )
         if report["rows"] != batch.state["expected_rows"]:
-            raise ValueError("Montgomery County archive count differs from the release")
+            raise ImportValidationError("Montgomery County archive count differs from the release")
         values, blocks = prepare(city.pk, snapshot)
         summary = values["summary"]
         summary["placement"] = report
@@ -271,12 +270,12 @@ def rebuild(city, provider, batch, moved, counts):
         return summary
     if provider is syracuse:
         if not counts["last_issued"]:
-            raise ValueError("Missing Syracuse issue dates")
+            raise ImportValidationError("Missing Syracuse issue dates")
         latest = date.fromisoformat(counts["last_issued"])
         batch.state["through"] = str(latest)
         end = latest - DAY
         if latest - date.fromisoformat(counts["first_issued"]) < timedelta(weeks=52):
-            raise ValueError("Source does not span the required history")
+            raise ImportValidationError("Source does not span the required history")
     start = (
         date.fromisoformat(batch.state["map_start"])
         if provider is buffalo
@@ -312,14 +311,14 @@ def rebuild(city, provider, batch, moved, counts):
         # Uniqueness within one download cannot detect a summons repeated in
         # another year. Compare all active records with the city inventory.
         if counts["published"] != batch.state["expected_rows"]:
-            raise ValueError("Buffalo archive disagrees with the source inventory")
+            raise ImportValidationError("Buffalo archive disagrees with the source inventory")
         snapshot, report = buffalo.build(batch.streets, totals, start, end, batch.state["versions"])
         report.pop("daily")
     elif provider is washington_dc:
         report = {}
         snapshot = provider.build(batch.streets, totals, start, end, report)
         if report["mapped"] < totals.rows * 0.70 or len(report["quadrants"]) != 4:
-            raise ValueError("DC placement coverage below publication threshold")
+            raise ImportValidationError("DC placement coverage below publication threshold")
     else:
         snapshot = provider.build(batch.streets, totals, start, end)
     values, blocks = prepare(city.pk, snapshot)
@@ -333,8 +332,8 @@ def rebuild(city, provider, batch, moved, counts):
     return summary
 
 
-def synchronize(code, claim=None, *, full=False, since=None):
-    """Manual loads finish all batches. Workers yield a long backfill between months."""
+def synchronize(code, claim=None, *, full=False, since=None, progress=None):
+    """Manual loads finish all batches. Workers yield after a verified batch."""
     if full and code in STREET_MAPS:
         # Check the lease again after validation before replacing any blocks.
         if claim and not City.objects.filter(pk=code, lease=claim).exists():
@@ -351,17 +350,18 @@ def synchronize(code, claim=None, *, full=False, since=None):
                 lease=None,
                 failures=0,
                 last_success=now,
+                import_status="",
                 admin_requested_at=None,
                 next_check=now,
             )
         return prepared[0]["summary"]
     while True:
-        result = sync_batch(code, claim, full, since)
+        result = sync_batch(code, claim, full, since, progress)
         if not result or not result.get("pending") or claim:
             return result
 
 
-def sync_batch(code, claim, full, since):
+def sync_batch(code, claim, full, since, progress=None):
     provider = IMPORTERS[code]
     current = City.objects.defer("snapshot").filter(pk=code).first()
     if claim and (not current or str(current.lease) != claim):
@@ -369,33 +369,46 @@ def sync_batch(code, claim, full, since):
     # An upgraded installation may have years of tickets but no daily summaries.
     # Finish one month per worker lease, without downloading the archive again.
     if current and (missing := leaderboards.missing_months(current)):
+        label = f"rankings {missing[0]:%Y-%m}"
+        if progress:
+            progress(label)
         with transaction.atomic():
             city = City.objects.select_for_update().defer("snapshot").get(pk=code)
             if claim and str(city.lease) != claim:
                 return None
             if city.archive_state != current.archive_state:
-                raise ValueError("Archive changed during leaderboard backfill, retry")
+                raise ImportValidationError("Archive changed during leaderboard backfill, retry")
             leaderboards.refresh_month(code, provider, missing[0])
             if missing[0] in leaderboards.missing_months(city):
-                raise ValueError("Daily counts disagree with the municipal archive")
+                raise ImportValidationError("Daily counts disagree with the municipal archive")
             if len(missing) == 1 and not city.archive_state.get("pending"):
                 leaderboards.publish_leaderboards(code, provider)
-            City.objects.filter(pk=code).update(lease=None, next_check=timezone.now(), failures=0)
-            return {"pending": True}
+            City.objects.filter(pk=code).update(
+                lease=None, next_check=timezone.now(), failures=0, import_status=f"Saved {label}"
+            )
+            return {"pending": True, "batch": label}
     # A partial nightly plan can omit unchanged ranges. Start a full plan from
     # the beginning, then resume only its own checkpoints on subsequent leases.
     previous_state = current.archive_state if current else {}
     if full and previous_state.get("pending") and not previous_state.get("full"):
         current.archive_state = previous_state.copy()
         current.archive_state.pop("pending")
-        current.archive_state.pop("remaining", None)
+        for key in (
+            "remaining",
+            "dc_partial",
+            "buffalo_next",
+            "county_next",
+            "nyc_inventory",
+            "remaining_dates",
+        ):
+            current.archive_state.pop(key, None)
     if provider is denver:
         # This source has no individual tickets to reconcile or rank.
         snapshot, versions = denver.download(previous_state.get("versions"), full)
         prepared = prepare(code, snapshot) if snapshot else None
         batch = None
     elif provider is new_york_city:
-        batch = nyc_download(current, full, since)
+        batch = nyc_download(current, full, since, progress=progress)
     elif provider is montgomery:
         batch = montgomery_download(current, full)
     elif provider is buffalo:
@@ -408,9 +421,14 @@ def sync_batch(code, claim, full, since):
     # Finish and verify the municipal download before taking a city lock.
     with TemporaryFile(mode="w+t", encoding="utf-8") as stream:
         if batch:
+            label = batch.describe()
+            if progress:
+                progress(f"Downloading {label}")
             for feature in batch.rows:
                 stream.write(json.dumps(feature, allow_nan=False, separators=(",", ":")) + "\n")
             stream.seek(0)
+            if progress:
+                progress(f"Reconciling {label}")
         with transaction.atomic():
             city = City.objects.select_for_update().defer("snapshot").filter(pk=code).first()
             if claim and (not city or str(city.lease) != claim):
@@ -421,10 +439,10 @@ def sync_batch(code, claim, full, since):
                 or city.archive_state != previous_state
                 or city.admin_requested_at != current.admin_requested_at
             ):
-                raise ValueError("City changed during download, retry")
+                raise ImportValidationError("City changed during download, retry")
             if not city:
                 if current or provider not in (washington_dc, montgomery):
-                    raise ValueError("Initialize city before importing")
+                    raise ImportValidationError("Initialize city before importing")
                 if batch.pending or provider is montgomery:
                     seed_name = "montgomery-county" if provider is montgomery else "washington-dc"
                     path = settings.BASE_DIR / "seeds" / f"{seed_name}.json.gz"
@@ -443,12 +461,12 @@ def sync_batch(code, claim, full, since):
             if provider is denver and prepared:
                 values, blocks = prepared
                 if len(blocks) < city.summary["blocks"] * 0.9:
-                    raise ValueError("Denver street inventory shrank unexpectedly")
+                    raise ImportValidationError("Denver street inventory shrank unexpectedly")
                 if (
                     values["summary"]["scheduled_blocks"]
                     < city.summary.get("scheduled_blocks", 0) * 0.9
                 ):
-                    raise ValueError("Denver sweeping coverage shrank unexpectedly")
+                    raise ImportValidationError("Denver sweeping coverage shrank unexpectedly")
                 publish(code, prepared)
                 summary = values["summary"]
                 city.archive_state = {"versions": versions, "published": True}
@@ -458,18 +476,35 @@ def sync_batch(code, claim, full, since):
                     moved = merge_feed(
                         city, provider, stream, ranges=batch.ranges, undated=batch.undated
                     )
+                if provider is montgomery and any(
+                    not day or not date.fromisoformat(batch.state["map_start"]) <= day <= batch.end
+                    for day in moved
+                ):
+                    raise ImportValidationError(
+                        "Montgomery County ticket number reused across fiscal years"
+                    )
                 counts = history(city, batch, moved)
+                if batch.completed_month:
+                    month, expected = batch.completed_month
+                    if batch.state["stats"].get(str(month), [0, 0])[1] != expected:
+                        raise ImportValidationError(
+                            "DC archive count differs from monthly inventory"
+                        )
                 if batch.pending:
                     if full:
                         batch.state["full"] = True
                     # Resolve this month now. The final batch only combines
                     # completed summaries and validates the finished map.
-                    if batch.end is not None:
+                    if batch.end is not None and provider is not montgomery:
                         summarize(city, provider, batch, batch.end - 363 * DAY, batch.end, moved)
                     City.objects.filter(pk=code).update(
-                        archive_state=batch.state, lease=None, failures=0, next_check=timezone.now()
+                        archive_state=batch.state,
+                        lease=None,
+                        failures=0,
+                        next_check=timezone.now(),
+                        import_status=f"Saved {label}",
                     )
-                    return {"pending": True, "history": counts}
+                    return {"pending": True, "history": counts, "batch": label}
                 if batch.streets is not None:
                     summary = rebuild(city, provider, batch, moved, counts)
                 elif "history" in summary:
@@ -486,6 +521,7 @@ def sync_batch(code, claim, full, since):
                 lease=None,
                 failures=0,
                 last_success=now,
+                import_status="",
                 admin_requested_at=outstanding,
                 next_check=now if outstanding else next_night(now, city.timezone),
             )

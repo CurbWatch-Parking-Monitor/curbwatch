@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
+from ..import_errors import ImportValidationError
 from . import dc_source as source
 from .rollups import Activity
 
@@ -76,7 +77,7 @@ def identify(feature):
     a = feature["attributes"]
     number = a["TICKET_NUMBER"]
     if not isinstance(number, str) or not number.strip():
-        raise ValueError("Missing DC ticket number")
+        raise ImportValidationError("Missing DC ticket number")
     return number.strip(), source.local_day(a["ISSUE_DATE"]), a["DISPOSITION_DESC"]
 
 
@@ -158,7 +159,7 @@ class StreetIndex:
             )
         self.collisions = sum(n for n in counts.values() if n > 1)
         if not self.blocks:
-            raise ValueError("No DC street geometry matched MAR")
+            raise ImportValidationError("No DC street geometry matched MAR")
 
     def resolve(self, a):
         location, quad, match = street_address(a.get("LOCATION"))
@@ -227,7 +228,7 @@ def build(streets, features, start, end, report=None):
         features if isinstance(features, Activity) else summarize(streets, features, start, end)
     )
     if not totals.blocks:
-        raise ValueError("No DC parking activity matched")
+        raise ImportValidationError("No DC parking activity matched")
     result = defaultdict(list)
     for key, (name, details) in streets.blocks.items():
         block = details.copy()
@@ -273,7 +274,7 @@ def stage(stream=None, first=None, today=None):
         for row in fetch_tickets(layers):
             number, day, _ = identify(row)
             if number in seen:
-                raise ValueError("Duplicate DC ticket number across the archive")
+                raise ImportValidationError("Duplicate DC ticket number across the archive")
             seen.add(number)
             days[day] += 1
             totals["published"] += 1
@@ -285,7 +286,7 @@ def stage(stream=None, first=None, today=None):
 
     snapshot = build(streets, monitored(), start, end, report)
     if report["mapped"] < totals["window_total"] * 0.70 or len(report["quadrants"]) != 4:
-        raise ValueError("DC placement coverage below publication threshold")
+        raise ImportValidationError("DC placement coverage below publication threshold")
     history = dict(
         totals,
         first_issued=min(days).isoformat(),

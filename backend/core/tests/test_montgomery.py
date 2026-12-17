@@ -182,6 +182,24 @@ class CountyIntegration(APITestCase):
         self.assertEqual(summary["tickets"], 365)
         self.assertEqual(PublicViolation.objects.filter(in_feed=True).count(), 730)
 
+    @patch("core.public_imports.BATCH_ROWS", 100)
+    def test_county_partial_year_retries_and_publishes_only_at_end(self):
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        revision = City.objects.get().revision
+        self.assertTrue(synchronize(city.CODE, claim=claim, full=True)["pending"])
+        self.assertEqual(PublicViolation.objects.count(), 100)
+        self.assertEqual(City.objects.get().revision, revision)
+        with (
+            patch.object(source, "tickets", side_effect=TimeoutError),
+            self.assertRaises(TimeoutError),
+        ):
+            synchronize(city.CODE, full=True)
+        self.assertEqual(synchronize(city.CODE, full=True)["tickets"], 364)
+        self.assertEqual(min(self.rows.call_args_list[1].args[0]), START + timedelta(days=100))
+        self.assertEqual(self.rows.call_count, 4)
+        self.assertNotIn("county_next", City.objects.get().archive_state)
+
     def test_missing_archive_rows_and_reused_numbers_roll_back(self):
         synchronize(city.CODE)
         self.rows.side_effect = lambda days, _: [ticket(d) for d in days if d != END]

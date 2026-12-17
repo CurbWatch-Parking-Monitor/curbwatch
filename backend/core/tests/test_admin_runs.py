@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.archive import synchronize
+from core.import_errors import ImportValidationError
 from core.models import Block, City, Notification, PublicViolation, TaskRun, Ticket, User, Vehicle
 from core.providers import CHECKERS, IMPORTERS, STREET_MAPS, dc_source, denver, syracuse
 from core.providers import new_york_city as nyc
@@ -211,6 +212,84 @@ class AdminRuns(TestCase):
         self.assertIn("Completed full import", TaskRun.objects.first().summary)
         self.assertEqual(City.objects.get(pk=nyc.CODE).next_check, self.later)
         self.assertEqual(Vehicle.objects.get().next_check, self.later)
+
+    def test_failure_reports_city_scope_safe_reason_and_clears_after_recovery(self):
+        self.client.post(city_run("full"))
+        (job,) = queued()
+        with (
+            mock_feed([feature(1, "2026-01-02", "Paid")] * 2),
+            self.assertLogs("core.tasks") as logs,
+        ):
+            refresh.apply(args=job)
+        city = City.objects.get(pk=CODE)
+        run = TaskRun.objects.first()
+        self.assertIn(CODE, run.summary)
+        self.assertIn("Reconciling", run.summary)
+        self.assertIn("retry in 2 min", run.summary)
+        self.assertEqual(city.import_status, run.summary)
+        self.assertNotIn("TEST-1", str(logs.output))
+        self.assertContains(self.client.get(reverse("admin:core_city_changelist")), run.summary)
+        City.objects.filter(pk=CODE).update(next_check=timezone.now())
+        (job,) = queued()
+        with mock_feed():
+            refresh.apply(args=job)
+        city.refresh_from_db()
+        self.assertEqual(city.import_status, "")
+
+    def test_safe_source_validation_details_are_visible(self):
+        self.client.post(city_run("full"))
+        (job,) = queued()
+        with (
+            patch(
+                "core.tasks.synchronize",
+                side_effect=ImportValidationError("Incomplete NYC issue day"),
+            ),
+            self.assertLogs("core.tasks"),
+        ):
+            refresh.apply(args=job)
+        self.assertIn("Incomplete NYC issue day", TaskRun.objects.get().summary)
+
+    def test_limit_queue_renew_claim_and_record_stage_before_interruption(self):
+        publish(dc.CODE, prepare(dc.CODE, dict(fixture(), city="Washington, DC")))
+        City.objects.update(next_check=timezone.now(), admin_requested_at=timezone.now())
+
+        def imports():
+            return [job for job in queued() if job[0] == "imports"]
+
+        jobs = imports()
+        self.assertEqual(len(jobs), 2)
+        self.assertEqual(imports(), [])
+        code = jobs[0][1]
+        City.objects.filter(pk=code).update(next_check=timezone.now() + timedelta(seconds=30))
+
+        def stop(*args, progress, **kwargs):
+            progress("Downloading 2026-01-01 to 2026-01-02")
+            self.assertIn(code, TaskRun.objects.get().summary)
+            self.assertIn("Downloading", TaskRun.objects.get().summary)
+            self.assertGreater(
+                City.objects.get(pk=code).next_check, timezone.now() + timedelta(minutes=34)
+            )
+            raise TimeoutError
+
+        with patch("core.tasks.synchronize", side_effect=stop), self.assertLogs("core.tasks"):
+            refresh.apply(args=jobs[0])
+        self.assertIn("2026-01-02", City.objects.get(pk=code).import_status)
+        self.assertEqual(len(imports()), 1)
+
+    def test_import_exception_does_not_expose_raw_data(self):
+        self.client.post(city_run("full"))
+        (job,) = queued()
+        with (
+            patch("core.tasks.synchronize", side_effect=TimeoutError("secret/private-plate")),
+            self.assertLogs("core.tasks") as logs,
+        ):
+            refresh.apply(args=job)
+        summary = TaskRun.objects.first().summary
+        self.assertIn(CODE, summary)
+        self.assertIn("TimeoutError", summary)
+        self.assertNotIn(
+            "secret", summary + str(logs.output) + City.objects.get(pk=CODE).import_status
+        )
 
     def test_full_request_survives_backoff_and_never_takes_an_active_lease(self):
         self.client.post(city_run("full"))

@@ -17,6 +17,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from ..import_errors import ImportValidationError
+
 ZONE = ZoneInfo("America/New_York")
 ROOT = "https://maps2.dcgis.dc.gov/dcgis/rest/services/"
 FIRST_MONTH = date(2009, 1, 1)
@@ -50,25 +52,25 @@ def request(url, **params):
             time.sleep(2**attempt)
 
 
-def membership(url):
-    data = request(url + "/query", where="1=1", returnIdsOnly="true")
+def membership(url, where="1=1"):
+    data = request(url + "/query", where=where, returnIdsOnly="true")
     ids = sorted(data["objectIds"] or [])
     if not ids or len(ids) != len(set(ids)) or data.get("exceededTransferLimit"):
-        raise ValueError("Invalid DC source IDs")
+        raise ImportValidationError("Invalid DC source IDs")
     return ids
 
 
-def records(url, fields, *, geometry=False, ids=None):
+def records(url, fields, *, geometry=False, ids=None, where="1=1"):
     """Range pages fit GET limits. Compare every returned ID to the source inventory."""
     if ids is None:
-        ids = membership(url)
+        ids = membership(url, where)
     query = url + "/query"
     required = set(fields.split(","))
 
     def page(batch):
         data = request(
             query,
-            where=f"OBJECTID >= {batch[0]} AND OBJECTID <= {batch[-1]}",
+            where=f"({where}) AND OBJECTID >= {batch[0]} AND OBJECTID <= {batch[-1]}",
             returnGeometry=str(geometry).lower(),
             outSR=4326,
             outFields="OBJECTID," + fields,
@@ -77,9 +79,9 @@ def records(url, fields, *, geometry=False, ids=None):
         )
         rows = data["features"]
         if [r["attributes"]["OBJECTID"] for r in rows] != batch:
-            raise ValueError("DC GIS returned an incomplete or changed page")
+            raise ImportValidationError("DC GIS returned an incomplete or changed page")
         if any(not required.issubset(row["attributes"]) for row in rows):
-            raise ValueError("DC GIS schema changed")
+            raise ImportValidationError("DC GIS schema changed")
         return rows
 
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -90,8 +92,8 @@ def records(url, fields, *, geometry=False, ids=None):
             batches = [ids[j : j + size] for j in range(i, min(len(ids), i + 3 * size), size)]
             for rows in pool.map(page, batches):
                 yield from rows
-    if membership(url) != ids:
-        raise ValueError("DC GIS membership changed during download")
+    if membership(url, where) != ids:
+        raise ImportValidationError("DC GIS membership changed during download")
 
 
 @lru_cache(maxsize=1024)
@@ -135,7 +137,7 @@ def extract(url, fields, *, geometry=False, lifetime=timedelta(days=1), verify=F
     if not path.exists() or time.time() - path.stat().st_mtime >= lifetime.total_seconds():
         ids = membership(url)
         if request(url + "/query", where="1=1", returnCountOnly="true")["count"] != len(ids):
-            raise ValueError("Inconsistent DC source count")
+            raise ImportValidationError("Inconsistent DC source count")
 
         def lines():
             for row in records(url, fields, geometry=geometry, ids=ids):
@@ -158,7 +160,7 @@ def extract(url, fields, *, geometry=False, lifetime=timedelta(days=1), verify=F
                 for line in lines():
                     second.update(line)
                 if second.digest() != digest.digest():
-                    raise ValueError("DC ticket contents changed during download")
+                    raise ImportValidationError("DC ticket contents changed during download")
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
@@ -175,11 +177,11 @@ def read_cache(path):
         for line in source:
             if not line.startswith(b"{"):
                 if line.strip() != digest.hexdigest().encode() or source.read(1):
-                    raise ValueError("DC cache checksum failed")
+                    raise ImportValidationError("DC cache checksum failed")
                 return
             digest.update(line)
             yield json.loads(line)
-    raise ValueError("Truncated DC cache")
+    raise ImportValidationError("Truncated DC cache")
 
 
 def street_sources():
@@ -230,10 +232,10 @@ def months(today, first=None, *, defer_history=False):
             # sharply in 2020 and must not be judged against today's volume.
             counts = [n for _, n in result.values()][:13]
             if min(counts) < median(counts) / 2:
-                raise ValueError("Unusually low DC monthly volume, check the release")
+                raise ImportValidationError("Unusually low DC monthly volume, check the release")
             return result
         if not result and (today - month).days > 150:
-            raise ValueError("No recent DC parking release")
+            raise ImportValidationError("No recent DC parking release")
         month = previous(month)
 
 
@@ -251,3 +253,30 @@ def monthly_rows(month, layer, recent, *, fresh=False):
     if sum(days.values()) != count or len(days) != month_end(month).day:
         cache_path(url, FIELDS).unlink(missing_ok=True)
         raise ValueError(f"Incomplete DC parking release {month:%Y-%m}")
+
+
+def ticket_days(url, first, last):
+    """ArcGIS evaluates the timestamp predicate in the layer's Eastern time zone."""
+    after = last + timedelta(days=1)
+    where = (
+        f"ISSUE_DATE >= TIMESTAMP '{first} 00:00:00' AND ISSUE_DATE < TIMESTAMP '{after} 00:00:00'"
+    )
+    ids = membership(url, where)
+    if request(url + "/query", where=where, returnCountOnly="true")["count"] != len(ids):
+        raise ImportValidationError("Inconsistent DC source count")
+    days = Counter()
+    digest = hashlib.sha256()
+    for row in records(url, FIELDS, ids=ids, where=where):
+        day = local_day(row["attributes"]["ISSUE_DATE"])
+        if day is None or not first <= day <= last:
+            raise ImportValidationError("DC issue date outside requested range")
+        days[day] += 1
+        digest.update(json.dumps(row, sort_keys=True, allow_nan=False).encode())
+        yield row
+    if len(days) != (last - first).days + 1 or sum(days.values()) != len(ids):
+        raise ImportValidationError("Incomplete DC parking date range")
+    second = hashlib.sha256()
+    for row in records(url, FIELDS, ids=ids, where=where):
+        second.update(json.dumps(row, sort_keys=True, allow_nan=False).encode())
+    if second.digest() != digest.digest():
+        raise ImportValidationError("DC ticket contents changed during download")

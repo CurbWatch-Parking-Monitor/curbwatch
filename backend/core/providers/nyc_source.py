@@ -15,6 +15,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from ..import_errors import ImportValidationError
+
 ROOT = "https://data.cityofnewyork.us/"
 STREETS = "inkn-q76z"
 # Official DOF Parking Violations Issued collection. The first file starts
@@ -49,17 +51,34 @@ def request(path, params=None):
     headers = {"Accept-Encoding": "gzip", "User-Agent": "CurbWatch NYC"}
     if token := os.getenv("NYC_APP_TOKEN"):
         headers["X-App-Token"] = token
-    return urlopen(
-        Request(url, headers=headers), timeout=45 if params and "plate" in params else 150
-    )
+    timeout = 45 if params and "plate" in params else 150
+    if params and params.get("$group") == "issue_date" and "$where" not in params:
+        # A fiscal inventory now has a dedicated worker batch.
+        timeout = 300
+    return urlopen(Request(url, headers=headers), timeout=timeout)
 
 
-def metadata(dataset):
+def view(dataset):
     with request(f"api/views/{dataset}.json") as response:
         body = response.read()
         if response.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
-        return json.loads(body)["rowsUpdatedAt"]
+        return json.loads(body)
+
+
+def metadata(dataset):
+    return view(dataset)["rowsUpdatedAt"]
+
+
+def published_size(dataset):
+    # Socrata's column count includes nulls. Use the independent total only
+    # when the public view agrees across columns and with the grouped rows.
+    sizes = {
+        int(c["cachedContents"]["count"])
+        for c in view(dataset).get("columns", [])
+        if (c.get("cachedContents") or {}).get("count") is not None
+    }
+    return sizes.pop() if len(sizes) == 1 else None
 
 
 def rows(path):
@@ -92,7 +111,7 @@ def extract(dataset, columns, where, revision):
                             shutil.copyfileobj(response, zipped, 1024 * 256)
             with gzip.open(temp, "rt", encoding="utf-8-sig") as stream:
                 if next(csv.reader(stream)) != columns.split(","):
-                    raise ValueError("Unexpected NYC source schema")
+                    raise ImportValidationError("Unexpected NYC source schema")
                 while stream.read(1024 * 256):
                     pass
             temp.replace(path)
@@ -171,7 +190,7 @@ def closed_month(today, daily):
         ):
             return end
         end = start - timedelta(days=1)
-    raise ValueError("No recent complete NYC month")
+    raise ImportValidationError("No recent complete NYC month")
 
 
 def release(today, previous=None):
@@ -214,7 +233,7 @@ def verified_files(start, end, revisions):
     with ThreadPoolExecutor(max_workers=3) as pool:
         counts = list(pool.map(lambda d: count(d, None if d == STREETS else scope), revisions))
     if versions(list(revisions)) != revisions:
-        raise ValueError("NYC data changed while downloading")
+        raise ImportValidationError("NYC data changed while downloading")
     return paths, counts
 
 
@@ -225,7 +244,7 @@ def verified_rows(path, expected):
             seen += 1
             yield row
         if seen != expected:
-            raise ValueError("Truncated NYC export")
+            raise ImportValidationError("Truncated NYC export")
     except (OSError, EOFError, ValueError, csv.Error):
         path.unlink(missing_ok=True)
         raise
@@ -233,30 +252,28 @@ def verified_rows(path, expected):
 
 def inventory(dataset, start, end):
     """Count the full publication, even undated rows and earlier postings."""
-    scope = (
-        f"issue_date < '{end + timedelta(days=1)}' OR issue_date IS NULL"
-        if start == FIRST_MONTH
-        else period(start, end)
-    )
-    results = query(
-        dataset,
-        **{
-            "$where": scope,
-            "$select": "issue_date,count(*) as n",
-            "$group": "issue_date",
-            "$limit": 100000,
-        },
-    )
+    # Socrata can time out scanning an entire fiscal file with an OR NULL
+    # predicate. Verify the unfiltered grouping before excluding future dates.
+    scope = None if start == FIRST_MONTH else period(start, end)
+    params = {
+        "$select": "issue_date,count(*) as n",
+        "$group": "issue_date",
+        "$order": "issue_date",
+        "$limit": 100000,
+    }
+    if scope:
+        params["$where"] = scope
+    results = query(dataset, **params)
+    total = sum(int(row["n"]) for row in results)
+    if (scope or total != published_size(dataset)) and total != count(dataset, scope):
+        raise ImportValidationError("Incomplete NYC ticket inventory")
     days = Counter()
     for row in results:
         key = (row.get("issue_date") or "")[:10]
-        if key and date.fromisoformat(key) > end:
-            raise ValueError("Unexpected NYC inventory date")
-        if start != FIRST_MONTH and key < str(start):
-            raise ValueError("NYC inventory outside requested period")
-        days[key] += int(row["n"])
-    if sum(days.values()) != count(dataset, scope):
-        raise ValueError("Incomplete NYC ticket inventory")
+        if scope and not str(start) <= key <= str(end):
+            raise ImportValidationError("NYC inventory outside requested period")
+        if not key or date.fromisoformat(key) <= end:
+            days[key] += int(row["n"])
     return dict(days)
 
 
@@ -268,14 +285,18 @@ def read_issues(dataset, version, start, end, counts):
     expected = {k: v for k, v in counts.items() if lo <= k <= hi}
     if not expected:
         return
-    scope = f"issue_date < '{FIRST_MONTH}' OR issue_date IS NULL" if early else period(start, end)
+    scope = (
+        f"issue_date < '{end + timedelta(days=1)}' OR issue_date IS NULL"
+        if early
+        else period(start, end)
+    )
     path = extract(dataset, ISSUE_COLUMNS, scope, version)
     observed = Counter()
     for row in verified_rows(path, sum(expected.values())):
         if len(row) != ISSUE_WIDTH:
-            raise ValueError("Unexpected NYC issue columns")
+            raise ImportValidationError("Unexpected NYC issue columns")
         observed[row[1][:10]] += 1
         yield row
     if observed != expected:
         path.unlink(missing_ok=True)
-        raise ValueError("NYC export does not match daily inventory")
+        raise ImportValidationError("NYC export does not match daily inventory")

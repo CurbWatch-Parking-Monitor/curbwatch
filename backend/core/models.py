@@ -135,6 +135,7 @@ class City(Refreshable):
     snapshot = models.BinaryField()
     summary = models.JSONField()
     archive_state = models.JSONField(default=dict, editable=False)
+    import_status = models.CharField(max_length=255, blank=True, editable=False)
 
     class Meta:
         verbose_name_plural = "cities"

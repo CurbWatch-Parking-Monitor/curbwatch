@@ -211,6 +211,11 @@ export class OfflineMaps {
       })
       .catch(() => {});
   }
+  async reconnect() {
+    if (this.requested || this.busy) return;
+    await this.catalogue();
+    this.changed?.();
+  }
   private async catalogue() {
     const r = await this.get("catalog/", this.tag);
     if (r.status !== 304) {

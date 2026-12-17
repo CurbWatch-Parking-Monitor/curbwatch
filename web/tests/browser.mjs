@@ -1191,11 +1191,11 @@ try {
         await checkCountyRoads();
         // The overview needs the city catalog as well as the basemap.
         // The offline canvas can be ready before WebKit goes back online.
-        const catalog = page.waitForResponse("**/web/cities/");
+        const catalog = page.waitForResponse("**/web/maps/catalog/");
         await ctx.setOffline(false);
         const coverage = await catalog;
         assert.ok(coverage.ok());
-        assert.ok((await coverage.json()).results.some(({ code }) => code === MONTGOMERY));
+        assert.ok((await coverage.json()).cities.some(({ code }) => code === MONTGOMERY));
         await checkBase(webgl);
         await see("204 matched tickets");
         const [overview] = await Promise.all([

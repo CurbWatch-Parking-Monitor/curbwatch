@@ -470,6 +470,7 @@ export class App {
   }
   @HostListener("window:online") reconnect() {
     this.online = true;
+    void this.maps.reconnect().catch(() => this.store.notify("Could not refresh city coverage."));
     void this.resume();
   }
   @HostListener("window:offline") disconnect() {

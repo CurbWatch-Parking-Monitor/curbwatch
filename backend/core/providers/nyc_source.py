@@ -52,7 +52,7 @@ def request(path, params=None):
     if token := os.getenv("NYC_APP_TOKEN"):
         headers["X-App-Token"] = token
     timeout = 45 if params and "plate" in params else 150
-    if params and params.get("$group") == "issue_date":
+    if params and params.get("$group") == "issue_date" and "$where" not in params:
         # A fiscal inventory now has a dedicated worker batch.
         timeout = 300
     return urlopen(Request(url, headers=headers), timeout=timeout)
@@ -255,7 +255,12 @@ def inventory(dataset, start, end):
     # Socrata can time out scanning an entire fiscal file with an OR NULL
     # predicate. Verify the unfiltered grouping before excluding future dates.
     scope = None if start == FIRST_MONTH else period(start, end)
-    params = {"$select": "issue_date,count(*) as n", "$group": "issue_date", "$limit": 100000}
+    params = {
+        "$select": "issue_date,count(*) as n",
+        "$group": "issue_date",
+        "$order": "issue_date",
+        "$limit": 100000,
+    }
     if scope:
         params["$where"] = scope
     results = query(dataset, **params)

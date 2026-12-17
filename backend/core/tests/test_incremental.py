@@ -121,6 +121,7 @@ class Rollups(SimpleTestCase):
         ):
             self.assertEqual(nyc_source.inventory("a", nyc_source.FIRST_MONTH, END), {"": 1})
             self.assertNotIn("$where", query.call_args.kwargs)
+            self.assertEqual(query.call_args.kwargs["$order"], "issue_date")
             count.return_value = 12
             with self.assertRaisesRegex(ValueError, "inventory"):
                 nyc_source.inventory("a", nyc_source.FIRST_MONTH, END)

@@ -1121,10 +1121,16 @@ try {
               return max - min > 12;
             });
           });
-        await map.focus();
-        for (let n = 0; n < 2; n++) {
-          await page.keyboard.press("-");
-          await page.evaluate(() => new Promise(requestAnimationFrame));
+        // Wait for each wider viewport before the next key or offline
+        // transition. WebKit can combine key events during a zoom.
+        for (const minWidth of [0.03, 0.05]) {
+          const viewport = page.waitForResponse((response) => {
+            if (!response.url().endsWith("/web/streets/viewport/")) return false;
+            const { code, west, east } = response.request().postDataJSON();
+            return code === MONTGOMERY && east - west > minWidth;
+          });
+          await map.press("-");
+          assert.ok((await viewport).ok());
         }
         await checkBase(webgl);
         await shot("stanford");
@@ -1135,7 +1141,7 @@ try {
         await checkBase(webgl);
         await see("204 matched tickets");
         const overview = page.waitForResponse("**/web/streets/overview/");
-        await page.keyboard.press("-");
+        await map.press("-");
         await button("Explore Bethesda, MD").waitFor();
         assert.ok((await overview).ok());
         await checkBase(webgl);

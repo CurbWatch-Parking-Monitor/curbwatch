@@ -208,6 +208,9 @@ export class ActivityLayer {
   private readonly geometrySize: number;
   // The encoded length estimates drawing cost without walking every point.
   // In the NYC seed, 200 kB represents roughly 4,000 blocks.
+  get empty() {
+    return this.geometrySize === 0;
+  }
   get dense() {
     return this.geometrySize > 200_000;
   }
@@ -235,6 +238,7 @@ export class ActivityLayer {
     center: Point,
     zoom: number,
     dark: boolean,
+    vectorReady = false,
   ) {
     // The overview API returns Web Mercator meters with Y increasing south.
     const scale = scaleAt(zoom);
@@ -248,20 +252,23 @@ export class ActivityLayer {
     );
     g.scale(px, px);
     g.lineJoin = g.lineCap = "round";
-    g.globalAlpha = 0.85;
+    g.globalAlpha = vectorReady ? 0.95 : 0.85;
     this.paths.forEach((path, i) => {
+      // The vector basemap already supplies the unrated street grid.
+      if (vectorReady && i === 0) return;
       g.strokeStyle = i ? activityColors[i - 1] : dark ? "#545e6b" : "#cfcbbf";
-      g.lineWidth = Math.min(limit, activityWidth(zoom) * (i ? 1 : 0.7)) / px;
+      g.lineWidth =
+        Math.min(limit, activityWidth(zoom, vectorReady) * (i ? 1 : 0.7)) / px;
       g.stroke(path);
     });
     g.restore();
   }
 }
 
-export const activityWidth = (zoom: number) =>
+export const activityWidth = (zoom: number, vectorReady = false) =>
   zoom < streetZoom
-    ? Math.max(0.65, 1.45 * 2 ** ((zoom - 13) / 2))
-    : Math.max(2, Math.min(5, 3.8 * 2 ** (zoom - 16)));
+    ? Math.max(0.65, (vectorReady ? 2 : 1.45) * 2 ** ((zoom - 13) / 2))
+    : Math.max(vectorReady ? 3 : 2, Math.min(5, 3.8 * 2 ** (zoom - 16)));
 
 // At the widest scale always frame all cities, even after zooming
 // out around an off-center cursor. Allow panning again as we zoom in.

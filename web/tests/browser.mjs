@@ -1,4 +1,6 @@
 import { chromium, webkit } from "playwright";
+import { fromGeojsonVt } from "@maplibre/vt-pbf";
+import { tileOrigin } from "../src/basemap.ts";
 import { mapPadding } from "../src/region.ts";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -434,10 +436,40 @@ const server = createServer(async (req, res) => {
   }
 });
 
+async function mockTiles(ctx) {
+  // Exercise MapLibre's vector decoder and rendering without using a live
+  // map service or sharing fixture locations from the browser tests.
+  const tile = Buffer.from(fromGeojsonVt({
+    transportation: {
+      features: [{ type: 2, geometry: [[[0, 2048], [4096, 2048]]], tags: { class: "minor" } }],
+    },
+  }, { version: 2, extent: 4096 }));
+  const headers = { "access-control-allow-origin": "*" };
+  let tiles = 0;
+  await ctx.route(tileOrigin + "/**", async (route) => {
+    const request = route.request();
+    const sent = await request.allHeaders();
+    for (const name of ["cookie", "referer", "authorization"])
+      assert.equal(sent[name], undefined);
+    const { pathname, search } = new URL(request.url());
+    assert.equal(search, "");
+    if (pathname === "/planet")
+      return route.fulfill({
+        headers,
+        json: { tiles: [tileOrigin + "/fixture/{z}/{x}/{y}.pbf"], maxzoom: 14 },
+      });
+    assert.match(pathname, /^\/fixture\/\d+\/\d+\/\d+\.pbf$/);
+    tiles++;
+    return route.fulfill({ headers, body: tile, contentType: "application/x-protobuf" });
+  });
+  return () => tiles;
+}
+
 async function checkMonitoring(browser, url) {
   // Intercept all telemetry in a fresh context, independently of the PWA cache.
   const ctx = await browser.newContext({ serviceWorkers: "block" });
   const page = await ctx.newPage();
+  await mockTiles(ctx);
   const ingest = "https://ingest.example.invalid";
   await ctx.addCookies([{ url, name: "session", value: "PRIVATE_COOKIE" }]);
   await ctx.route(url + "/web-config.json", async (route) => {
@@ -576,6 +608,15 @@ try {
     geolocation: { latitude: 43.0416, longitude: -76.13555, accuracy: 4 },
   });
   const page = await ctx.newPage();
+  const tileCount = await mockTiles(ctx);
+  // In vector mode the activity canvas must let the WebGL map show through.
+  const checkBase = (vector) =>
+    page.waitForFunction((vector) => {
+      const canvas = document.querySelector("cw-map>canvas");
+      if (!canvas || !canvas.width) return false;
+      const alpha = canvas.getContext("2d").getImageData(0, 0, 1, 1).data[3];
+      return vector ? alpha === 0 : alpha === 255;
+    }, vector);
   const errors = [];
   page.on("pageerror", (e) => {
     console.error(e);
@@ -655,6 +696,10 @@ try {
   await page.getByText("Marshall St", { exact: true }).first().waitFor();
   assert.equal(page.url(), url + "/");
   await page.waitForFunction(() => navigator.serviceWorker?.controller != null);
+  await page.locator(".maplibregl-canvas, .map-base[tabindex]").waitFor();
+  const webgl = !!(await page.locator(".maplibregl-canvas").count());
+  await checkBase(webgl);
+  if (webgl) assert.ok(tileCount() > 0);
   await page.evaluate(() => (location.hash = "settings/no-such-page"));
   await notFound();
   await page.getByText("Marshall St", { exact: true }).first().waitFor();
@@ -885,6 +930,7 @@ try {
   await click("Data & privacy");
   await see("Map sources");
   const sources = await page.locator("cw-settings").innerText();
+  assert.match(sources, /Vector tiles by OpenFreeMap/);
   assert.match(sources, /Natural Earth · U.S. Census Bureau/);
   assert.match(sources, /© OpenStreetMap contributors/);
   await click("Back to settings");
@@ -1050,6 +1096,61 @@ try {
         await click("Close settings");
         testingCounty = false;
         await click("Ticket risk");
+        // County history stops at the downtown district. The base streets
+        // on both sides of it must survive even an empty overview response.
+        await page.setViewportSize({ width: 2000, height: 1040 });
+        await click("Change");
+        await page.getByRole("searchbox").fill("stanford");
+        await click("Stanford St");
+        await page.getByRole("button", { name: /4500 block/ }).click();
+        await see("204 matched tickets");
+        const checkCountyRoads = () =>
+          page.waitForFunction(() => {
+            const canvas = document.querySelector("cw-map>canvas");
+            const g = canvas.getContext("2d");
+            return [0.16, 0.79].every((fraction) => {
+              const pixels = g.getImageData(
+                canvas.width * fraction, canvas.height / 2 - 120, 200, 240,
+              ).data;
+              // Roads vary in brightness against the otherwise solid land.
+              let min = 255, max = 0;
+              for (let i = 0; i < pixels.length; i += 4) {
+                min = Math.min(min, pixels[i]);
+                max = Math.max(max, pixels[i]);
+              }
+              return max - min > 12;
+            });
+          });
+        // Wait for each wider viewport before the next key or offline
+        // transition. WebKit can combine key events during a zoom.
+        for (const minWidth of [0.03, 0.05]) {
+          const viewport = page.waitForResponse((response) => {
+            if (!response.url().endsWith("/web/streets/viewport/")) return false;
+            const { code, west, east } = response.request().postDataJSON();
+            return code === MONTGOMERY && east - west > minWidth;
+          });
+          await map.press("-");
+          assert.ok((await viewport).ok());
+        }
+        await checkBase(webgl);
+        await shot("stanford");
+        await ctx.setOffline(true);
+        await checkBase(false);
+        await checkCountyRoads();
+        await ctx.setOffline(false);
+        await checkBase(webgl);
+        await see("204 matched tickets");
+        const overview = page.waitForResponse("**/web/streets/overview/");
+        await map.press("-");
+        await button("Explore Bethesda, MD").waitFor();
+        assert.ok((await overview).ok());
+        await checkBase(webgl);
+        await shot("bethesda-overview");
+        await ctx.setOffline(true);
+        await checkBase(false);
+        await checkCountyRoads();
+        await ctx.setOffline(false);
+        await checkBase(webgl);
       }
       if (id === DC) {
         await page.setViewportSize({ width: 2519, height: 1380 });
@@ -1425,7 +1526,8 @@ try {
   assert.ok(
     paths.includes("/syracuse.json") &&
       paths.includes("/region.json") &&
-      !paths.some((p) => p.startsWith("/api/")),
+      paths.includes("/bethesda-context.json") &&
+      !paths.some((p) => p.startsWith("/api/") || p.endsWith(".pbf")),
   );
   if (process.env.PWA_URL) {
     await click("Ticket risk");

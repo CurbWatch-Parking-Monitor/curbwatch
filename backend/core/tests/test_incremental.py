@@ -502,18 +502,18 @@ class NYCIncremental(TestCase):
         self.assertEqual(synchronize(nyc.CODE)["history"]["published"], 365)
         self.assertEqual({c.args[2] for c in self.read.call_args_list}, {date(2013, 7, 1)})
 
-    def test_undated_overlap_prefers_newer_fiscal_file_and_rejects_duplicates_within_one(self):
+    def test_overlap_prefers_newer_fiscal_file_and_rejects_conflicts_within_one(self):
         self.counts["issues"][""] = self.counts["next"][""] = 1
         self.versions = {nyc_source.STREETS: 1, "next": 1, "issues": 1}
         old = (ISSUE[0], "", "21", *ISSUE[3:])
         new = (ISSUE[0], "", "40", *ISSUE[3:])
-        self.read.side_effect = lambda dataset, *_: [new] if dataset == "next" else [old, old]
+        self.read.side_effect = lambda dataset, *_: [new] if dataset == "next" else [old, new]
         claim = str(uuid.uuid4())
         City.objects.update(lease=claim)
         with patch.object(
             nyc_source, "fiscal_file", side_effect=lambda y: "next" if y >= 2026 else "issues"
         ):
-            with self.assertRaisesRegex(ImportValidationError, "Duplicate undated"):
+            with self.assertRaisesRegex(ImportValidationError, "Conflicting NYC summons"):
                 synchronize(nyc.CODE, claim=claim)
             self.assertFalse(PublicViolation.objects.exists())
             self.read.side_effect = lambda dataset, *_: [new] if dataset == "next" else [old]
@@ -522,6 +522,17 @@ class NYCIncremental(TestCase):
         self.assertEqual(PublicViolation.objects.get().feature, list(new))
         self.assertEqual(City.objects.get().archive_state["counts"]["issues"][""], 1)
         self.assertEqual(City.objects.get().archive_state["counts"]["next"][""], 1)
+
+    def test_identical_dated_repeats_validate_raw_volume_but_stage_one_summons(self):
+        self.counts["issues"]["1988-12-21"] = 2
+        row = (ISSUE[0], "1988-12-21", *ISSUE[2:])
+        self.read.side_effect = lambda dataset, *_: [row, row] if dataset == "issues" else []
+        claim = str(uuid.uuid4())
+        City.objects.update(lease=claim)
+        result = synchronize(nyc.CODE, claim=claim)
+        self.assertTrue(result["pending"])
+        self.assertEqual(PublicViolation.objects.get().feature, list(row))
+        self.assertEqual(City.objects.get().archive_state["counts"]["issues"]["1988-12-21"], 2)
 
     def test_fiscal_inventories_checkpoint_and_full_replay_revisits_unchanged_dates(self):
         self.versions.update({"a": 1, "b": 1})

@@ -426,33 +426,25 @@ def nyc_download(city, full, since, progress=None):
         )
 
     def rows():
-        # Two NYC fiscal files can carry different versions of one undated
-        # summons. Keep the later fiscal year's version, regardless of JSON
-        # key order. Still consume and validate every export in full.
-        undated = {}
-        years = {}
-        if "" in selected:
-            years = {source.fiscal_file(y): y for y in range(min(source.FISCAL), fiscal + 1)}
-        for first, last in ranges:
-            for dataset, daily in counts.items():
-                seen = set()
-                for row in source.read_issues(dataset, versions[dataset], first, last, daily):
+        # NYC repeats some records verbatim and can revise a summons in a
+        # later fiscal file. Validate all raw rows, but stage one version per
+        # number. Newest fiscal file wins, independent of JSON key order.
+        years = {source.fiscal_file(y): y for y in range(min(source.FISCAL), fiscal + 1)}
+        staged = set()
+        for dataset in sorted(counts, key=lambda d: years.get(d, 0), reverse=True):
+            seen = {}
+            for first, last in ranges:
+                for row in source.read_issues(
+                    dataset, versions[dataset], first, last, counts[dataset]
+                ):
                     if row[2] not in new_york_city.BY_CODE:
                         continue
-                    if row[1]:
-                        yield row
-                        continue
                     number = row[0]
-                    if number in seen:
-                        raise ImportValidationError("Duplicate undated NYC summons in fiscal file")
-                    seen.add(number)
-                    if dataset not in years:
-                        raise ImportValidationError("Unexpected undated NYC posting")
-                    year = years[dataset]
-                    if number not in undated or year > undated[number][0]:
-                        undated[number] = year, row
-        for _, row in undated.values():
-            yield row
+                    if seen.setdefault(number, row) != row:
+                        raise ImportValidationError("Conflicting NYC summons in one fiscal file")
+                    if number not in staged:
+                        staged.add(number)
+                        yield row
         if source.versions(list(versions)) != versions:
             raise ImportValidationError("NYC data changed during download")
 

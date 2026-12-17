@@ -1,2 +1,2 @@
 class ImportValidationError(ValueError):
-    """Only for fixed, operator-safe descriptions. Never include remote data."""
+    """Operator-safe descriptions only. Use typed dates and counts, never raw provider text."""

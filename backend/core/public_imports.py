@@ -55,6 +55,11 @@ class Download:
         if self.label:
             return self.label
         if self.ranges:
+            if self.undated and self.ranges[0][0] == date.min:
+                last = self.ranges[-1][1]
+                return (
+                    f"undated and earlier issues through {last}" if last > date.min else "undated"
+                )
             return f"{self.ranges[0][0]} to {self.ranges[-1][1]}"
         return "full feed" if self.ranges is None else "publication"
 
@@ -351,10 +356,7 @@ def nyc_download(city, full, since, progress=None):
                     changed.add(key)
         if state.get("pending"):
             changed.update(state.get("remaining_dates", ()))
-        if any(
-            sum(c.get(str(start + i * DAY), 0) for c in target.values()) < 5000 for i in range(364)
-        ):
-            raise ImportValidationError("Incomplete NYC issue day")
+        source.validate_issue_days(start, end, target, progress)
 
     # Bound work per transaction, including a full repair or an upgrade from
     # the shorter import. Keep the seed live until the final batch validates.
@@ -424,11 +426,33 @@ def nyc_download(city, full, since, progress=None):
         )
 
     def rows():
+        # Two NYC fiscal files can carry different versions of one undated
+        # summons. Keep the later fiscal year's version, regardless of JSON
+        # key order. Still consume and validate every export in full.
+        undated = {}
+        years = {}
+        if "" in selected:
+            years = {source.fiscal_file(y): y for y in range(min(source.FISCAL), fiscal + 1)}
         for first, last in ranges:
             for dataset, daily in counts.items():
+                seen = set()
                 for row in source.read_issues(dataset, versions[dataset], first, last, daily):
-                    if row[2] in new_york_city.BY_CODE:
+                    if row[2] not in new_york_city.BY_CODE:
+                        continue
+                    if row[1]:
                         yield row
+                        continue
+                    number = row[0]
+                    if number in seen:
+                        raise ImportValidationError("Duplicate undated NYC summons in fiscal file")
+                    seen.add(number)
+                    if dataset not in years:
+                        raise ImportValidationError("Unexpected undated NYC posting")
+                    year = years[dataset]
+                    if number not in undated or year > undated[number][0]:
+                        undated[number] = year, row
+        for _, row in undated.values():
+            yield row
         if source.versions(list(versions)) != versions:
             raise ImportValidationError("NYC data changed during download")
 

@@ -5,6 +5,24 @@ import { Store, message } from "./store";
 import { appRoute } from "./routes";
 
 type Vehicle = { id: string; city_id: string; plate: string; state: string };
+type Plate = { label: string; ids: string[]; selected: string[] };
+
+function groupPlates(vehicles: Vehicle[], selected?: string[]): Plate[] {
+  const plates = new Map<string, Plate>();
+  for (const { id, state, plate } of vehicles) {
+    const label = `${state} ${plate}`;
+    let group = plates.get(label);
+    if (!group) {
+      group = { label, ids: [], selected: [] };
+      plates.set(label, group);
+    }
+    group.ids.push(id);
+    // Keep partial grants intact until the user changes that plate.
+    if (!selected || selected.includes(id)) group.selected.push(id);
+  }
+  return [...plates.values()];
+}
+
 type Grant = { id: string; scopes: string[]; vehicles: string[] };
 type Bucket = { remaining: number; pending: number; limit: number };
 type Access = {
@@ -125,7 +143,7 @@ export class Developer {
   destination = "";
   editing = false;
   selected: string[] = ["activity:read"];
-  cars: string[] = [];
+  plates: Plate[] = [];
   events: string[] = [];
   hookCars: string[] = [];
   grant: string[] = [];
@@ -143,6 +161,12 @@ export class Developer {
     const n = items.indexOf(id);
     if (n < 0) items.push(id);
     else items.splice(n, 1);
+  }
+  get needsVehicles() {
+    return this.selected.some((scope) => scope !== "activity:read");
+  }
+  get selectedVehicles() {
+    return this.plates.flatMap((plate) => plate.selected);
   }
   get keyCars() {
     return (
@@ -169,6 +193,12 @@ export class Developer {
   async refresh() {
     await this.run(async () => {
       this.data = await this.store.private<Access>(this.path);
+      if (!this.data.key) {
+        this.plates = groupPlates(
+          this.data.vehicles,
+          this.editing ? this.selectedVehicles : undefined,
+        );
+      }
       this.editing = !this.data.key;
       if (this.nonce) await this.consent();
     });
@@ -198,8 +228,9 @@ export class Developer {
     }
   }
   replace() {
-    this.selected = [...(this.data?.key?.scopes || [])];
-    this.cars = [...(this.data?.key?.vehicles || [])];
+    if (!this.data?.key) return;
+    this.selected = [...this.data.key.scopes];
+    this.plates = groupPlates(this.data.vehicles, this.data.key.vehicles);
     this.editing = true;
   }
   save() {
@@ -213,7 +244,7 @@ export class Developer {
     this.change(this.data?.key ? "replace" : "create", {
       password: this.password,
       scopes: this.selected,
-      vehicles: this.cars,
+      vehicles: this.needsVehicles ? this.selectedVehicles : [],
     });
   }
   change(action: string, values: object = {}) {
@@ -246,7 +277,7 @@ export class Developer {
       this.hookCars = [];
       if (action === "revoke") {
         this.selected = ["activity:read"];
-        this.cars = [];
+        this.plates = groupPlates(result.vehicles);
       }
       if (this.nonce) await this.consent();
     });

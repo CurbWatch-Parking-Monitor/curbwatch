@@ -275,7 +275,14 @@ const server = createServer(async (req, res) => {
       for (const event of batch.events) observed.add(event.event_name);
       return res.end(JSON.stringify({accepted: batch.events.length, duplicates: 0}));
     }
-    if (path === "/api/v1/web/profile/api-key/")
+    if (path === "/api/v1/web/profile/api-key/") {
+      let key;
+      if (req.method === "POST") {
+        const { action, scopes, vehicles } = await read(req);
+        assert.equal(action, "create");
+        assert.deepEqual(vehicles, ["ny-syr", "ny-nyc"]);
+        key = { prefix: "cw_test", created: "2026-12-01T00:00:00Z", scopes, vehicles };
+      }
       return res.end(
         JSON.stringify({
           usage: {
@@ -285,19 +292,21 @@ const server = createServer(async (req, res) => {
             requests_per_second: 1,
             reset_at: "2027-01-01T00:00:00Z",
           },
-          key: {
-            prefix: "cw_test",
-            created: "2026-12-01T00:00:00Z",
-            scopes: ["activity:read"],
-            vehicles: [],
-          },
+          key,
+          scopes: ["activity:read", "vehicles:read", "tickets:read", "checks:run"],
           docs: "/docs/",
           mcp: "https://api.example.invalid/mcp",
-          vehicles: [],
+          vehicles: [
+            { id: "ny-syr", state: "NY", plate: "ABC123", city_id: SYR },
+            { id: "pa-syr", state: "PA", plate: "ABC123", city_id: SYR },
+            { id: "ny-nyc", state: "NY", plate: "ABC123", city_id: NYC },
+            { id: "pa-nyc", state: "PA", plate: "ABC123", city_id: NYC },
+          ],
           agents: [],
           hooks: [],
         }),
       );
+    }
     if (path === "/api/v1/web/streets/overview/") {
       assert.equal(req.method, "POST");
       let body = "";
@@ -1066,9 +1075,24 @@ try {
     await click("Back to settings");
   }
   await click("API & MCP");
-  if (process.env.PWA_URL) {
-    await see("Create an API key");
-  } else {
+  await see("Create an API key");
+  if (!process.env.PWA_URL) {
+    const form = page.locator("cw-developer");
+    await form.getByLabel("List vehicles").check();
+    const ny = form.getByLabel("NY ABC123", { exact: true });
+    const pa = form.getByLabel("PA ABC123", { exact: true });
+    await ny.waitFor();
+    assert.equal(await form.getByRole("checkbox", { name: /ABC123/ }).count(), 2);
+    assert.ok(await ny.isChecked());
+    assert.ok(await pa.isChecked());
+    await shot("api-plates");
+    await pa.uncheck();
+    await form.getByLabel("Current password").fill(password);
+    await click("Create key");
+    await click("Replace");
+    assert.ok(await ny.isChecked());
+    assert.ok(!(await pa.isChecked()));
+    await form.getByRole("button", { name: "Cancel" }).click();
     await page.getByText("Connected MCP agents (0)").click();
     await see("https://api.example.invalid/mcp");
     await button("Copy MCP URL").waitFor();

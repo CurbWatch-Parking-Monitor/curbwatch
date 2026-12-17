@@ -136,15 +136,20 @@
           A fresh check updates ticket history and may send alerts.
         </p>
       }
-      @if (selected.length > (selected.includes("activity:read") ? 1 : 0)) {
-        <h3>Share enrolled vehicles</h3>
-        @for (v of d.vehicles; track v.id) {
+      @if (needsVehicles) {
+        <h3>Share enrolled plates</h3>
+        @for (plate of plates; track plate.label) {
           <label class="row"
-            >{{ v.state }} {{ v.plate }} · {{ v.city_id
+            >{{ plate.label
             }}<input
+              #choice
               type="checkbox"
-              [checked]="cars.includes(v.id)"
-              (change)="toggle(cars, v.id)"
+              [checked]="plate.selected.length === plate.ids.length"
+              [indeterminate]="
+                plate.selected.length > 0 &&
+                plate.selected.length < plate.ids.length
+              "
+              (change)="plate.selected = choice.checked ? plate.ids : []"
           /></label>
         } @empty {
           <p>Enroll a vehicle in Ticket monitoring to share it here.</p>
@@ -158,7 +163,12 @@
       /></label>
       <button
         class="primary"
-        [disabled]="busy || !password || !selected.length"
+        [disabled]="
+          busy ||
+          !password ||
+          !selected.length ||
+          (needsVehicles && !selectedVehicles.length)
+        "
         (click)="save()"
       >
         {{ d.key ? "Replace key" : "Create key" }}

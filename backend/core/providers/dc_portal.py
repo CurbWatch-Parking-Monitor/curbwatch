@@ -5,7 +5,7 @@ import re
 import httpx
 
 from .capsolver import solve_image
-from .etims import SUBMIT, Page, read_result
+from .etims import SUBMIT, Page, empty_result, read_result, search_form
 from .syracuse_portal import PortalError
 from .ticket_diagnostics import monitor_ticket_parse
 
@@ -28,16 +28,7 @@ def tickets(page, plate, state):
 
 def _read_tickets(page, plate, state, counts):
     if page.errors:
-        # Only this exact, explicit response establishes an empty lookup.
-        if (
-            page.errors == ["Plate is not found"]
-            and "inputForm" in page.closed
-            and "selectForm" not in page.closed
-            and not page.rows
-            and not counts.returned
-            and page.fields.get("plateNumber") == [plate]
-            and page.fields.get("statePlate") == [state]
-        ):
+        if search_form(page, "09") and empty_result(page, plate, state, default_state="DC"):
             return []
         raise PortalError("DC rejected the ticket lookup")
     return read_result(page, plate, state, counts, dc_status=True)

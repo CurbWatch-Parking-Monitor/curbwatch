@@ -64,6 +64,14 @@ final class StreetIndex: Sendable {
         var id: String { code + "/" + name }
     }
 
+    private final class Directory {
+        let entries: [(name: String, key: String)]
+        init(_ city: MapRelease) {
+            entries = Set(city.files.flatMap(\.streets)).map { ($0, StreetIndex.searchKey($0)) }
+        }
+    }
+    private nonisolated(unsafe) let directories = NSCache<NSString, Directory>()
+
     private static let aliases = ["FIRST": "1", "SECOND": "2", "THIRD": "3", "FOURTH": "4", "FIFTH": "5",
                        "SIXTH": "6", "SEVENTH": "7", "EIGHTH": "8", "NINTH": "9", "TENTH": "10",
                        "ELEVENTH": "11", "TWELFTH": "12", "AVENUE": "AVE", "STREET": "ST",
@@ -99,8 +107,14 @@ final class StreetIndex: Sendable {
             }
             let numeric = key.first?.isNumber == true
             var hits = [(Int, Int, String)]()
-            for street in Set(city.files.flatMap(\.streets)) {
-                let label = Self.searchKey(street)
+            let directory: Directory
+            if let cached = directories.object(forKey: area.code as NSString) {
+                directory = cached
+            } else {
+                directory = Directory(city)
+                directories.setObject(directory, forKey: area.code as NSString)
+            }
+            for (street, label) in directory.entries {
                 guard numeric ? (" " + label).contains(" " + key) : label.contains(key) else { continue }
                 hits.append((label == key ? 0 : label.hasPrefix(key) ? 1 : 2, label.count, street))
             }

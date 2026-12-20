@@ -6,9 +6,10 @@ A tag push alone, a prerelease, a draft, a manual workflow run and a release edi
 do not upload builds. Use a new version for each release.
 
 The Linux job compares the release with the last successful `ios-testflight` deployment.
-It checks the app, Xcode project, signing and build files, upload script and the city
-seeds used by the street index. Changes limited to tests, documentation, the workflow
-or unrelated backend and web files skip both Mac jobs. The run summary explains the
+It checks the app, Xcode project, signing and build files and upload script. City seeds
+are simulator fixtures. The uploader rejects archives that include a map seed, fixture
+directory or legacy street database. Changes limited to tests, seeds, documentation,
+the workflow or unrelated backend and web files skip both Mac jobs. The run summary explains the
 decision. The next iOS build uses its own release tag, so version gaps are expected.
 
 The first release builds automatically. A failed upload leaves pending changes for the

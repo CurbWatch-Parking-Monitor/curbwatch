@@ -20,7 +20,6 @@ struct MapRelease: Codable, Sendable, Identifiable {
         let length, size: Int
         let streets: [String]
         let bounds: [Double]
-
     }
     let code, revision: String
     let header: Header
@@ -64,11 +63,12 @@ actor MapStorage {
         closed = true
         for request in pending.values { request.cancel() }
         try? clear()
-        try? FileManager.default.removeItem(at: cache)
     }
 
     func clear() throws {
-        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+        for directory in [folder, cache] where FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
     }
 
     private func save(_ data: Data, as name: String, temporary: Bool = false) throws {
@@ -93,7 +93,9 @@ actor MapStorage {
     }
 
     fileprivate func current() throws -> MapCollection {
-        try JSONDecoder().decode(MapCollection.self, from: read("active"))
+        // Previous versions cached unencrypted tiles outside the session folder.
+        try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "StreetTiles-v1"))
+        return try JSONDecoder().decode(MapCollection.self, from: read("active"))
     }
 
     fileprivate func commit(_ state: MapCollection) throws {
@@ -117,6 +119,11 @@ actor MapStorage {
                   part.size > 0 && part.hash.utf8.count == 64 && part.hash.allSatisfy(\.isHexDigit) &&
                       (1...8_388_608).contains(part.length) && part.bounds.count == 4
               } }) else { throw CityRiskMap.LoadError.invalid }
+        let active = Set(value.cities.flatMap { $0.files.map(\.hash) })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? []
+            where !active.contains(name) {
+            try? FileManager.default.removeItem(at: cache.appending(path: name))
+        }
         return value.cities
     }
 
@@ -155,8 +162,11 @@ actor MapStorage {
 
     func prepare(_ parts: [MapRelease.Part], install: Bool,
                  progress: @MainActor @Sendable (Int) -> Void = { _ in }) async throws {
-        let existing = install ? Set<String>() : fileNames()
-        let files = parts.filter { !existing.contains($0.hash) }
+        // A pan should not enumerate every saved city or decrypt the same files twice.
+        let files = install ? parts : parts.filter { part in
+            !FileManager.default.fileExists(atPath: folder.appending(path: part.hash).path) &&
+            !FileManager.default.fileExists(atPath: cache.appending(path: part.hash).path)
+        }
         for start in stride(from: 0, to: files.count, by: 4) {
             try Task.checkCancellation()
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -176,6 +186,7 @@ final class OfflineMaps {
     static let refreshID = "com.curbwatch.app.refresh-maps"
     private var state = MapCollection()
     private var storage: MapStorage?
+    private var restoring: Task<MapCollection?, Never>?
     private(set) var index: StreetIndex?
     private(set) var cities: [MapRelease] = []
     private(set) var busy = false
@@ -197,10 +208,14 @@ final class OfflineMaps {
     deinit { monitor.cancel() }
 
     func restore(_ disk: MapStorage) async {
-        if storage === disk { return }
-        storage = disk
-        let local = try? await disk.current()
-        guard storage === disk else { return }
+        if storage !== disk {
+            storage = disk
+            restoring = Task { try? await disk.current() }
+        }
+        guard let task = restoring else { return }
+        let local = await task.value
+        guard storage === disk, restoring != nil else { return }
+        restoring = nil
         state = local ?? MapCollection()
         cities = installed.values.sorted { $0.header.city < $1.header.city }
         catalogDate = checked
@@ -279,11 +294,11 @@ final class OfflineMaps {
                 publish(disk)
                 return
             }
+            let existing = await disk.fileNames()
             for var city in catalog.sorted(by: { $0.code == Self.syracuse && $1.code != Self.syracuse }) {
                 let code = city.code
                 let name = city.header.city
                 let count = city.files.count
-                let existing = await disk.fileNames()
                 let missing = manual ? city.files : city.files.filter { !existing.contains($0.hash) }
                 try await disk.prepare(missing, install: true) { [weak self] n in
                     self?.status = "\(name) · \(count - missing.count + n) of \(count)"

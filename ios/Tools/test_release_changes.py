@@ -56,7 +56,8 @@ class ReleaseDiffTests(unittest.TestCase):
 
     def test_unrelated_releases_skip_both_mac_jobs(self):
         self.assertFalse(release.needs_build("HEAD"))
-        self.commit("backend/core/admin.py", "web/index.html", "backend/seeds/buffalo.json.gz")
+        self.commit("backend/core/admin.py", "web/index.html", "backend/seeds/buffalo.json.gz",
+                    "backend/seeds/denver.json.gz", "ios/CurbWatch/Resources/syracuse-risk.json")
         self.commit("ios/README.md", "ios/CurbWatchTests/AppTests.swift", "ios/Tools/test_release_changes.py",
                     ".github/workflows/ios.yml")
         self.assertFalse(release.needs_build("HEAD~2"))
@@ -68,8 +69,8 @@ class ReleaseDiffTests(unittest.TestCase):
         self.assertFalse(release.needs_build("HEAD~1"))
 
     def test_build_inputs_and_deletions(self):
-        for path in ("backend/seeds/denver.json.gz", "ios/Support/Info.plist",
-                     "ios/CurbWatch.xcodeproj/project.pbxproj", "ios/Tools/build_street_index.py",
+        for path in ("ios/Support/Info.plist",
+                     "ios/CurbWatch.xcodeproj/project.pbxproj",
                      "ios/Tools/upload_testflight.py", "ios/CurbWatch.entitlements"):
             with self.subTest(path=path):
                 self.commit(path)

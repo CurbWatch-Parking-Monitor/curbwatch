@@ -43,7 +43,7 @@ class TestFlightTests(unittest.TestCase):
                 release.main()
             run.assert_not_called()
 
-    def exercise_upload(self, home, wrong_build=False, wrong_dsn=False):
+    def exercise_upload(self, home, wrong_build=False, wrong_dsn=False, seed=False):
         calls = []
         env = {name: base64.b64encode(b"fixture").decode() for name in release.REQUIRED}
         env.update(VERSION="0.5.0", BUILD="17.2", RUNNER_TEMP=str(home))
@@ -64,11 +64,12 @@ class TestFlightTests(unittest.TestCase):
                 self.assertIn("CURRENT_PROJECT_VERSION=17.2", args)
                 self.assertIn("SENTRY_IOS_DSN=" + dsn, args)
                 self.assertIn("SENTRY_ENVIRONMENT=testflight", args)
-                self.assertIn("CW_HOSTED_MAP_REVISION=" + "e" * 64, args)
                 self.assertNotIn("SENTRY_IOS_DSN", os.environ)
                 archive = args[args.index("-archivePath") + 1]
                 app = archive / "Products/Applications/CurbWatch.app"
                 app.mkdir(parents=True)
+                if seed:
+                    (app / "syracuse-risk.json").touch()
                 (app / "Info.plist").write_bytes(
                     plistlib.dumps(
                         {
@@ -95,9 +96,11 @@ class TestFlightTests(unittest.TestCase):
             patch.dict(os.environ, env),
             patch.object(Path, "home", return_value=home),
             patch.object(release, "run", fake_run),
-            patch.object(release, "hosted_map_revision", return_value="e" * 64),
         ):
-            if wrong_dsn:
+            if seed:
+                with self.assertRaisesRegex(SystemExit, "Unexpected map resources"):
+                    release.main()
+            elif wrong_dsn:
                 with self.assertRaisesRegex(SystemExit, "Unexpected Sentry configuration"):
                     release.main()
             elif wrong_build:
@@ -105,7 +108,7 @@ class TestFlightTests(unittest.TestCase):
                     release.main()
             else:
                 release.main()
-        self.assertEqual(calls.count("-exportArchive"), 0 if wrong_build or wrong_dsn else 1)
+        self.assertEqual(calls.count("-exportArchive"), 0 if wrong_build or wrong_dsn or seed else 1)
         self.assertEqual(calls[-1], "delete-keychain")
         self.assertFalse(any(p.is_file() for p in home.rglob("*")))
 
@@ -129,3 +132,8 @@ class TestFlightTests(unittest.TestCase):
     def test_wrong_build_aborts_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as home:
             self.exercise_upload(Path(home), wrong_build=True)
+
+
+    def test_archive_with_packaged_maps_aborts_before_export(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.exercise_upload(Path(home), seed=True)

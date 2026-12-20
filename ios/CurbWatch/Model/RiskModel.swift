@@ -395,13 +395,13 @@ final class RiskModel {
                 return (city, TicketLocator(city: city), CityInsights(city: city))
             }.value
             guard generation == token, !online, maps.index === index else { return }
-            let key = inspectingMap ? nil : focusedBlock?.key
+            let key = inspectingMap || manualBlockID == nil ? nil : focusedBlock?.key
             replaceMap(city, code: code)
             if let key { manualBlockID = city.blocks.first(where: { $0.key == key })?.id }
             loadedRevision = revision
             locationInsights = insights
             ticketLocator = locator
-            if let fix = location.location { updateCandidates(fix) }
+            if let fix = location.location { locationChanged(fix) }
         } catch {
             if generation == token && !online { didFailToLoad = true }
         }
@@ -409,13 +409,15 @@ final class RiskModel {
 
     func load() async {
         let token = generation
-        do { try await maps.open() }
-        catch {
-            guard generation == token else { return }
-            didFailToLoad = true
+        if online {
+            do { try await maps.open() }
+            catch {
+                guard generation == token else { return }
+                didFailToLoad = true
+            }
+        } else {
+            await prepareCity()
         }
-        guard generation == token else { return }
-        if !online { await prepareCity() }
         guard generation == token else { return }
         await resumeParking()
         await maps.sync()

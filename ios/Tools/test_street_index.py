@@ -1,4 +1,4 @@
-"""Exercise both map packaging modes and release checks entirely offline."""
+"""Regression tests for the legacy street index utility."""
 import gzip
 import hashlib
 import json
@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import build_street_index as maps
-import upload_testflight as release
 
 
 class StreetIndexTests(unittest.TestCase):
@@ -33,14 +32,13 @@ class StreetIndexTests(unittest.TestCase):
         local.write_text(json.dumps(city))
         for seed in maps.REMOTE.values():
             (self.seeds / seed).write_bytes(gzip.compress(local.read_bytes()))
-        for obj, name, value in [(maps, "ROOT", root), (release, "map_file", self.read)]:
-            mock = patch.object(obj, name, value)
-            mock.start()
-            self.addCleanup(mock.stop)
+        mock = patch.object(maps, "ROOT", root)
+        mock.start()
+        self.addCleanup(mock.stop)
         maps.publish(self.seeds, self.host)
 
-    def read(self, name, limit):
-        return (self.host / name).read_bytes()[:limit]
+    def revision(self):
+        return json.loads((self.host / "catalog.json").read_text())["revision"]
 
     def counts(self, revision):
         maps.build(self.output, revision)
@@ -52,35 +50,22 @@ class StreetIndexTests(unittest.TestCase):
         finally:
             db.close()
 
-    def test_release_requires_matching_data_and_host(self):
+    def test_legacy_directory_requires_matching_data(self):
         offline = {maps.LOCAL: 2, **dict.fromkeys(maps.REMOTE, 2)}
         self.assertEqual(self.counts(""), offline)
         self.assertEqual(self.counts("0" * 64), offline)
-        revision = release.hosted_map_revision()
+        revision = self.revision()
         self.assertTrue(revision)
         self.assertEqual(self.counts(revision), {maps.LOCAL: 2, **dict.fromkeys(maps.REMOTE, 0)})
         for file in self.host.glob("*.cwmap"):
             self.assertEqual(hashlib.sha256(zlib.decompress(file.read_bytes(), -15)).hexdigest(), file.stem)
 
-    def test_incomplete_or_corrupt_host_falls_back(self):
-        catalog = self.host / "catalog.json"
-        first = json.loads(catalog.read_text())["files"][0]
-        file = self.host / (first + ".cwmap")
-        file.write_bytes(b"corrupt")
-        self.assertEqual(release.hosted_map_revision(), "")
-        maps.publish(self.seeds, self.host)
-        self.assertTrue(release.hosted_map_revision())
-        file.unlink()
-        self.assertEqual(release.hosted_map_revision(), "")
-        catalog.write_text('{"files": ["bad"]}')
-        self.assertEqual(release.hosted_map_revision(), "")
-
     def test_old_tiles_survive_updates(self):
-        before = release.hosted_map_revision()
+        before = self.revision()
         files = list(self.host.glob("*.cwmap"))
         seed = self.seeds / next(iter(maps.REMOTE.values()))
         seed.write_bytes(gzip.compress(gzip.decompress(seed.read_bytes()).replace(b"5 AVE", b"9 AVE")))
         maps.publish(self.seeds, self.host)
-        self.assertNotEqual(before, release.hosted_map_revision())
+        self.assertNotEqual(before, self.revision())
         self.assertTrue(all(file.exists() for file in files))
         self.assertTrue(all(self.counts(before).values()))

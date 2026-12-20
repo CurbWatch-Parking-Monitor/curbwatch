@@ -9,10 +9,10 @@ import Testing
         func record() { count += 1 }
     }
 
-    private func fixture() -> (MapRelease.Part, Data) {
-        let raw = Data("[{\"name\":\"Waverly Ave\",\"blocks\":[]}]".utf8)
+    private func fixture(_ name: String = "Waverly Ave") -> (MapRelease.Part, Data) {
+        let raw = Data("[{\"name\":\"\(name)\",\"blocks\":[]}]".utf8)
         let hash = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
-        return (MapRelease.Part(hash: hash, length: raw.count, size: raw.count, streets: ["Waverly Ave"],
+        return (MapRelease.Part(hash: hash, length: raw.count, size: raw.count, streets: [name],
                                 bounds: [-76.14, 43, -76.13, 43.1]), raw)
     }
 
@@ -66,8 +66,37 @@ import Testing
         await cold.sync(manual: true)
         #expect(cold.index?.releases[release.code]?.revision == "first")
         #expect(try offline.cached(part) == bytes)
-        await cold.remove()
-        #expect(!cold.requested && cold.installed.isEmpty)
+        let (changed, updatedBytes) = fixture("Walnut Ave")
+        let second = MapRelease(code: release.code, revision: "second", header: header, files: [part, changed])
+        let newCatalog = try JSONEncoder().encode(Catalog(cities: [second]))
+        let attempted = Requests()
+        let interrupted = MapStorage(token: token) { path in
+            if path == "maps/catalog/" { return newCatalog }
+            #expect(path == "maps/files/" + changed.hash + "/")
+            await attempted.record()
+            throw URLError(.networkConnectionLost)
+        }
+        let retry = OfflineMaps()
+        await retry.restore(interrupted)
+        await retry.sync(manual: true)
+        #expect(await attempted.count == 1)
+        #expect(retry.index?.releases[release.code]?.revision == "first")
+        #expect(try interrupted.cached(part) == bytes)
+
+        let resumed = MapStorage(token: token) { path in
+            if path == "maps/catalog/" { return newCatalog }
+            #expect(path == "maps/files/" + changed.hash + "/")
+            return updatedBytes
+        }
+        let restarted = OfflineMaps()
+        await restarted.restore(resumed)
+        #expect(restarted.installed[release.code]?.revision == "first")
+        await restarted.sync(manual: true)
+        #expect(restarted.index?.releases[release.code]?.revision == "second")
+        #expect(try resumed.cached(changed) == updatedBytes)
+        await restarted.remove()
+        #expect(!restarted.requested && restarted.installed.isEmpty)
+        #expect(throws: (any Error).self) { try resumed.cached(part) }
         await disk.close()
     }
 

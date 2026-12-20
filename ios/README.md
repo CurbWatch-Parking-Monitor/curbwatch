@@ -6,8 +6,8 @@ Native SwiftUI app (iOS 26+, Liquid Glass). The [mobile API](../backend/API.md) 
 
 1. Open `ios/CurbWatch.xcodeproj` in Xcode 27.
 2. Pick an iPhone 18 Pro or iPhone Duo simulator and press Run.
-3. To test outside Syracuse, set a simulated location in Syracuse (Features ▸ Location ▸ Custom:
-   `43.04162, -76.13550` is the 100 block of Marshall St), or choose **Continue offline** and tap **Explore Syracuse**.
+3. Sign in, then simulate a location in Syracuse (Features ▸ Location ▸ Custom,
+   `43.04162, -76.13550` is the 100 block of Marshall St).
 4. To try Vehicles with sample data, add the launch argument `-CWVehiclesDemo list` (or `vehicle`,
    `plate`, `ticket`, `corner`, `add`, `scan`, `empty`), optionally with `-CWVehiclesDemoSize full`.
    Debug builds only: the samples live in a throwaway file, and nothing is sent to Syracuse's site
@@ -47,7 +47,7 @@ xcodebuild build -project CurbWatch.xcodeproj -scheme CurbWatch \
 
 ## Product analytics
 
-Signed-in product observations use [Analytics.swift](CurbWatch/App/Analytics.swift) and the [client event contract](../docs/analytics/events-v1.schema.json). The account is verified before the queue is bound. Offline guests and local-only stays have no parking events. Only the occurrence minute and closed categories or bounded measurements are sent. Sign-out clears pending observations. The [privacy notice](../landing/privacy/index.html) describes this separately from Sentry. Review the product interaction, performance, coarse city and account linkage disclosures with each App Store release.
+Signed-in product observations use [Analytics.swift](CurbWatch/App/Analytics.swift) and the [client event contract](../docs/analytics/events-v1.schema.json). The account is verified before the queue is bound. Local-only stays have no parking events. Only the occurrence minute and closed categories or bounded measurements are sent. Sign-out clears pending observations. The [privacy notice](../landing/privacy/index.html) describes this separately from Sentry. Review the product interaction, performance, coarse city and account linkage disclosures with each App Store release.
 
 ## TestFlight releases
 
@@ -64,7 +64,9 @@ Parking changes require database confirmation. A failed request can retry with t
 
 After sign-in, the app opens the map as soon as the account loads. Earlier device records may have been shared across accounts. The app leaves those files untouched and never reads or uploads them. Only debug demos and tests can open explicit vehicle fixture files.
 
-Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. Turning Nearby off returns GPS matching to the bundled Syracuse data. Street search uses a separate on-device name directory for all covered cities. It opens one street at a time, with nearby blocks first. Address queries of at least three characters also go to Apple Maps with an optional regional hint. Selecting an address shows a pin and only reports risk for a matching street within 60 m. In builds with downloadable maps, moving to an uncached area requests public files by content hash. These requests can reveal the area being viewed. They contain no account token or GPS coordinates. Tapping a block outside the GPS area opens its local data and keeps the saved parking session and vehicle city separate. Locate returns to GPS.
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. With Nearby off, GPS matching uses the Syracuse map on this iPhone. Street search uses the signed-in map catalog. Address queries of at least three characters also go to Apple Maps with an optional regional hint. Selecting an address shows a pin and only reports activity for a matching street within 60 m. Moving to an uncached area requests authenticated map files by content hash. These requests can disclose the area being viewed to CurbWatch. Tapping a block outside the GPS area keeps the saved parking session and vehicle city separate. Locate returns to GPS.
+
+To test offline use, choose **Settings → Offline maps → Download all maps** and wait for all cities to finish. Stay signed in, switch to airplane mode, relaunch and check a street in another city. Confirm the street lines, block details and available activity still load. Apple Maps backgrounds and address search may require connectivity. Reconnect to check updates. Sign out to clear saved data.
 
 ### Denver, Colorado
 
@@ -291,30 +293,11 @@ The subscription preview is hidden in Settings for early builds. To restore it, 
   middle of the bar, which is a little shorter than the header it shows.
 - Layout follows the window, not the device, and folding mid-use keeps all state.
 
-## How the risk number works
+## How the activity number works
 
-`Tools/build_risk_snapshot.py` downloads the last 52 weeks of Syracuse's public parking tickets and
-the city's block-level street map, then stores, for every block and every weekday-hour, which of the
-last 52 same-weekday dates had at least one ticket (a 52-bit mask). The historical activity rate for a stay is:
+The [server](../backend/core/atlas.py) publishes a block’s ticketed-day count and activity level for each supported time window. The percentage on the dial is the count divided by the number of comparable dates. A date counts once even when several tickets were issued. The percentage describes ticket history, not a driver’s personal odds. The map and the dial use the server’s activity level, so a peak hour can be marked high even if its percentage is small.
 
-> dates with at least one ticket on this block during those hours ÷ 52
-
-The percentage describes how often the block was ticketed. It cannot predict an individual
-driver’s odds. A block needs at least one mapped ticket in the snapshot and four comparable
-dates. A quiet hour on a block with history still shows 0%. Parking advice uses the current
-Syracuse clock hour even in its last few minutes. Planned stays use the overlap rule.
-
-Every issued ticket counts toward activity, including tickets later dismissed, voided or
-successfully appealed. The [backend](../backend/core/activity.py) uses the same block-level
-calculation. A date counts once across overlapping hours. The levels are low under 25%,
-moderate from 25% to under 60%, and high from 60%.
-
-The data ships inside the app (`CurbWatch/Resources/syracuse-risk.json`, under 1 MB), so the
-Risk screen works offline. Refresh it with:
-
-```sh
-python3 ios/Tools/build_risk_snapshot.py
-```
+The phone selects the window in city time. A planned stay includes hours with at least 15 minutes of overlap. Streets with insufficient history or only city-wide records do not get invented hourly estimates.
 
 ## Layout of the code
 
@@ -339,34 +322,16 @@ switching pages never resizes the panel. MapKit keeps the Apple Maps logo and Le
 corner of the exposed map. Insets use the panel’s resting sizes, so collapsing the panel frees
 the space above it without updating the camera on every drag frame.
 
-Xcode runs `Tools/build_street_index.py` using Python 3 from the project checkout. It reads
-the Syracuse snapshot and the compressed NYC, DC, Colorado and Montgomery County snapshots under `../backend/seeds`.
-Keep those files in the checkout. Rebuild after updating the snapshots. The read-only
-SQLite directory includes all street names and the Syracuse map. Normal development
-builds include compressed data for every city (about 18 MB total).
+## Street data and updates
 
-The TestFlight uploader checks the [map host](../backend/README.md#street-map-files)
-before archiving. If the catalog and a sample file are available and the revision
-matches the local snapshots, the index omits downloadable tiles. Otherwise the app keeps
-all seven areas offline. To exercise the smaller build locally, publish a matching
-catalog on the configured API host and pass its revision as `CW_HOSTED_MAP_REVISION`
-to xcodebuild.
+The app loads the authenticated catalog and verifies the length and SHA-256 of each downloaded file. `StreetIndex` reads the files needed by the viewport, street, or parking spot. `StreetRenderer` draws the MapKit overlay using those records. The simulator test target alone builds sample catalogs with `Tools/map_fixtures.py` and the city seeds.
 
-For NYC, DC, Colorado and Montgomery County, the smaller build retrieves just the tiles needed for the current
-viewport, an opened street, a nearby block, or a saved parking spot. Visited areas
-work offline while cached. The app verifies each decompressed tile against its
-bundled SHA-256 and length. Unavailable data leaves gaps in the overlay. Public
-map files use up to 48 MB of purgeable disk cache and a 24 MB memory cache target.
-
-`StreetRenderer` draws a single MapKit overlay. For each requested tile, `StreetIndex` looks up
-intersecting block bounds and reads geometry and hourly activity masks. Drawing is batched by
-risk level, with no fixed block limit or zoom cutoff. The maps reflect the bundled reporting
-periods. When Nearby is enabled, matching blocks use the refreshed data from the server.
+Offline downloads are encrypted per session. A complete city replaces its previous revision only after verification. Unchanged files are reused during refresh. Automatic checks run on reconnect and when due on launch, foregrounding or an iOS background refresh. Low Power Mode and Low Data Mode defer automatic work. Cellular data may be used. **Free up map storage** removes the downloads and stops scheduled map updates.
 
 ## Notes for the Android port
 
-The JSON snapshot is platform-neutral: Android can bundle the same file. The parts to port are
-`RiskEngine.swift` (including `align`, which lines up dates when a stay crosses midnight) and
+Use the authenticated catalog and map file endpoints. The parts to port are
+`RiskEngine.swift` (including the packed window lookup) and
 `BlockMatcher.swift`, plus `riskRise` and `ParkingReminders` in `Parking.swift` for the Parked
 page. The tests in `CurbWatchTests` describe the expected behaviour. For the panel, Material 3's
 `BottomSheetScaffold` with three anchored heights plays the same role as the sheet here, and a

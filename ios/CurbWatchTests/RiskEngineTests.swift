@@ -31,10 +31,22 @@ import Testing
 
     @Test func serverLevelIsIndependentOfHistoricalPercentage() {
         let (map, original) = city(masks: [:])
-        let runs = Data(Array(repeating: [UInt8(255), UInt8(133)], count: 16).flatMap { $0 } + [120, 133])
+        // Exercise two isolated entries in the 4,200-window stream, including its last byte.
+        var runs = Data()
+        for offset in [(3 * 24 + 14) * 25, 4199] {
+            let previous = offset == 4199 ? (3 * 24 + 14) * 25 + 1 : 0
+            var zeros = offset - previous
+            while zeros > 0 {
+                let n = min(255, zeros)
+                runs.append(contentsOf: [UInt8(n), 0])
+                zeros -= n
+            }
+            runs.append(contentsOf: [1, 133])
+        }
         let block = StreetBlock(id: 0, streetID: 0, streetName: "Waverly Ave", number: 200, from: "", to: "",
                                 lines: original.lines, ticketCount: 50, typicalFine: nil, topCategories: [],
                                 masks: [], windows: runs)
+        #expect(map.risk(for: block, in: .init(weekday: 3, startHour: 14, hourCount: 2)).ticketedDays == 0)
         for window in [HourWindow(weekday: 3, startHour: 14, hourCount: 1),
                        HourWindow(weekday: 6, startHour: 23, hourCount: 25)] {
             let result = map.risk(for: block, in: window)

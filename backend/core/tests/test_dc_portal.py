@@ -134,6 +134,24 @@ class DCPortal(SimpleTestCase):
             with self.subTest(html=html), self.assertRaises(PortalError):
                 dc.tickets(dc.Page(html), "DEMO123", "MD")
 
+    def test_explicit_empty_can_reset_to_dc_but_must_match_the_search_form(self):
+        for message in ("Plate is not found", "The Plate entered has a balance of $0.00."):
+            html = input_page([message], state="DC").replace(
+                "</select>", '<option value="MD">Maryland</option></select>'
+            )
+            self.assertEqual(dc.tickets(dc.Page(html), "DEMO123", "MD"), [])
+            for bad in (
+                input_page([message], state="DC"),  # Submitted state is missing.
+                html.replace('value="09"', 'value="73"'),
+                html.replace('value="DEMO123"', 'value="OTHER"'),
+                html.replace('value="DC"', 'value="NY"'),
+                html.replace(message, "Plate number is too long"),
+                html.replace("</form>", '<input name="allTotalPayment" value="10.00"></form>'),
+                html + results(),
+            ):
+                with self.subTest(message=message, html=bad), self.assertRaises(PortalError):
+                    dc.tickets(dc.Page(bad), "DEMO123", "MD")
+
     def test_identity_completeness_and_amounts_are_validated(self):
         for html in [
             results().replace("MDDEMO123", "NYDEMO123"),

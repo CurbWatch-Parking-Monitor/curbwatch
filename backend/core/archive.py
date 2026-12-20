@@ -19,6 +19,7 @@ from .partitions import prepare_months
 from .providers import (
     IMPORTERS,
     STREET_MAPS,
+    baltimore_archive,
     buffalo,
     dc_source,
     denver,
@@ -32,6 +33,7 @@ from .providers.issuers import identifier, officer_fields, ticket_details
 from .providers.rollups import Activity
 from .public_imports import (
     DAY,
+    baltimore_download,
     buffalo_download,
     dc_download,
     montgomery_download,
@@ -84,7 +86,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
                             feature["attributes"] = ticket_details(feature["attributes"])
                     copy.write_row((number, day, status, Jsonb(feature), badge, officer))
         except IntegrityError as exc:
-            if provider in (washington_dc, new_york_city, montgomery, buffalo):
+            if provider in (washington_dc, new_york_city, montgomery, buffalo, baltimore_archive):
                 raise ImportValidationError("Duplicate ticket in municipal download") from exc
             raise
         cursor.execute("ANALYZE incoming")
@@ -422,6 +424,8 @@ def sync_batch(code, claim, full, since, progress=None):
         batch = None
     elif provider is new_york_city:
         batch = nyc_download(current, full, since, progress=progress)
+    elif provider is baltimore_archive:
+        batch = baltimore_download(current, full)
     elif provider is montgomery:
         batch = montgomery_download(current, full)
     elif provider is buffalo:

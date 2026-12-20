@@ -351,7 +351,7 @@ For each authorized registration, the worker checks release metadata every six h
 
 ### Private ticket checks
 
-The scheduler checks for new ticket providers every minute. It processes up to 100 active accounts per pass and schedules new subscriptions through the normal check queue. Drivers do not need to sign in or save a plate again. Each location starts with a fresh ticket baseline and inherits the registration’s alert preference. Expansion leaves account limits, earlier check times, saved tickets and developer grants unchanged. A map alone never starts checks. Ticket-only Maryland issuers retain their separate consent requirements.
+The scheduler checks for new ticket providers every minute. It processes up to 100 active accounts per pass and schedules new subscriptions through the normal check queue. Drivers do not need to sign in or save a plate again. Each location starts with a fresh ticket baseline and inherits the registration’s alert preference. Expansion leaves account limits, earlier check times, saved tickets and developer grants unchanged. A map alone never starts checks. Baltimore City and the seven Maryland Passport issuers retain their separate consent requirements.
 
 Earlier versions did not record individual stops. Migration `0024_monitoring_coverage` treats locations with at least one subscription as established and preserves drivers’ choices there. Installed locations with no subscriptions count as new. For example, a deployment monitoring plates in Syracuse, DC and NYC gains eligible checks in Buffalo and Montgomery County if neither location has subscriptions yet. Each registration remembers the locations already considered, including those the driver later stops. Removing the last subscription ends automatic coverage. NYC checks require a valid license type supplied by the driver.
 
@@ -432,6 +432,16 @@ With `SENTRY_DSN` configured, include `MONTGOMERY_TICKET_PARSE_SUCCESS` (info), 
 The init container runs `python manage.py install_ticket_agencies` after migrations. It registers Baltimore and all seven authorized Passport agencies without contacting any provider or creating maps. No existing garage plate is automatically added to these issuers. Each subscription requires separate authorization in Ticket monitoring.
 
 [Baltimore City Finance](https://services1.arcgis.com/UWYHeuuJISiGmgXx/arcgis/rest/services/Finance_Parking_Fines/FeatureServer/0) includes parking, traffic and automated enforcement. The connector filters supported parking codes on the server, uses an exact registration match and verifies the returned count and page order before saving. A successful hourly check reflects the published dataset. Upload delays and redactions are possible. Verify the balance on the [city portal](https://pay.baltimorecity.gov/parkingfines/).
+
+### Baltimore City public archive
+
+The import worker populates `us-md-baltimore-city` on its first nightly run. **Run full import** or `python manage.py sync_city us-md-baltimore-city --full` reconciles all available parking history in 90-day batches. Each batch verifies the source revision, count and ordered record IDs before committing. A retry resumes from the last committed date. Nightly refreshes cover new dates, the previous 35 days and undated records. Use a full import for older corrections. The public archive omits vehicle and payment fields. Source disappearance does not establish payment.
+
+The Finance table mixes parking and moving violations. Both connectors use the same parking codes. The timestamp in this table represents local wall time encoded as UTC milliseconds. A comparison with 838 matching meter citations in the [2026 annual layer](https://services1.arcgis.com/UWYHeuuJISiGmgXx/arcgis/rest/services/Parking_and_Moving_Citation_2026/FeatureServer/0) confirmed the local clock against `ViolDateEST` in July and December.
+
+The map covers 52 weeks ending the day before the latest issue date. It groups active [city centerlines](https://baltegis.baltimorecity.gov/mapping/rest/services/Address_Points/Street_Centerline_Native/FeatureServer/0) by street and hundred block. A missing direction is accepted only if the block has one match. Undated records, lots and unresolved addresses stay in the archive. Publication requires records in every week and at least half of the dated window to match a block. The city summary reports unmapped records under `history.window_unmapped`. The existing map remains available during the import. Baltimore monitoring still requires separate driver consent.
+
+See the [Maryland source review](../docs/maryland-plan.md#public-citation-archives) for the other issuers.
 
 ### Passport RMC
 

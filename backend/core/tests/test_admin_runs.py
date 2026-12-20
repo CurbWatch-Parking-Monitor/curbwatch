@@ -284,6 +284,14 @@ class AdminRuns(TestCase):
         self.assertContains(self.client.get(city_run("full")), "already queued or running")
         self.assertEqual(LogEntry.objects.count(), 1)
 
+    def test_baltimore_full_import_queues_without_a_seed_map(self):
+        call_command("install_ticket_agencies", verbosity=0)
+        code = "us-md-baltimore-city"
+        url = city_run("full", code)
+        self.assertContains(self.client.get(url), "public ticket archive")
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertIsNotNone(City.objects.get(pk=code).admin_requested_at)
+
     def test_explain_missing_sources_without_stranding_work(self):
         call_command("install_ticket_agencies", verbosity=0)
         publish("us-ny-example", prepare("us-ny-example", fixture()))

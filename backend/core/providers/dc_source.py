@@ -34,7 +34,8 @@ FIELDS = (
 def request(url, **params):
     query = urlencode({"f": "json", **params})
     req = Request(
-        url + "?" + query, headers={"User-Agent": "CurbWatch DC map", "Accept-Encoding": "gzip"}
+        url + "?" + query,
+        headers={"User-Agent": "CurbWatch public maps", "Accept-Encoding": "gzip"},
     )
     for attempt in range(4):
         try:
@@ -44,7 +45,7 @@ def request(url, **params):
                     body = gzip.decompress(body)
                 result = json.loads(body)
             if "error" in result:
-                raise ValueError(f"DC GIS error: {result['error'].get('message')}")
+                raise ValueError(f"ArcGIS error: {result['error'].get('message')}")
             return result
         except (OSError, ValueError, EOFError):
             if attempt == 3:
@@ -56,11 +57,11 @@ def membership(url, where="1=1"):
     data = request(url + "/query", where=where, returnIdsOnly="true")
     ids = sorted(data["objectIds"] or [])
     if not ids or len(ids) != len(set(ids)) or data.get("exceededTransferLimit"):
-        raise ImportValidationError("Invalid DC source IDs")
+        raise ImportValidationError("Invalid ArcGIS source IDs")
     return ids
 
 
-def records(url, fields, *, geometry=False, ids=None, where="1=1"):
+def records(url, fields, *, geometry=False, ids=None, where="1=1", oid="OBJECTID"):
     """Range pages fit GET limits. Compare every returned ID to the source inventory."""
     if ids is None:
         ids = membership(url, where)
@@ -70,18 +71,18 @@ def records(url, fields, *, geometry=False, ids=None, where="1=1"):
     def page(batch):
         data = request(
             query,
-            where=f"({where}) AND OBJECTID >= {batch[0]} AND OBJECTID <= {batch[-1]}",
+            where=f"({where}) AND {oid} >= {batch[0]} AND {oid} <= {batch[-1]}",
             returnGeometry=str(geometry).lower(),
             outSR=4326,
-            outFields="OBJECTID," + fields,
-            orderByFields="OBJECTID ASC",
+            outFields=oid + "," + fields,
+            orderByFields=oid + " ASC",
             resultRecordCount=len(batch),
         )
         rows = data["features"]
-        if [r["attributes"]["OBJECTID"] for r in rows] != batch:
-            raise ImportValidationError("DC GIS returned an incomplete or changed page")
+        if [r["attributes"][oid] for r in rows] != batch:
+            raise ImportValidationError("ArcGIS returned an incomplete or changed page")
         if any(not required.issubset(row["attributes"]) for row in rows):
-            raise ImportValidationError("DC GIS schema changed")
+            raise ImportValidationError("ArcGIS schema changed")
         return rows
 
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -93,7 +94,7 @@ def records(url, fields, *, geometry=False, ids=None, where="1=1"):
             for rows in pool.map(page, batches):
                 yield from rows
     if membership(url, where) != ids:
-        raise ImportValidationError("DC GIS membership changed during download")
+        raise ImportValidationError("ArcGIS membership changed during download")
 
 
 @lru_cache(maxsize=1024)

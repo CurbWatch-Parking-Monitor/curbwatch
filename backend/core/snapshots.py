@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from . import atlas
 from .models import Block, City
+from .providers.ticket_agencies import BALTIMORE, BALTIMORE_MONITORING
 
 
 def require(condition, message):
@@ -233,6 +234,8 @@ def prepare(code, data, evidence=None):
         "uncategorized": total - sum(totals.values()),
         "attribution": data["attribution"],
     }
+    if code == BALTIMORE:
+        summary.update(BALTIMORE_MONITORING)
     return dict(
         state=state,
         name=data["city"],

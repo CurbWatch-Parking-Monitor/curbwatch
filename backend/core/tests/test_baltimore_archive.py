@@ -1,0 +1,184 @@
+"""Synthetic Baltimore open-data downloads. No driver or payment lookups."""
+
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
+
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from core.archive import synchronize
+from core.enrollment import garage_checkers
+from core.import_errors import ImportValidationError
+from core.models import Block, City, PublicViolation
+from core.providers import baltimore
+from core.providers import baltimore_archive as archive
+from core.providers import baltimore_source as source
+from core.providers.ticket_agencies import BALTIMORE
+
+LAST = date(2026, 12, 16)
+FIRST = LAST - timedelta(days=364)
+
+
+def ticket(number, day, address="100 N EXAMPLE ST", code="018"):
+    ms = (
+        int(datetime(day.year, day.month, day.day, 1, 20, tzinfo=UTC).timestamp() * 1000)
+        if day
+        else None
+    )
+    return {
+        "attributes": dict(
+            Citation=str(number),
+            ViolCode=code,
+            ViolDate=ms,
+            Address=address,
+            Description="Meter",
+            ViolFine=32,
+        )
+    }
+
+
+def road(direction="N", block="100"):
+    return dict(
+        attributes=dict(
+            dirpre=direction, feanme="EXAMPLE", featype="ST", dirsuf=None, block_num=block
+        ),
+        geometry={"paths": [[[-76.61, 39.29], [-76.61, 39.30]]]},
+    )
+
+
+class BaltimoreSource(SimpleTestCase):
+    def test_wall_time_in_both_seasons(self):
+        for day, offset in [(date(2026, 7, 12), -4), (LAST, -5)]:
+            row = ticket(1, day)["attributes"]
+            self.assertEqual(archive.identify({"attributes": row}), ("1", day, None))
+            issued = datetime.fromisoformat(baltimore.ticket(row)["issued_at"])
+            self.assertEqual(
+                (issued.date(), issued.hour, issued.utcoffset()), (day, 1, timedelta(hours=offset))
+            )
+
+    def test_ambiguous_directions_and_unit_blocks(self):
+        streets = archive.StreetIndex([road(), road("S"), road("N", "1")])
+        self.assertIsNone(streets.resolve("100 EXAMPLE ST"))
+        self.assertIsNone(streets.resolve("U/B LOT JFA"))
+        self.assertEqual(streets.resolve("U/B EXAMPLE ST"), "0 N EXAMPLE ST")
+        self.assertEqual(streets.resolve("N/S 100 BLK N. EXAMPLE ST"), "100 N EXAMPLE ST")
+        for code in ["030", "32", "060", "69", "unknown"]:
+            with self.assertRaises(ImportValidationError):
+                archive.identify(ticket(1, LAST, code=code))
+
+    def test_count_identity_revision_and_public_fields(self):
+        row = ticket(1, LAST)
+        page = {
+            "features": [
+                {"attributes": row["attributes"] | dict(ESRI_OID=55, Tag="PRIVATE", State="MD")}
+            ]
+        }
+        ids = {"objectIds": [55]}
+        responses = [ids, {"count": 1}, page, ids, {"editingInfo": {"lastEditDate": 2}}]
+        with patch.object(source.arcgis, "request", side_effect=responses) as fetch:
+            self.assertEqual(list(source.tickets(FIRST, LAST, True, 2)), [row])
+        params = fetch.call_args_list[2].kwargs
+        self.assertEqual(
+            params["outFields"], "ESRI_OID,Citation,ViolDate,Address,ViolCode,Description,ViolFine"
+        )
+        self.assertIn("isDeleted", params["where"])
+        self.assertIn("ViolDate IS NULL", params["where"])
+        self.assertIn("DATE '2026-12-17'", params["where"])
+        self.assertNotIn("'030'", params["where"])
+        for invalid in [
+            [ids, {"count": 2}],
+            [ids, {"count": 1}, {"features": []}],
+            [*responses[:3], {"objectIds": [56]}],
+            [*responses[:4], {"editingInfo": {"lastEditDate": 3}}],
+        ]:
+            with (
+                patch.object(source.arcgis, "request", side_effect=invalid),
+                self.assertRaises(ImportValidationError),
+            ):
+                list(source.tickets(FIRST, LAST, True, 2))
+
+
+class BaltimoreImport(TestCase):
+    def setUp(self):
+        call_command("install_ticket_agencies", verbosity=0)
+        self.rows = [ticket(n, FIRST + timedelta(days=n)) for n in range(365)]
+        self.rows.extend(
+            [ticket(500, None), ticket(600, LAST - timedelta(days=1), "200 UNKNOWN ST")]
+        )
+        self.start_patch("revision", return_value=1)
+        self.start_patch("coverage", return_value=(FIRST, LAST))
+        self.start_patch("roads", return_value=[road()])
+        self.download = self.start_patch("tickets", side_effect=self.fetch)
+
+    def start_patch(self, name, **kwargs):
+        p = patch.object(source, name, **kwargs)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def fetch(self, first, last, undated, version):
+        for feature in self.rows:
+            _, day, _ = archive.identify(feature)
+            if (day is None and undated) or (day and first <= day <= last):
+                yield feature
+
+    def test_checkpoint_restart_atomic_publication_and_nightly_corrections(self):
+        lease = uuid.uuid4()
+        City.objects.filter(pk=BALTIMORE).update(lease=lease, admin_requested_at=timezone.now())
+        result = synchronize(BALTIMORE, claim=str(lease), full=True)
+        self.assertTrue(result["pending"])
+        city = City.objects.get(pk=BALTIMORE)
+        self.assertIsNone(city.lease)
+        self.assertIsNotNone(city.admin_requested_at)
+        self.assertIsNone(city.coverage_start)
+        self.assertEqual(PublicViolation.objects.count(), 90)
+        with patch.object(source, "tickets", side_effect=ImportValidationError("Incomplete")):
+            with self.assertRaises(ImportValidationError):
+                synchronize(BALTIMORE, full=True)
+        self.assertEqual(City.objects.get(pk=BALTIMORE).archive_state, city.archive_state)
+        summary = synchronize(BALTIMORE, full=True)
+        self.assertEqual(self.download.call_args_list[1].args[0], FIRST + timedelta(days=90))
+        self.assertEqual(summary["history"]["published"], 367)
+        self.assertEqual(summary["history"]["window_unmapped"], 1)
+        self.assertEqual(summary["tickets"], 364)
+        self.assertTrue(summary["ticket_only"])
+        self.assertNotIn(BALTIMORE, garage_checkers())
+        city.refresh_from_db()
+        self.assertIsNone(city.admin_requested_at)
+        self.assertEqual(
+            (city.coverage_start, city.coverage_end), (FIRST, LAST - timedelta(days=1))
+        )
+        self.assertEqual(Block.objects.get().tickets, 364)
+        self.rows.remove(ticket(363, LAST - timedelta(days=1)))
+        self.rows[362] = ticket(362, LAST - timedelta(days=2), code="27")
+        updated = synchronize(BALTIMORE)
+        self.assertEqual(updated["tickets"], 363)
+        self.assertEqual(updated["categories"]["Street cleaning"], 1)
+        self.assertFalse(PublicViolation.objects.get(ticket_number="363").in_feed)
+        self.assertEqual(self.download.call_args.args[0], LAST - timedelta(days=34))
+        self.assertEqual(PublicViolation.objects.count(), 367)
+        self.assertEqual(synchronize(BALTIMORE, full=True)["tickets"], 363)
+
+    def test_duplicate_does_not_replace_active_map(self):
+        synchronize(BALTIMORE)
+        before = City.objects.get(pk=BALTIMORE)
+        self.rows.append(self.rows[-1])
+        with self.assertRaisesRegex(ImportValidationError, "Duplicate"):
+            synchronize(BALTIMORE)
+        after = City.objects.get(pk=BALTIMORE)
+        self.assertEqual(after.revision, before.revision)
+        self.assertEqual(after.archive_state, before.archive_state)
+
+    def test_missing_week_does_not_publish_partial_coverage(self):
+        self.rows = self.rows[:170] + self.rows[190:]
+        with self.assertRaisesRegex(ImportValidationError, "Missing Baltimore parking week"):
+            synchronize(BALTIMORE)
+        self.assertIsNone(City.objects.get(pk=BALTIMORE).coverage_start)
+        self.assertFalse(Block.objects.exists())
+
+    def test_reject_stale_release_before_download(self):
+        City.objects.filter(pk=BALTIMORE).update(archive_state={"version": 2})
+        with self.assertRaisesRegex(ImportValidationError, "Stale Baltimore"):
+            synchronize(BALTIMORE, full=True)
+        self.download.assert_not_called()

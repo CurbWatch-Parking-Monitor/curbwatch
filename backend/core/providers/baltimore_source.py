@@ -1,0 +1,72 @@
+"""Baltimore Finance archive. Never request vehicle, owner or payment fields."""
+
+import json
+from datetime import timedelta
+
+from ..import_errors import ImportValidationError
+from . import baltimore
+from . import dc_source as arcgis
+
+FINANCE = baltimore.URL.removesuffix("/query")
+PARKING = f"(isDeleted=0 OR isDeleted IS NULL) AND ViolCode IN ({baltimore.FILTER})"
+FIELDS = "Citation,ViolDate,Address,ViolCode,Description,ViolFine"
+ROADS = (
+    "https://baltegis.baltimorecity.gov/mapping/rest/services/"
+    "Address_Points/Street_Centerline_Native/FeatureServer/0"
+)
+
+
+def revision():
+    version = arcgis.request(FINANCE)["editingInfo"]["lastEditDate"]
+    if type(version) is not int or version <= 0:
+        raise ImportValidationError("Invalid Baltimore release")
+    return version
+
+
+def coverage():
+    stats = [
+        dict(statisticType=kind, onStatisticField="ViolDate", outStatisticFieldName=alias)
+        for kind, alias in (("min", "firstday"), ("max", "lastday"))
+    ]
+    result = arcgis.request(
+        baltimore.URL, where=PARKING, outStatistics=json.dumps(stats), returnGeometry="false"
+    )
+    (record,) = result["features"]
+    start, end = (
+        baltimore.issue_time(record["attributes"][k]).date() for k in ("firstday", "lastday")
+    )
+    if (end - start).days < 364:
+        raise ImportValidationError("Incomplete Baltimore history")
+    return start, end
+
+
+def tickets(first, last, undated, version):
+    # The layer compares the raw wall clock against SQL date literals.
+    period = f"ViolDate >= DATE '{first}' AND ViolDate < DATE '{last + timedelta(days=1)}'"
+    if undated:
+        period = f"({period} OR ViolDate IS NULL)"
+    where = f"{PARKING} AND {period}"
+    ids = arcgis.membership(FINANCE, where)
+    count = arcgis.request(baltimore.URL, where=where, returnCountOnly="true")["count"]
+    if count != len(ids):
+        raise ImportValidationError("Incomplete Baltimore parking inventory")
+    for feature in arcgis.records(FINANCE, FIELDS, ids=ids, where=where, oid="ESRI_OID"):
+        # The object ID is a paging cursor, not a durable identifier.
+        row = feature["attributes"]
+        yield {"attributes": {k: row[k] for k in FIELDS.split(",")}}
+    if revision() != version:
+        raise ImportValidationError("Baltimore changed during download")
+
+
+def roads():
+    where = "feat_status='A' AND (toaddl>0 OR toaddr>0)"
+    ids = arcgis.membership(ROADS, where)
+    if len(ids) != arcgis.request(ROADS + "/query", where=where, returnCountOnly="true")["count"]:
+        raise ImportValidationError("Incomplete Baltimore street inventory")
+    return arcgis.records(
+        ROADS,
+        "dirpre,feanme,featype,dirsuf,block_num",
+        ids=ids,
+        where=where,
+        geometry=True,
+    )

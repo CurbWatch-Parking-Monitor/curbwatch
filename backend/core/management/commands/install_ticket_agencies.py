@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core.models import City
-from core.providers.ticket_agencies import PASSPORT, TICKET_ONLY
+from core.providers.ticket_agencies import BALTIMORE_MONITORING, PASSPORT, TICKET_ONLY
 
 
 class Command(BaseCommand):
@@ -21,13 +21,11 @@ class Command(BaseCommand):
                     generated_at=timezone.now(),
                     revision="",
                     snapshot=b"",
-                    summary={
-                        "ticket_only": True,
-                        "provider": "Passport" if agency else "Baltimore City Open Data",
-                        "portal": agency.origin + "/"
+                    summary=(
+                        {"ticket_only": True, "provider": "Passport", "portal": agency.origin + "/"}
                         if agency
-                        else "https://pay.baltimorecity.gov/parkingfines/",
-                    },
+                        else BALTIMORE_MONITORING.copy()
+                    ),
                 ),
             )
             if created and options["verbosity"]:

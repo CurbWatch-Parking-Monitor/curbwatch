@@ -1,4 +1,4 @@
-"""Allowlisted issuers with recurring checks and no street map."""
+"""Issuers requiring separate consent for each registration, independent of map coverage."""
 
 from dataclasses import dataclass
 
@@ -29,6 +29,13 @@ PASSPORT = {
     "us-md-laurel": PassportAgency("Laurel", "laurelmd", "LAUREL"),
 }
 BALTIMORE = "us-md-baltimore-city"
+# The legacy ticket_only field selects the opt-in monitoring flow on web and iOS.
+# Keep it independent of map coverage when Baltimore publishes its first map.
+BALTIMORE_MONITORING = {
+    "ticket_only": True,
+    "provider": "Baltimore City Open Data",
+    "portal": "https://pay.baltimorecity.gov/parkingfines/",
+}
 TICKET_ONLY = {code: agency.name for code, agency in PASSPORT.items()} | {
     BALTIMORE: "Baltimore City"
 }

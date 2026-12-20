@@ -41,11 +41,12 @@ def ticket(number, day, address="100 N EXAMPLE ST", code="018"):
     }
 
 
-def road(direction="N", block="100"):
+def road(direction="N", block="100", **overrides):
     return dict(
         attributes=dict(
             dirpre=direction, feanme="EXAMPLE", featype="ST", dirsuf=None, block_num=block
-        ),
+        )
+        | overrides,
         geometry={"paths": [[[-76.61, 39.29], [-76.61, 39.30]]]},
     )
 
@@ -69,6 +70,56 @@ class BaltimoreSource(SimpleTestCase):
         for code in ["030", "32", "060", "69", "unknown"]:
             with self.assertRaises(ImportValidationError):
                 archive.identify(ticket(1, LAST, code=code))
+
+    def test_street_abbreviations_and_omitted_type(self):
+        streets = archive.StreetIndex(
+            [
+                road(None, "3200", feanme="SAINT PAUL"),
+                road(None, "3200", feanme="SAINT PAUL", featype="PL"),
+                road("W", "1", feanme="MOUNT ROYAL", featype="AVE"),
+                road(None, "500", feanme="PARK HEIGHTS", featype="AVE"),
+                road("S", "800", feanme="BROADWAY", featype=None),
+                road(None, "1700", feanme="THAMES"),
+            ]
+        )
+        for location, expected in [
+            ("3200 St. Paul St.", "3200 SAINT PAUL ST"),
+            ("3200 ST PAUL PLACE", "3200 SAINT PAUL PL"),
+            ("UB W MT ROYAL AV", "0 W MOUNT ROYAL AVE"),
+            ("UNIT BLOCK OF W. MT. ROYAL AVENUE", "0 W MOUNT ROYAL AVE"),
+            ("500 PARK HGTS AVE", "500 PARK HEIGHTS AVE"),
+            ("800 S BROADWAY ST", "800 S BROADWAY"),
+            ("O/S 1700 THAMES", "1700 THAMES ST"),
+        ]:
+            self.assertEqual(streets.resolve(location), expected)
+        for location in (
+            "3200 ST PAUL",
+            "3200 ST PAUL AV",
+            "1700 THAMES LOT",
+            "UB GARAGE",
+            "UB E MT ROYAL AV",
+            "THAMES ST",
+            "1700 THEMES ST",
+            None,
+        ):
+            self.assertIsNone(streets.resolve(location))
+
+    def test_spanning_centerlines_use_one_segment_and_preserve_direction(self):
+        roads = [
+            road(None, "900", feanme="ALICEANNA", fraddl=900, toaddl=1098),
+            road("N", "1500", feanme="CHARLES", fraddr=1699, toaddr=1501),
+            road("S", "1600", feanme="CHARLES"),
+            road("N", "1200", fraddl=1255, toaddl=4399, fraddr=0, toaddr=1399),
+        ]
+        streets = archive.StreetIndex(roads)
+        self.assertEqual(len(streets.blocks), 4)
+        self.assertEqual(streets.resolve("1000 ALICEANNA ST"), "900 ALICEANNA ST")
+        self.assertEqual(streets.resolve("1600 N CHARLES ST"), "1500 N CHARLES ST")
+        self.assertEqual(streets.resolve("1600 S CHARLES ST"), "1600 S CHARLES ST")
+        for location in ("1600 CHARLES ST", "1600 CHARLES", "1300 EXAMPLE ST", "1100 ALICEANNA ST"):
+            self.assertIsNone(streets.resolve(location))
+        streets = archive.StreetIndex(roads + [road(None, "1000", feanme="ALICEANNA")])
+        self.assertEqual(streets.resolve("1000 ALICEANNA ST"), "1000 ALICEANNA ST")
 
     def test_empty_historical_quarter_requires_independent_confirmation(self):
         empty = {"objectIds": []}
@@ -196,6 +247,25 @@ class BaltimoreImport(TestCase):
         self.assertEqual(self.download.call_args.args[0], LAST - timedelta(days=29))
         self.assertEqual(PublicViolation.objects.count(), 367)
         self.assertEqual(synchronize(BALTIMORE, full=True)["tickets"], 363)
+
+    def test_matching_upgrade_rebuilds_saved_window_once_without_redownloading(self):
+        self.rows[1]["attributes"]["Address"] = "100 N EXAMPLE STREET"
+        with (
+            patch("core.public_imports.BALTIMORE_NETWORK", ""),
+            patch.object(archive, "STREET_TYPES", {}),
+        ):
+            self.assertEqual(synchronize(BALTIMORE)["tickets"], 363)
+        archive.address.cache_clear()
+        self.download.reset_mock()
+        result = synchronize(BALTIMORE)
+        self.assertEqual(result["tickets"], 364)
+        self.assertEqual(result["history"]["published"], 367)
+        self.assertEqual(result["history"]["window_unmapped"], 1)
+        self.assertEqual(Block.objects.get(city_id=BALTIMORE).tickets, 364)
+        with patch.object(source, "roads") as roads:
+            self.assertEqual(synchronize(BALTIMORE)["tickets"], 364)
+            roads.assert_not_called()
+        self.download.assert_not_called()
 
     def test_baltimore_status_and_late_arrival_outside_window(self):
         synchronize(BALTIMORE)

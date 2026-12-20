@@ -57,20 +57,74 @@ def normalize(value):
     return " ".join(value.upper().replace(".", "").split())
 
 
+# Finance abbreviates names as well as street types. Keep the city's original
+# centerline labels for display and use these equivalents only during lookup.
+STREET_TYPES = {
+    "AL": "ALY",
+    "ALLEY": "ALY",
+    "AV": "AVE",
+    "AVENUE": "AVE",
+    "BL": "BLVD",
+    "BOULEVARD": "BLVD",
+    "CIRCLE": "CIR",
+    "COURT": "CT",
+    "DRIVE": "DR",
+    "HIGHWAY": "HWY",
+    "LANE": "LN",
+    "PARKWAY": "PKWY",
+    "PLACE": "PL",
+    "ROAD": "RD",
+    "SQUARE": "SQ",
+    "STREET": "ST",
+    "TERR": "TER",
+    "TERRACE": "TER",
+}
+NAME_PARTS = {"ST": "SAINT", "MT": "MOUNT", "HGTS": "HEIGHTS", "HTS": "HEIGHTS"}
+
+
+def street_label(text):
+    parts = text.split()
+    if not parts:
+        return ""
+    if parts[-2:] == ["BROADWAY", "ST"] or parts[-2:] == ["BROADWAY", "STREET"]:
+        # The city labels both directions of Broadway without a street type.
+        parts.pop()
+    head = [NAME_PARTS.get(w, w) for w in parts[:-1]]
+    return " ".join([*head, STREET_TYPES.get(parts[-1], parts[-1])])
+
+
 @lru_cache(maxsize=65536)
 def address(value):
     match = re.fullmatch(
-        r"(?:(?:N|S|E|W|O)/S )?(U/B|[0-9]{1,5}) (?:BLK (?:OF )?)?(.+)", normalize(value or "")
+        r"(?:[NSEWO]/S )?(U/?B|UNIT|[0-9]{1,5}) (?:(?:BLK|BLOCK) (?:OF )?)?(.+)",
+        normalize(value or ""),
     )
-    if not match or match[2].startswith(("LOT ", "GARAGE ")):
+    if not match or {"LOT", "GARAGE"} & set(match[2].split()):
         return None
-    return match[2], 0 if match[1] == "U/B" else int(match[1]) // 100 * 100
+    number = int(match[1]) // 100 * 100 if match[1].isdigit() else 0
+    return street_label(match[2]), number
+
+
+def covered_blocks(row, number):
+    # A centerline can span several hundreds (e.g. 900–1099 Aliceanna).
+    # Check each side independently. Zero often means no addresses on that side.
+    numbers = {number}
+    for side in ("l", "r"):
+        first, last = row.get("fradd" + side), row.get("toadd" + side)
+        if not first or not last:
+            continue
+        low, high = sorted((first, last))
+        # Reject implausible spans such as 1255–4399 on one short segment.
+        if 0 < low <= high <= 99999 and high - low <= 500 and low // 100 * 100 <= number <= high:
+            numbers.update(range(low // 100 * 100, high + 1, 100))
+    return numbers
 
 
 class StreetIndex:
     def __init__(self, roads):
         self.blocks = {}
         self.lookup = defaultdict(set)
+        self.without_type = defaultdict(set)
         for feature in roads:
             row = feature["attributes"]
             raw = row["block_num"] or ""
@@ -87,16 +141,34 @@ class StreetIndex:
                 if len(path) < 2 or any(not (-77 < x < -76 and 39 < y < 40) for x, y in path):
                     raise ImportValidationError("Invalid Baltimore centerline")
                 block["lines"].append([round(v, 6) for point in path for v in point])
-            # Finance often omits the direction. Never pick a side when both exist.
-            for label in (base, name):
-                self.lookup[label, number].add(key)
+            numbers = covered_blocks(row, number)
+            for label in {street_label(base), street_label(name)}:
+                for hundred in numbers:
+                    self.lookup[label, hundred].add(key)
+            if row["featype"] and not row["dirsuf"]:
+                for prefix in {row["dirpre"], None}:
+                    short = normalize(f"{prefix or ''} {row['feanme']}")
+                    for hundred in numbers:
+                        self.without_type[street_label(short), hundred].add(key)
         if not self.blocks:
             raise ImportValidationError("Empty Baltimore street network")
 
     def resolve(self, location):
-        matches = self.lookup.get(address(location))
-        if matches and len(matches) == 1:
+        parsed = address(location)
+        if not parsed:
+            return None
+        matches = self.lookup.get(parsed) or self.without_type.get(parsed)
+        if not matches:
+            return None
+        if len(matches) == 1:
             return next(iter(matches))
+        # Ranges may overlap a neighboring segment on the same street. Prefer
+        # the named hundred there, but never choose between different streets.
+        names = {self.blocks[key][0] for key in matches}
+        if len(names) == 1:
+            exact = f"{parsed[1]} {next(iter(names))}"
+            if exact in matches:
+                return exact
         return None
 
 

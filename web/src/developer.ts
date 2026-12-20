@@ -1,5 +1,5 @@
 import { Component, ChangeDetectionStrategy, inject } from "@angular/core";
-import { DatePipe } from "@angular/common";
+import { DatePipe, NgTemplateOutlet } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { Store, message } from "./store";
 import { appRoute } from "./routes";
@@ -63,7 +63,7 @@ type Access = {
 
 @Component({
   selector: "cw-developer",
-  imports: [FormsModule, DatePipe],
+  imports: [FormsModule, DatePipe, NgTemplateOutlet],
   templateUrl: "./developer.html",
   changeDetection: ChangeDetectionStrategy.Default,
   styles: [
@@ -145,9 +145,9 @@ export class Developer {
   selected: string[] = ["activity:read"];
   plates: Plate[] = [];
   events: string[] = [];
-  hookCars: string[] = [];
+  hookPlates: Plate[] = [];
   grant: string[] = [];
-  grantCars: string[] = [];
+  grantPlates: Plate[] = [];
   labels: Record<string, string> = {
     "activity:read": "Parking activity",
     "vehicles:read": "List vehicles",
@@ -168,6 +168,15 @@ export class Developer {
   get selectedVehicles() {
     return this.plates.flatMap((plate) => plate.selected);
   }
+  get hookCars() {
+    return this.hookPlates.flatMap((plate) => plate.selected);
+  }
+  get grantCars() {
+    return this.grantPlates.flatMap((plate) => plate.selected);
+  }
+  get grantNeedsVehicles() {
+    return this.grant.some((scope) => scope !== "activity:read");
+  }
   get keyCars() {
     return (
       this.data?.vehicles.filter((v) =>
@@ -185,21 +194,42 @@ export class Developer {
     );
   }
   vehicleNames(ids: string[]) {
-    return this.keyCars
-      .filter((car) => ids.includes(car.id))
-      .map((car) => `${car.state} ${car.plate} · ${car.city_id}`)
+    return groupPlates(this.keyCars.filter((car) => ids.includes(car.id)))
+      .map((plate) => plate.label)
       .join(", ");
+  }
+  setAccess(data: Access, subscribed = false) {
+    const sameKey = !!this.data?.key && data.key?.id === this.data.key.id;
+    this.data = data;
+    this.editing = !data.key;
+    // Keep the two drafts independent and within the key's city grants.
+    const allowed = this.keyCars;
+    this.hookPlates = groupPlates(
+      allowed,
+      sameKey && !subscribed ? this.hookCars : undefined,
+    );
+    this.grantPlates = groupPlates(
+      allowed,
+      sameKey ? this.grantCars : undefined,
+    );
+    if (!sameKey) {
+      this.grant = (data.key?.scopes || []).filter((s) => s !== "checks:run");
+    }
+    if (!sameKey || subscribed) {
+      this.destination = "";
+      this.events = [];
+    }
   }
   async refresh() {
     await this.run(async () => {
-      this.data = await this.store.private<Access>(this.path);
-      if (!this.data.key) {
+      const data = await this.store.private<Access>(this.path);
+      if (!data.key) {
         this.plates = groupPlates(
-          this.data.vehicles,
+          data.vehicles,
           this.editing ? this.selectedVehicles : undefined,
         );
       }
-      this.editing = !this.data.key;
+      this.setAccess(data);
       if (this.nonce) await this.consent();
     });
   }
@@ -208,10 +238,7 @@ export class Developer {
       this.path + "?consent=" + this.nonce,
     );
     if (this.data) this.data.consent = consent;
-    this.grant = (consent?.scopes || []).filter(
-      (s) => s !== "checks:run" && this.data?.key?.scopes.includes(s),
-    );
-    this.grantCars = [];
+    this.grant = this.grant.filter((s) => consent?.scopes.includes(s));
   }
   async run(fn: () => Promise<void>) {
     if (this.busy) return;
@@ -270,11 +297,7 @@ export class Developer {
         location.replace(result.redirect);
         return;
       }
-      this.data = result;
-      this.editing = !result.key;
-      this.destination = "";
-      this.events = [];
-      this.hookCars = [];
+      this.setAccess(result, action === "subscribe");
       if (action === "revoke") {
         this.selected = ["activity:read"];
         this.plates = groupPlates(result.vehicles);

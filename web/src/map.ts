@@ -600,6 +600,14 @@ export class StreetMap {
               (p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height,
             )
         : [];
+      // All cities remain selectable in the picker. Keep nearby Maryland
+      // labels from covering one another or DC at regional zooms.
+      this.cityPins = this.cityPins.filter((pin, i, pins) =>
+        !pin.code.startsWith("us-md-") || pin.code === MONTGOMERY ||
+        !pins.slice(0, i).some((p) =>
+          Math.abs(p.x - pin.x) < 190 && Math.abs(p.y - pin.y) < 54,
+        ),
+      );
       this.sign = wide ? undefined : project(this.active?.center);
       this.pin = wide ? undefined : car;
       this.dot = wide ? undefined : project(this.gps);
@@ -684,6 +692,11 @@ export class StreetMap {
         : this.classic
           ? 0.78
           : 0.7;
+    if (local.streetsOnly) {
+      g.beginPath();
+      for (const b of visible) b.lines.forEach(path);
+      stroke("#92969c", activityWidth(this.zoom, this.vectorReady));
+    }
     groups.forEach((blocks, i) => {
       g.beginPath();
       for (const b of blocks) b.lines.forEach(path);
@@ -698,6 +711,7 @@ export class StreetMap {
         isTicket = this.ticket.includes(b);
       const a = this.city.rate(b, win.day, win.start, win.count);
       const color =
+        this.city.streetsOnly ? "#858990" :
         isTicket || (b.weekdays && b.tickets)
           ? "#2e6bff"
           : a

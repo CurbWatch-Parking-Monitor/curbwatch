@@ -4,6 +4,7 @@ from functools import partial
 
 from . import (
     baltimore,
+    baltimore_archive,
     buffalo,
     buffalo_portal,
     dc_portal,
@@ -25,6 +26,7 @@ STREET_MAPS = {
     "us-co-colorado-springs": "colorado-springs.json.gz",
 }
 IMPORTERS = {
+    BALTIMORE: baltimore_archive,
     denver.CODE: denver,
     montgomery.CODE: montgomery,
     buffalo.CODE: buffalo,

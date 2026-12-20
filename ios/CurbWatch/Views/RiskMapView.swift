@@ -257,6 +257,10 @@ struct RiskMapView: UIViewRepresentable {
                     highlights.append(Highlight(lines, color: tint, width: width, dashed: dashed))
                 }
             }
+            // Downloaded street-only neighborhoods may lie outside the bundled index.
+            if close && city.streetsOnly {
+                draw(Array(city.blocks.indices), width: 3, color: UIColor.systemGray.withAlphaComponent(0.7))
+            }
             if let street = view.street { draw(street.blockIDs, width: 7, source: view.preview?.map) }
             if let block {
                 draw([block.id], width: 15, color: .white)
@@ -266,7 +270,7 @@ struct RiskMapView: UIViewRepresentable {
             }
             if let ticket = view.ticket, let source = model.locationMap {
                 draw(ticket.highlightedBlockIDs, width: 13, color: .white, source: source)
-                draw(ticket.highlightedBlockIDs, width: 7, color: UIColor(Color.accentColor), source: source)
+                draw(ticket.highlightedBlockIDs, width: 7, color: source.streetsOnly ? .systemGray : UIColor(Color.accentColor), source: source)
             }
             map.addOverlays(highlights.map(\.shape), level: .aboveLabels)
         }

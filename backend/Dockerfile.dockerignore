@@ -34,3 +34,4 @@ landing/**
 !backend/core/templates/**/*.html
 !backend/templates/admin/*.html
 !backend/core/static/admin/curbwatch/*
+!backend/seeds/us-md-*.json.gz

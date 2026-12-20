@@ -10,6 +10,8 @@ from datetime import date, datetime, timedelta
 from .import_errors import ImportValidationError
 from .models import PublicViolation
 from .providers import (
+    baltimore_archive,
+    baltimore_source,
     buffalo,
     buffalo_source,
     dc_source,
@@ -605,4 +607,50 @@ def buffalo_download(city=None, full=False):
         ),
         [(first, end)],
         end,
+    )
+
+
+def baltimore_download(city, full):
+    """Checkpoint whole local dates. Re-read late postings on every nightly release."""
+    state = city.archive_state.copy()
+    version = baltimore_source.revision()
+    if version < state.get("version", 0):
+        raise ImportValidationError("Stale Baltimore release")
+    if state.get("pending") and version == state["version"]:
+        through = date.fromisoformat(state["through"])
+    else:
+        origin, through = baltimore_source.coverage()
+        if state.get("through") and through < date.fromisoformat(state["through"]):
+            raise ImportValidationError("Baltimore coverage moved backwards")
+        if not state.get("pending"):
+            first = origin
+            if state.get("published") and not full:
+                first = min(through, date.fromisoformat(state["through"])) - 34 * DAY
+            elif state.get("stats"):
+                # Include the old edge even when the source no longer lists those tickets.
+                months = [date.fromisoformat(m) for m in state["stats"] if m != "undated"]
+                if months:
+                    first = min(origin, min(months))
+            state["next_date"] = str(first)
+    first = date.fromisoformat(state["next_date"])
+    last = min(first + 89 * DAY, through)
+    pending = last < through
+    state.update(version=version, through=str(through), pending=pending)
+    streets = None
+    if pending:
+        state["next_date"] = str(last + DAY)
+    else:
+        state.pop("next_date")
+        state.pop("full", None)
+        roads = list(baltimore_source.roads())
+        state["network"] = fingerprint(roads)
+        streets = baltimore_archive.StreetIndex(roads)
+    return Download(
+        baltimore_source.tickets(first, last, not pending, version),
+        streets,
+        state,
+        [(first, last)],
+        end=through - DAY if not pending else None,
+        undated=not pending,
+        pending=pending,
     )

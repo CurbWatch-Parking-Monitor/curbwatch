@@ -50,10 +50,31 @@ I compared the archived records to the [urban district boundaries](https://data.
 **Wheaton is the best next pilot** given its volume and match rate. Friendship Heights has fewer blocks. Silver Spring would need a closer look at 10,111 unmatched addresses and 4,754 outside the published address ranges. Its match rate falls below the 70% minimum used by the Bethesda importer. North Bethesda is absent from this set of district polygons. None of these additional areas are enabled on the street map. All their tickets in the county feed are already in the archive.
 
 1. Ask [the county data team](https://www3.montgomerycountymd.gov/311/SolutionView.aspx?AspxAutoDetectCookieSupport=1&SolutionId=1-217B2Q) for local 24-hour timestamps or explicit AM/PM values, the division code list, and a way to distinguish facilities from streets. Request a more frequent release for recent activity. No request has been sent.
-2. Before expanding, verify district codes and use separate per-district coverage checks. Keep the map and vehicle checks independently configurable in the [provider registry](../backend/core/providers/__init__.py).
-3. Expand across Maryland by issuing agency. I found no statewide street-level citation feed in the [state catalog](https://opendata.maryland.gov/). [Maryland Courts](https://www.mdcourts.gov/dashboard/about) counts parking and red-light trial requests. [Baltimore City](https://www.arcgis.com/home/item.html?id=d2a2330d6a374ad39a24a0d7f7b58f19) has a separate dataset that needs parking-code filtering, as described in the [earlier review](city-data-research.md#baltimore-md--strongest-monitoring-candidate). [Prince George’s County](https://www.princegeorgescountymd.gov/departments-offices/revenue-authority/parking-violations/payment-information) has its own payment service. A Maryland registration alone does not identify the issuer.
+2. Before expanding, verify district codes and use separate per-district coverage checks. Keep public imports independent of consent for vehicle checks.
+3. Evaluate public data by issuing agency. A Maryland registration alone does not identify the issuer.
+
+## Public citation archives
+
+Reviewed December 17, 2026. The [state catalog](https://opendata.maryland.gov/) and ArcGIS search did not turn up a statewide parking citation export. [Maryland Courts](https://www.mdcourts.gov/dashboard/about) counts requests for trial in its parking and red-light figures. Those reports cannot establish how many parking citations were issued on a block.
+
+| Issuer | Public data reviewed | Import result |
+| --- | --- | --- |
+| Baltimore City | [Finance citations](https://services1.arcgis.com/UWYHeuuJISiGmgXx/arcgis/rest/services/Finance_Parking_Fines/FeatureServer/0) and [street centerlines](https://baltegis.baltimorecity.gov/mapping/rest/services/Address_Points/Street_Centerline_Native/FeatureServer/0) | Full archive and nightly refresh. See [import details](../backend/README.md#baltimore-city-public-archive). |
+| Prince George’s County | [Revenue Authority](https://www.princegeorgescountymd.gov/departments-offices/revenue-authority/parking-violations) and [open data](https://data.princegeorgescountymd.gov/) | Individual tickets and payments. No bulk citation export found. |
+| Howard County | [Finance](https://www.howardcountymd.gov/finance/citations-tickets-red-light-school-bus-and-speeding) and [open data](https://opendata.howardcountymd.gov/) | Individual tickets and payments. No bulk citation export found. |
+| Frederick | [City FAQs](https://cityoffrederickmd.gov/1873/Parking-FAQs) and [state code enforcement data](https://opendata.maryland.gov/dataset/City-of-Frederick-Code-Enforcement-Violations/fqwk-5r78) | The discontinued 2014 code enforcement file does not establish a parking citation archive. |
+| Annapolis | [Parking citations](https://annapolis.gov/2043/Parking-Citations) | Individual payment and dispute instructions. No bulk export found. |
+| Greenbelt | [Parking enforcement](https://www.greenbeltmd.gov/490/Parking-Enforcement) | Enforcement information. No bulk export found. |
+| Hyattsville | [Police report](https://www.hyattsville.org/DocumentCenter/View/9442/2024-HPD-Annual-Report#page=18) and [parking fines](https://www.hyattsville.org/899/Parking-Fines-Paying-Citations-Towed-Veh) | Annual aggregate counts and individual payments. No citation rows found. |
+| Laurel | [Parking enforcement](https://www.laurelmd.gov/447/Parking-Enforcement) | Enforcement information and ticket services. No bulk export found. |
+
+For the seven remaining issuers, the next source to request from each agency is a recurring public export. Suggested request wording follows.
+
+> Please provide an existing machine-readable export of parking citations issued by your agency, including historical records and any ongoing public download or API. Please include a stable citation identifier, local issue date and time with time zone, street block or intersection, parking violation code and description, and fine amount if available. Please exclude vehicle registrations, VINs, names, contact details, payment information and free-text notes. If the file includes moving or camera violations, please include a code dictionary so we can exclude them. How often is the file refreshed, and how are corrections or withdrawals represented?
 
 ## Monitoring by issuer
+
+The seven Passport issuers below have street maps from the [2026 Census TIGER/Line files](https://www2.census.gov/geo/tiger/TIGER2026/). No public archive of individual parking citations was verified for these issuers. Their streets appear in gray, with no activity estimate. Private checks never supply public map data. Full imports and block recomputation skip these issuers.
 
 The [Maryland directory](maryland-coverage.csv) covers the 23 counties and 157 incorporated municipalities listed by the [Maryland Manual](https://www.msa.maryland.gov/msa/mdmanual/01glance/html/munic.html). Baltimore City is counted once. Towns spanning county lines have one row each. Bethesda uses Montgomery County. Frederick and Baltimore city records are separate from their namesake counties. County monitoring does not imply coverage of independently issued municipal tickets.
 
@@ -62,13 +83,13 @@ The directory records the source review, separate from the deployment’s enable
 | Issuer | Public portal | Monitoring status |
 | --- | --- | --- |
 | Montgomery County | [eTIMS](https://wmq.etimspayments.com/pbw/include/montgomery/input.jsp) | Hourly by default. The map covers downtown Bethesda. |
-| Baltimore City | [Finance](https://pay.baltimorecity.gov/parkingfines/) | Hourly by default against published parking records. No street map. |
-| Prince George’s County | [Passport](https://princegeorgescountymd.rmcpay.com/) | Off. Captured empty search, operator 1420. |
-| City of Frederick | [Passport](https://frederickmd.rmcpay.com/) | Off. Captured empty search, operator 1363. |
-| Annapolis | [Passport](https://annapolisparking.rmcpay.com/) | Off. Verify issuer and ticket type. |
-| Howard County | [Passport](https://howardcountymd.rmcpay.com/) | Off. Verify tenant settings. |
-| Greenbelt | [Passport](https://greenbeltmd.rmcpay.com/) | Off. Verify tenant settings. |
-| Hyattsville | [Passport](https://hyattsville.rmcpay.com/) | Off. Verify tenant settings. |
-| Laurel | [Passport](https://laurelmd.rmcpay.com/) | Off. Verify tenant settings. |
+| Baltimore City | [Finance](https://pay.baltimorecity.gov/parkingfines/) | Hourly by default against published parking records. The public archive supplies a separate 52-week map. |
+| Prince George’s County | [Passport](https://princegeorgescountymd.rmcpay.com/) | Separate consent, operator 1420. |
+| City of Frederick | [Passport](https://frederickmd.rmcpay.com/) | Separate consent, operator 1363. |
+| Annapolis | [Passport](https://annapolisparking.rmcpay.com/) | Separate consent and tenant verification. |
+| Howard County | [Passport](https://howardcountymd.rmcpay.com/) | Separate consent and tenant verification. |
+| Greenbelt | [Passport](https://greenbeltmd.rmcpay.com/) | Separate consent and tenant verification. |
+| Hyattsville | [Passport](https://hyattsville.rmcpay.com/) | Separate consent and tenant verification. |
+| Laurel | [Passport](https://laurelmd.rmcpay.com/) | Separate consent and tenant verification. |
 
 [Operator instructions and validation limits](../backend/README.md#passport-rmc) apply separately to each Passport issuer. No production ticket search was run against Passport during this review.

@@ -19,6 +19,9 @@ from django.views.decorators.http import require_http_methods
 from .models import Block, City, User, Vehicle
 from .providers import CHECKERS, IMPORTERS, STREET_MAPS, denver, washington_dc
 
+# Per-registration monitoring alone supplies no municipal history to rebuild.
+MONITORING_ONLY = CHECKERS.keys() - IMPORTERS.keys() - STREET_MAPS.keys()
+
 ALL_CITY_ACTIONS = {
     "recompute": "Recompute blocks",
     "full": "Run all imports",
@@ -31,7 +34,7 @@ def run_targets(operation, codes):
     if operation == "recompute":
         return City.objects.filter(
             Exists(Block.objects.filter(city_id=OuterRef("pk"))),
-            pk__in=codes,
+            pk__in=codes - MONITORING_ONLY,
             recompute_requested_at__isnull=True,
         )
     if operation == "full":
@@ -93,6 +96,9 @@ class RunActions:
             "core.change_vehicle"
         ):
             choices["plates"] = "Check all plates" if self.model is City else "Check plate"
+        if self.model is City and obj is not None and obj.pk in MONITORING_ONLY:
+            choices.pop("full", None)
+            choices.pop("recompute", None)
         return choices
 
     def run_links(self, request, obj):
@@ -204,12 +210,7 @@ class RunActions:
                 reason = "A map recomputation is already queued or running."
         elif operation == "full":
             if city.pk not in IMPORTERS and city.pk not in STREET_MAPS:
-                reason = (
-                    "This issuer supports checks for enrolled plates only. "
-                    "There is no public archive importer for this issuer."
-                    if city.pk in CHECKERS
-                    else "This city has no automatic import source. Upload a public map on the city page."
-                )
+                reason = "This city has no automatic import source. Upload a public map on the city page."
         else:
             if city.pk not in CHECKERS:
                 reason = (

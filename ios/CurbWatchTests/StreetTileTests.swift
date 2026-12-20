@@ -103,7 +103,20 @@ import Testing
     @Test func mapsAreTestResourcesOnly() throws {
         #expect(Bundle.main.url(forResource: "syracuse-risk", withExtension: "json") == nil)
         #expect(Bundle.main.url(forResource: "streets", withExtension: "sqlite") == nil)
-        #expect(try MapFixture.index().coverage.count == 8)
+        #expect(try MapFixture.index().coverage.count == 15)
+    }
+
+    @Test func marylandStreetOnlyMapsKeepGeometryWithoutInventingActivity() throws {
+        let index = try MapFixture.index()
+        let areas = index.releases.values.filter { $0.code.hasPrefix("us-md-") && $0.header.version == 4 }
+        #expect(areas.count == 7)
+        for area in areas {
+            let name = try #require(area.files.first?.streets.first)
+            let map = try #require(try index.readMap(code: area.code, street: name))
+            let block = try #require(map.blocks.first)
+            #expect(map.streetsOnly && !block.lines.isEmpty)
+            #expect(map.activity(for: block, in: .init(weekday: 3, startHour: 14, hourCount: 1)) == nil)
+        }
     }
 
     @Test func oneNeighborhoodAndOneStreetUseSubsetsOfCityData() throws {

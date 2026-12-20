@@ -21,9 +21,22 @@ def generate(root, output):
         "us-co-colorado-springs": root / "backend/seeds/colorado-springs.json.gz",
         "us-co-boulder": root / "backend/seeds/boulder.json.gz",
         "us-ny-buffalo": root / "backend/seeds/buffalo.json.gz",
+        "us-md-annapolis": root / "backend/seeds/us-md-annapolis.json.gz",
+        "us-md-frederick": root / "backend/seeds/us-md-frederick.json.gz",
+        "us-md-greenbelt": root / "backend/seeds/us-md-greenbelt.json.gz",
+        "us-md-howard-county": root / "backend/seeds/us-md-howard-county.json.gz",
+        "us-md-hyattsville": root / "backend/seeds/us-md-hyattsville.json.gz",
+        "us-md-laurel": root / "backend/seeds/us-md-laurel.json.gz",
+        "us-md-prince-georges-county": root / "backend/seeds/us-md-prince-georges-county.json.gz",
     }.items():
         with (gzip.open if seed.suffix == ".gz" else open)(seed, "rb") as source:
             header = json.load(source)
+        if isinstance(header, list):
+            # The Maryland seeds contain only geometry. Mirror install_ticket_agencies.
+            header = dict(version=4, streets=header, categories=[], weeks=0,
+                          city=code[6:].replace("-", " ").title() + ", MD",
+                          coverageStart="2026-10-06", coverageEnd="2026-10-06",
+                          timeZone="America/New_York", attribution="Census TIGER/Line")
         if code == "us-ny-syracuse":
             (output / seed.name).write_bytes(seed.read_bytes())
         groups = defaultdict(lambda: defaultdict(list))

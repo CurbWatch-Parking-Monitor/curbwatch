@@ -52,8 +52,12 @@ final class StreetIndex: Sendable {
 
     func visible(in rect: MKMapRect) -> Coverage? {
         let point = MKMapPoint(x: rect.midX, y: rect.midY)
-        return coverage.filter { $0.bounds.intersects(rect) }.min {
+        // A county's bounding box may include another city or a gap in its streets.
+        let candidates = coverage.filter { $0.bounds.intersects(rect) }.sorted {
             $0.distance(to: point) < $1.distance(to: point)
+        }
+        return candidates.first { area in
+            releases[area.code]?.files.contains { $0.rect.intersects(rect) } == true
         }
     }
 

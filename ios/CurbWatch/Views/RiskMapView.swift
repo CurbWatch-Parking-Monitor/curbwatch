@@ -257,8 +257,8 @@ struct RiskMapView: UIViewRepresentable {
                     highlights.append(Highlight(lines, color: tint, width: width, dashed: dashed))
                 }
             }
-            // Downloaded street-only neighborhoods may lie outside the bundled index.
-            if close && city.streetsOnly {
+            // Draw the nearby fallback only when the catalog overlay covers a different city.
+            if close && city.streetsOnly && streets?.area.code != model.displayedCityCode {
                 draw(Array(city.blocks.indices), width: 3, color: UIColor.systemGray.withAlphaComponent(0.7))
             }
             if let street = view.street { draw(street.blockIDs, width: 7, source: view.preview?.map) }

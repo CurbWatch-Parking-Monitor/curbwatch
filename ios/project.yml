@@ -87,6 +87,13 @@ targets:
           - "$(SRCROOT)/../backend/seeds/denver.json.gz"
           - "$(SRCROOT)/../backend/seeds/boulder.json.gz"
           - "$(SRCROOT)/../backend/seeds/buffalo.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-annapolis.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-frederick.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-greenbelt.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-howard-county.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-hyattsville.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-laurel.json.gz"
+          - "$(SRCROOT)/../backend/seeds/us-md-prince-georges-county.json.gz"
           - "$(SRCROOT)/../backend/seeds/colorado-springs.json.gz"
         outputFiles:
           - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/map-fixtures"

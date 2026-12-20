@@ -1,3 +1,19 @@
+<ng-template #plateChoices let-items>
+  <h3>Share enrolled plates</h3>
+  @for (plate of items; track plate.label) {
+    <label class="row"
+      >{{ plate.label
+      }}<input
+        #choice
+        type="checkbox"
+        [checked]="plate.selected.length === plate.ids.length"
+        [indeterminate]="
+          plate.selected.length > 0 && plate.selected.length < plate.ids.length
+        "
+        (change)="plate.selected = choice.checked ? plate.ids : []"
+    /></label>
+  }
+</ng-template>
 @if (error) {
   <p class="error" role="alert">{{ error }}</p>
 }
@@ -77,14 +93,13 @@
             may trigger alerts.
           </p>
         }
-        @for (v of keyCars; track v.id) {
-          <label class="row"
-            >{{ v.state }} {{ v.plate }} · {{ v.city_id
-            }}<input
-              type="checkbox"
-              [checked]="grantCars.includes(v.id)"
-              (change)="toggle(grantCars, v.id)"
-          /></label>
+        @if (grantNeedsVehicles && grantPlates.length) {
+          <ng-container
+            *ngTemplateOutlet="
+              plateChoices;
+              context: { $implicit: grantPlates }
+            "
+          />
         }
         <div class="pair">
           <button
@@ -98,7 +113,11 @@
             class="primary"
             [disabled]="busy"
             (click)="
-              change('connect', { nonce, scopes: grant, vehicles: grantCars })
+              change('connect', {
+                nonce,
+                scopes: grant,
+                vehicles: grantNeedsVehicles ? grantCars : [],
+              })
             "
           >
             Allow
@@ -137,21 +156,11 @@
         </p>
       }
       @if (needsVehicles) {
-        <h3>Share enrolled plates</h3>
-        @for (plate of plates; track plate.label) {
-          <label class="row"
-            >{{ plate.label
-            }}<input
-              #choice
-              type="checkbox"
-              [checked]="plate.selected.length === plate.ids.length"
-              [indeterminate]="
-                plate.selected.length > 0 &&
-                plate.selected.length < plate.ids.length
-              "
-              (change)="plate.selected = choice.checked ? plate.ids : []"
-          /></label>
-        } @empty {
+        @if (plates.length) {
+          <ng-container
+            *ngTemplateOutlet="plateChoices; context: { $implicit: plates }"
+          />
+        } @else {
           <p>Enroll a vehicle in Ticket monitoring to share it here.</p>
         }
       }
@@ -303,15 +312,12 @@
                   (change)="toggle(events, e)"
               /></label>
             }
-            @for (v of keyCars; track v.id) {
-              <label class="row"
-                >{{ v.state }} {{ v.plate }} · {{ v.city_id
-                }}<input
-                  type="checkbox"
-                  [checked]="hookCars.includes(v.id)"
-                  (change)="toggle(hookCars, v.id)"
-              /></label>
-            }
+            <ng-container
+              *ngTemplateOutlet="
+                plateChoices;
+                context: { $implicit: hookPlates }
+              "
+            />
             <button
               class="primary"
               [disabled]="

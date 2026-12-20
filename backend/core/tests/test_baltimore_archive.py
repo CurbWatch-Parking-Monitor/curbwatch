@@ -236,6 +236,11 @@ class BaltimoreImport(TestCase):
             (city.coverage_start, city.coverage_end), (FIRST, LAST - timedelta(days=1))
         )
         self.assertEqual(Block.objects.get(city_id=BALTIMORE).tickets, 364)
+        # The unmatched address contributes to the city total but not the street.
+        self.assertEqual(
+            city.weekly_street_facts,
+            [dict(kind="meter", tickets=8, street="N EXAMPLE ST", street_tickets=7)],
+        )
         self.version.return_value = 2
         self.rows.remove(ticket(363, LAST - timedelta(days=1)))
         self.rows[362] = ticket(362, LAST - timedelta(days=2), code="27")

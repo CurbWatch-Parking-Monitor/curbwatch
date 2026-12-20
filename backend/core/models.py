@@ -24,6 +24,19 @@ class UserManager(BaseUserManager):
         return self.get(email=username.strip().lower())
 
 
+class SignupChallenge(models.Model):
+    # The pending registration contains no password, profile or plaintext address.
+    address_key = models.CharField(max_length=64, primary_key=True)
+    nonce = models.UUIDField(default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    failures = models.PositiveSmallIntegerField(default=0)
+    # Only the delivery worker has SMTP credentials. Erase the encrypted
+    # destination on handoff. A null due date means there is no pending mail.
+    recipient = models.BinaryField(default=bytes)
+    due = models.DateTimeField(null=True, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+
 class User(AbstractUser):
     username = None
     email = models.EmailField(unique=True)
@@ -141,6 +154,8 @@ class City(Refreshable):
     revision = models.CharField(max_length=64)
     snapshot = models.BinaryField()
     summary = models.JSONField()
+    # Replaced atomically alongside the public seven-day leaderboard.
+    weekly_street_facts = models.JSONField(default=list, db_default=[], editable=False)
     atlas = models.JSONField(default=dict, editable=False)
     recompute_requested_at = models.DateTimeField(null=True, editable=False)
     recompute_queued_at = models.DateTimeField(null=True, editable=False)

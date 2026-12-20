@@ -28,6 +28,37 @@ DATA = {"plate": "00-test", "state": "NY", "license_type": "COM", "confirmed": T
 
 
 @override_settings(CACHES=CACHE)
+class TourPreferencesTests(APITestCase):
+    url = API + "account-data/"
+
+    def setUp(self):
+        cache.clear()
+        self.client.force_authenticate(User.objects.create_user(**PROFILE))
+
+    def test_merge_retries_and_late_arrivals_without_overwriting_settings(self):
+        for update in [
+            {"classic": True, "tourTips": ["vehicles", "discover"]},
+            {"tourTips": ["search", "vehicles"]},
+            {"tourTips": ["search"]},
+            {"tourTips": []},
+        ]:
+            self.assertEqual(self.client.put(self.url, update, format="json").status_code, 200)
+        self.assertEqual(
+            self.client.get(self.url).json()["profile"],
+            {"classic": True, "tourTips": ["discover", "search", "vehicles"]},
+        )
+        self.client.force_authenticate(
+            User.objects.create_user(**dict(PROFILE, email="another@example.invalid"))
+        )
+        self.assertNotIn("tourTips", self.client.get(self.url).json()["profile"])
+
+    def test_only_known_tips_are_accepted(self):
+        for tips in [["unknown"], ["risk"] * 8, "all"]:
+            response = self.client.put(self.url, {"tourTips": tips}, format="json")
+            self.assertEqual(response.status_code, 400)
+
+
+@override_settings(CACHES=CACHE)
 class GarageTests(APITestCase):
     @classmethod
     def setUpTestData(cls):

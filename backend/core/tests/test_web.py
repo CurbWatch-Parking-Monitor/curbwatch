@@ -1,15 +1,18 @@
 import base64
+import re
 from datetime import timedelta
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from core.accounts import WEB_COOKIE
+from core.delivery import flush_deliveries
 from core.models import ParkingReminder, PushDevice, Session, Ticket, User, Vehicle
 from core.snapshots import prepare, publish
 from core.webpush import flush_reminders
@@ -36,8 +39,27 @@ class BrowserTests(APITestCase):
             HTTP_ORIGIN="https://testserver",
         )
 
+    @override_settings(
+        DELIVERY_PROVIDERS={"mail"}, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"
+    )
+    def test_browser_signup_checks_email_before_issuing_cookie(self):
+        response = self.write("auth/signup/code/", PROFILE)
+        self.assertEqual(response.status_code, 202)
+        self.assertNotIn(WEB_COOKIE, response.cookies)
+        self.assertFalse(User.objects.exists())
+        self.assertEqual(flush_deliveries()["sent"], 1)
+        code = re.search(r"\b[0-9]{6}\b", mail.outbox[0].body)[0]
+        invalid = self.write("auth/signup/", dict(PROFILE, code=""))
+        self.assertEqual(invalid.status_code, 400)
+        self.assertNotIn(WEB_COOKIE, invalid.cookies)
+        self.assertFalse(User.objects.exists())
+        result = self.write("auth/signup/", dict(PROFILE, code=code))
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertIn(WEB_COOKIE, result.cookies)
+        self.assertNotIn("token", result.json())
+
     def test_csrf_and_separate_sessions(self):
-        for op in ["signup", "login", "password-reset", "password-reset/confirm"]:
+        for op in ["signup/code", "signup", "login", "password-reset", "password-reset/confirm"]:
             self.assertEqual(
                 self.client.post(WEB + "auth/" + op + "/", PROFILE, format="json").status_code, 403
             )

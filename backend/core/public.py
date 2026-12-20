@@ -58,6 +58,13 @@ class RankedStreet(serializers.Serializer):
     tied_streets = serializers.IntegerField(min_value=1)
 
 
+class WeeklyStreetFact(serializers.Serializer):
+    kind = serializers.CharField()
+    tickets = serializers.IntegerField(min_value=1)
+    street = serializers.CharField()
+    street_tickets = serializers.IntegerField(min_value=1)
+
+
 class CityStreetWeek(serializers.Serializer):
     code = serializers.CharField()
     name = serializers.CharField()
@@ -65,6 +72,7 @@ class CityStreetWeek(serializers.Serializer):
     ends_on = serializers.DateField(allow_null=True)
     most = RankedStreet(many=True)
     fewest = RankedStreet(many=True)
+    facts = WeeklyStreetFact(many=True)
 
 
 class WeeklyStreets(MapAccess, APIView):

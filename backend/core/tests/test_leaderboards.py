@@ -125,8 +125,43 @@ class Leaderboards(TestCase):
         self.assertEqual(city["ends_on"], "2026-02-01")
         self.assertEqual(city["most"][0], dict(street="Example St", tickets=2, tied_streets=1))
         self.assertEqual(city["fewest"][0], dict(street="E Water St", tickets=0, tied_streets=2))
+        self.assertEqual(
+            city["facts"], [dict(kind="meter", tickets=2, street="Example St", street_tickets=2)]
+        )
+        self.assertEqual(by_city[dc.CODE]["facts"], [])
         self.assertEqual(by_city[dc.CODE]["most"], [])
         self.assertIsNone(by_city[dc.CODE]["ends_on"])
+
+    def test_weekly_facts_include_unmapped_tickets_and_follow_corrections(self):
+        # The city total includes unmapped locations. The highlighted street
+        # includes only its own matched tickets from the same seven days.
+        restricted = [
+            source(1, 0),
+            source(2, 6),
+            source(3, 7),
+            source(4, 0, location="100 E Water St"),
+            source(5, 0, location="Unknown lot"),
+        ]
+        for row in restricted:
+            row["attributes"]["description"] = "NO PARKING"
+        self.load([*restricted, source(6, 1)])
+        self.city.refresh_from_db()
+        self.assertEqual(
+            self.city.weekly_street_facts,
+            [
+                dict(kind="restricted", tickets=4, street="Example St", street_tickets=2),
+                dict(kind="meter", tickets=1, street="Example St", street_tickets=1),
+            ],
+        )
+        self.load([source(1, 0, location="100 E Water St")], [(END, END)])
+        self.city.refresh_from_db()
+        self.assertEqual(
+            self.city.weekly_street_facts,
+            [
+                dict(kind="restricted", tickets=1, street="Example St", street_tickets=1),
+                dict(kind="meter", tickets=2, street="E Water St", street_tickets=1),
+            ],
+        )
 
     @override_settings(CACHES=CACHE)
     def test_signed_in_week_limits_even_large_ties(self):
@@ -155,6 +190,20 @@ class Leaderboards(TestCase):
         self.load([source(1, 0)], [(END, END)])
         self.assertEqual(results("issuers", "day"), [(1, "badge", "C1", 1)])
 
+    def test_nyc_no_parking_excludes_cleaning_and_no_standing(self):
+        city = city_snapshot(nyc.CODE, "New York City, NY", ["71 ROAD · Queens"])
+        rows = [
+            (str(i), str(END), code, *ISSUE[3:])
+            for i, code in enumerate(["20", "20", "21", "14", "46", "40"], start=1)
+        ]
+        merge_feed(city, nyc, map(json.dumps, rows))
+        publish_leaderboards(nyc.CODE, nyc)
+        city.refresh_from_db()
+        self.assertEqual(
+            [(fact["kind"], fact["tickets"]) for fact in city.weekly_street_facts],
+            [("no_parking", 2), ("double_parking", 1), ("sweeping", 1)],
+        )
+
     def test_borough_and_quadrant_are_part_of_street_identity(self):
         city = city_snapshot(
             nyc.CODE, "New York City, NY", ["71 ROAD · Queens", "71 ROAD · Brooklyn"]
@@ -169,6 +218,11 @@ class Leaderboards(TestCase):
             results("most-ticketed", code=nyc.CODE),
             [(1, "street", "71 ROAD · Brooklyn", 1), (1, "street", "71 ROAD · Queens", 1)],
         )
+        city.refresh_from_db()
+        self.assertEqual(
+            city.weekly_street_facts,
+            [dict(kind="sweeping", tickets=2, street="71 ROAD · Brooklyn", street_tickets=1)],
+        )
         self.assertEqual(results("issuers", code=nyc.CODE), [(1, "officer", "00042", 2)])
         city = city_snapshot(dc.CODE, "Washington, DC", ["A ST NW", "A ST NE"])
         merge_feed(city, dc, map(json.dumps, [ticket(1, END), ticket(2, END)]))
@@ -178,6 +232,11 @@ class Leaderboards(TestCase):
             [(1, "street", "A ST NE", 1), (1, "street", "A ST NW", 1)],
         )
         self.assertEqual(results("issuers", code=dc.CODE), [])
+        city.refresh_from_db()
+        self.assertEqual(
+            city.weekly_street_facts,
+            [dict(kind="sweeping", tickets=2, street="A ST NE", street_tickets=1)],
+        )
 
     def test_existing_archive_resumes_one_month_per_claim_without_download(self):
         with mock_feed():

@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import logging
 import time
-from collections import Counter
 from datetime import timedelta
 from functools import lru_cache
 
@@ -18,6 +17,7 @@ from google.auth.transport.requests import Request
 from google.oauth2 import service_account
 
 from .models import Delivery, PushDevice
+from .signup_verification import flush_signup_codes
 
 log = logging.getLogger(__name__)
 MESSAGES = {
@@ -223,7 +223,7 @@ def transmit(item):
 
 
 def flush_deliveries(limit=30):
-    counts = Counter()
+    counts = flush_signup_codes(limit)
     for _ in range(limit):
         with transaction.atomic():
             item = (

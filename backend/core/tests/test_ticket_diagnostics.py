@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import timedelta
+from functools import partial
 from unittest.mock import patch
 
 import sentry_sdk
@@ -23,6 +24,7 @@ from core.tasks import refresh
 
 from .test_api import CACHE, PROFILE, fixture
 from .test_dc_portal import input_page, results
+from .test_montgomery import form as county_form
 from .test_nyc import IDENTITY, ROW
 
 
@@ -267,6 +269,37 @@ class ParserReviewTests(TestCase):
             reverse("admin:core_vehicle_changelist"), {"parser_review": diagnostics.CO_ADDED}
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_verified_empty_check_recovers_retries_and_preserves_saved_tickets(self):
+        dc_form = input_page(["Plate is not found"], state="DC").replace(
+            "</select>", '<option value="VA">Virginia</option></select>'
+        )
+        for provider, name, parser, html in (
+            (washington_dc, "Washington, DC", dc, dc_form),
+            (
+                montgomery,
+                montgomery.NAME,
+                montgomery_portal,
+                county_form("DEMO123", "Plate is not found"),
+            ),
+        ):
+            with self.subTest(city=provider.CODE):
+                vehicle = self.vehicle(provider, name, plate="DEMO123", state="VA", failures=6)
+                saved = Ticket.objects.create(
+                    vehicle=vehicle, number="123456789", details={"balance_cents": 500}
+                )
+
+                checker = partial(parser.tickets, dc.Page(html))
+
+                with patch.dict("core.tasks.CHECKERS", {provider.CODE: checker}):
+                    self.run_check(vehicle)
+                self.assertEqual(vehicle.failures, 0)
+                self.assertIsNotNone(vehicle.last_success)
+                self.assertIsNone(vehicle.lease)
+                saved.refresh_from_db()
+                self.assertEqual(saved.details, {"balance_cents": 500})
+        self.assertFalse(Notification.objects.exists())
+        self.capture.assert_not_called()
 
     def test_dc_review_requires_matching_registration_and_ticket_access(self):
         vehicle = self.vehicle(washington_dc, "Washington, DC", plate="DEMO123", state="MD")

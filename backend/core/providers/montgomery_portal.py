@@ -4,7 +4,7 @@ import re
 
 import httpx
 
-from .etims import SUBMIT, Page, clean, read_result
+from .etims import SUBMIT, Page, clean, empty_result, read_result, search_form
 from .nyc_finance import STATES as REGISTRATIONS
 from .nyc_finance import valid_plate
 from .syracuse_portal import PortalError
@@ -12,38 +12,18 @@ from .ticket_diagnostics import Stage, monitor_ticket_parse
 
 BASE = "https://wmq.etimspayments.com"
 INPUT = "/pbw/include/montgomery/input.jsp"
-ZERO = "The Plate entered has a balance of $0.00."
 STATES = REGISTRATIONS - {"AS", "GU", "MP", "PR", "VI"}
 
 
 def input_form(page):
-    return (
-        page.forms == [("inputForm", SUBMIT)]
-        and page.closed == {"inputForm"}
-        and page.fields.get("clientcode") == ["73"]
-        and page.fields.get("clientAccount") == ["7"]
-        and page.fields.get("requestType") == ["submit"]
-        and not page.captcha
-        and not page.rows
-        and not page.stack
-        and not ({"allTotalPayment", "ticketTotalPayment"} & page.fields.keys())
-    )
+    return search_form(page, "73") and not page.captcha
 
 
 def tickets(page, plate, state):
     with monitor_ticket_parse("MONTGOMERY") as counts:
         counts.returned = len(page.fields.get("ticketTotalPayment", [])) or None
         if page.errors:
-            # On the county's explicit zero-balance page the state picker
-            # resets to Maryland even after a Virginia POST. Never accept that
-            # default as evidence of identity for a positive result.
-            if (
-                page.errors == [ZERO]
-                and input_form(page)
-                and page.fields.get("plateNumber") == [plate]
-                and state in page.states
-                and page.fields.get("statePlate") in ([state], ["MD"])
-            ):
+            if input_form(page) and empty_result(page, plate, state, default_state="MD"):
                 return []
             raise PortalError("Unverified Montgomery County lookup")
         # The live positive layout still needs verification. Reuse the eTIMS

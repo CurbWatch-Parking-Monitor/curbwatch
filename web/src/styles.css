@@ -1052,7 +1052,8 @@ input[role="switch"]:disabled {
   font-size: 1.2rem;
 }
 .city-picker .cities {
-  max-height: min(32dvh, 240px);
+  /* Keep the picker below the phone's map controls as the catalog grows. */
+  max-height: min(32dvh, 150px);
   overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(6, 1fr);

@@ -95,7 +95,7 @@ def roads():
         raise ImportValidationError("Incomplete Baltimore street inventory")
     return arcgis.records(
         ROADS,
-        "dirpre,feanme,featype,dirsuf,block_num",
+        "dirpre,feanme,featype,dirsuf,block_num,fraddl,toaddl,fraddr,toaddr",
         ids=ids,
         where=where,
         geometry=True,

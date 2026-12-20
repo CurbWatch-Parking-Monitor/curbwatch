@@ -723,6 +723,17 @@ def buffalo_download(city=None, full=False):
     )
 
 
+# Include the placement rules in the cache key even when Finance and the
+# centerline geometry have not changed since the last published map.
+BALTIMORE_NETWORK = "baltimore-v2:"
+
+
+def baltimore_streets(state):
+    roads = list(baltimore_source.roads())
+    state["network"] = BALTIMORE_NETWORK + fingerprint(roads)
+    return baltimore_archive.StreetIndex(roads)
+
+
 def baltimore_download(city, full):
     """Checkpoint whole local dates. Re-read late postings on every nightly release."""
     state = city.archive_state.copy()
@@ -737,7 +748,10 @@ def baltimore_download(city, full):
         and "status_days" in state
         and state["status_days"] == city.ticket_status_lookback_days
     ):
-        return None
+        if state.get("network", "").startswith(BALTIMORE_NETWORK):
+            return None
+        streets = baltimore_streets(state)
+        return Download((), streets, state, [], end=date.fromisoformat(state["through"]) - DAY)
     if state.get("pending") and version == state["version"]:
         through = date.fromisoformat(state["through"])
     else:
@@ -790,9 +804,7 @@ def baltimore_download(city, full):
     else:
         state.pop("next_date")
         state.pop("full", None)
-        roads = list(baltimore_source.roads())
-        state["network"] = fingerprint(roads)
-        streets = baltimore_archive.StreetIndex(roads)
+        streets = baltimore_streets(state)
     return Download(
         baltimore_source.tickets(first, last, not pending, version),
         streets,

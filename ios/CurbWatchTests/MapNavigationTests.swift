@@ -6,6 +6,48 @@ import Testing
     let syracuse = CLLocationCoordinate2D(latitude: 43.0445, longitude: -76.144)
     let midtown = CLLocationCoordinate2D(latitude: 40.758, longitude: -73.978)
 
+    @MainActor @Test func locationGapSeparatesWeakFixesFromMissingHistory() {
+        #expect(RiskModel.locationGap(accuracy: -1, hasNearbyBlocks: false) == .uncertain)
+        #expect(RiskModel.locationGap(accuracy: 140, hasNearbyBlocks: false) == .uncertain)
+        #expect(RiskModel.locationGap(accuracy: 60, hasNearbyBlocks: true) == .betweenBlocks)
+        #expect(RiskModel.locationGap(accuracy: 8, hasNearbyBlocks: false) == .noLocalHistory)
+    }
+
+    @Test func outOfAreaSuggestionsUseRealStreetsAndKeepLocalDataEmpty() throws {
+        let point = CLLocationCoordinate2D(latitude: 38.90, longitude: -77.27)
+        let index = try MapFixture.index()
+        #expect(try index.neighborhood(at: point) == nil)
+        let streets = StreetIndex.Example.suggestions(near: point, index: index)
+        #expect(Set(streets.prefix(2).map(\.match.code)) == [DCTicketServices.code, MontgomeryTicketServices.code])
+        #expect(StreetIndex.Example.suggestions(near: midtown, index: index).first?.match.code == NYCTicketServices.code)
+        #expect(StreetIndex.Example.suggestions(near: syracuse, index: index).first?.match.code == "us-ny-syracuse")
+        for example in streets {
+            let preview = try #require(try StreetPreview(index: MapFixture.index(), match: example.match))
+            #expect(!preview.street.blockIDs.isEmpty)
+            #expect(preview.street.name == example.match.name)
+        }
+    }
+
+    @MainActor @Test func examplesGoBackToTheirActualStartingPage() async throws {
+        let index = try MapFixture.index()
+        let example = try #require(StreetIndex.Example.suggestions(near: syracuse, index: index).first)
+        let preview = try await StreetPreview.load(example.match, maps: OfflineMaps(index: index))
+        let panel = PanelModel()
+        panel.open(preview.street, preview: preview)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(panel.page == .street(preview.street))
+        #expect(panel.parentPage == .home)
+        panel.completeBack()
+        #expect(panel.page == .home && panel.streetPreview == nil)
+        panel.openSearch()
+        try await Task.sleep(for: .milliseconds(30))
+        panel.open(preview.street, preview: preview)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(panel.parentPage == .search)
+        panel.completeBack()
+        #expect(panel.page == .search && panel.streetPreview == nil)
+    }
+
     @Test func streetDirectoryWorksOutsideTheGPSCity() throws {
         let index = try MapFixture.index()
         let matches = try index.search("Fifth Avenue", near: syracuse)

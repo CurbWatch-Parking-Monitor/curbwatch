@@ -30,6 +30,7 @@ struct AccountForm {
     var last = ""
     var email = ""
     var password = ""
+    var verificationCode = ""
     var acceptedPrivacy = false
     var acceptedTerms = false
 
@@ -102,12 +103,30 @@ struct AccountAPI: Sendable {
         self.send = send
     }
 
-    func authenticate(_ form: AccountForm) async throws -> AccountGrant {
+    private func authenticationFields(_ form: AccountForm) throws -> [String: String] {
         guard let documents = AccountDocuments.bundled else { throw AccountError.unavailable }
         var fields = try form.fields()
         fields["privacy_version"] = documents.privacy.version
         fields["terms_version"] = documents.terms.version
-        let data = try await request(form.registering ? "signup" : "login", fields: fields)
+        return fields
+    }
+
+    func requestSignupCode(_ form: AccountForm) async throws {
+        guard form.registering else { throw AccountError.invalid("Choose Create account first.") }
+        _ = try await request("signup/code", fields: authenticationFields(form), expected: 202)
+    }
+
+    func authenticate(_ form: AccountForm) async throws -> AccountGrant {
+        var fields = try authenticationFields(form)
+        if form.registering {
+            let code = form.verificationCode
+            guard code.utf8.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
+                throw AccountError.invalid("Enter the six-digit code from your email.")
+            }
+            fields["code"] = code
+        }
+        let data = try await request(form.registering ? "signup" : "login", fields: fields,
+                                     expected: form.registering ? 201 : 200)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)
@@ -169,6 +188,9 @@ struct AccountAPI: Sendable {
             guard expected.map({ $0 == status }) ?? [200, 201, 204].contains(status) else { throw AccountError.unavailable }
             return data
         case 404, 405, 503:
+            if action == "signup/code" {
+                throw AccountError.invalid("Email verification is unavailable right now. Please try again later.")
+            }
             if action == "delete-account" {
                 throw AccountError.invalid("Account deletion is unavailable right now. Try again later.")
             }

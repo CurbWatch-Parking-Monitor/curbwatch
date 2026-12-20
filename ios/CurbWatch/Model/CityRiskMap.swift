@@ -240,7 +240,8 @@ struct CityRiskMap: Sendable {
                     guard data.count.isMultiple(of: 2), data.count <= 8400 else { throw LoadError.invalid }
                     var length = 0
                     for i in stride(from: 0, to: data.count, by: 2) {
-                        guard data[i] > 0, data[i+1] >> 6 <= 2, Int(data[i+1] & 63) <= snapshot.weeks
+                        guard data[i] > 0, data[i+1] >> 6 <= 2, Int(data[i+1] & 63) <= snapshot.weeks,
+                              data[i+1] == 0 || data[i+1] & 63 != 0
                         else { throw LoadError.invalid }
                         length += Int(data[i])
                     }

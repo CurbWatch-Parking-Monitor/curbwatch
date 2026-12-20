@@ -41,6 +41,11 @@ struct ParkedPage: View {
                 // As tall as the risk page's summary, so the panel keeps its size when
                 // you switch pages and the summary's last row meets the rail's foot.
                 FillHeight(minHeight: panel.summaryContentHeight) { summary(outlook: outlook) }
+                if let stay = model.parking.active, stay.left_at == nil, let end = stay.session?.end, end > model.now {
+                    CommunityTile(title: "Parking Buddy", symbol: "timer", tint: .teal) {
+                        panel.community = .buddy
+                    }
+                }
                 details(outlook: outlook)
                     // Like the risk page: details below the summary fade in as the
                     // panel or the scroll reveals them.
@@ -90,6 +95,7 @@ struct ParkedPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 18)
                 SecondaryButton(title: "Choose a Street") { panel.openSearch() }
+                    .tourTarget(.parked)
             }
         }
     }
@@ -190,6 +196,7 @@ private struct ReadySummary: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                 StayDurationPicker(hours: $model.stayHours)
+                    .tourTarget(.parked)
             }
             Spacer(minLength: 18)
             ParkButton(risk: result?.level) { model.parkHere() }
@@ -235,9 +242,13 @@ private struct ParkedHeader: View {
                     TimeLeftPill(end: outlook.session.end)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
-                Button("Find Car", action: onShowCar)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.soft(.small))
+                Button("Find Car") {
+                    panel.tour.finish()
+                    onShowCar()
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.soft(.small))
+                .tourTarget(.parked)
             }
             .fixedSize()
             .offset(y: -collapsedLift)
@@ -279,7 +290,7 @@ private struct ParkedSummary: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    let advice = Advice(outlook: outlook, isOver: isOver, clock: model.clock)
+                    let advice = Advice(outlook: outlook, isOver: isOver, clock: model.parkingClock)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Image(systemName: advice.symbol)
                         Text(advice.title)
@@ -317,7 +328,7 @@ private struct ParkedSummary: View {
 
     private var timeStyle: Date.FormatStyle {
         var style = Date.FormatStyle(date: .omitted, time: .shortened)
-        if let zone = model.clock?.calendar.timeZone { style.timeZone = zone }
+        if let zone = model.parkingClock?.calendar.timeZone { style.timeZone = zone }
         return style
     }
 
@@ -349,7 +360,7 @@ private struct ParkedDetails: View {
     let outlook: RiskModel.ParkingOutlook
 
     var body: some View {
-        if let clock = model.clock {
+        if let clock = model.parkingClock {
             let block = outlook.block
             VStack(alignment: .leading, spacing: 16) {
                 if outlook.stay != nil {
@@ -370,8 +381,13 @@ private struct ParkedDetails: View {
                     }
                 }
                 RemindersRow(model: model)
-                if let city = model.parkingMap, city.streetsOnly {
+                if let city = model.parkingMap, city.streetsOnly || city.citywide != nil {
                     Text(city.attribution).font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    Text("Historical activity comes from \(model.parkingMap?.attribution ?? "city") ticket records for this block. Past tickets don't guarantee future ones.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

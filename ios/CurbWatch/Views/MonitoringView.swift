@@ -175,7 +175,7 @@ struct MonitoringView: View {
             }
             subscriptions = try await account.monitoredVehicles()
             if locations.isEmpty { registration = subscriptions.first?.registration ?? "" }
-            let cities = try await MobileAPI.shared.send("cities/", method: "GET")
+            let cities = try await AccountSession.shared.privateRequest("cities/")
             let enabled = try JSONDecoder().decode(Cities.self, from: cities).results.filter(\.ticket_checks)
             available = enabled.contains { $0.summary?.ticket_only != true }
             agencies = enabled.filter { $0.summary?.ticket_only == true && $0.name != nil && $0.summary?.provider != nil }

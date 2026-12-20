@@ -4,10 +4,12 @@ struct SettingsView: View {
     let model: RiskModel
     let profile: ProfileStore
     @State private var showingBugReport = false
+    @State private var introducingTour = false
     @Binding var appearance: MapAppearance
     private var preferred: PreviewPlan? { model.preferredPlan }
     @Binding var visible: Bool
     let onSignOut: () -> Void
+    let onReplayTour: () -> Void
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -39,6 +41,11 @@ struct SettingsView: View {
                             }
                         }
                         .padding(.vertical, 2)
+                    }
+                    Button {
+                        withAnimation(transitionAnimation) { introducingTour = true }
+                    } label: {
+                        Label("Take the CurbWatch tour", systemImage: "sparkles")
                     }
                     Button {
                         showingBugReport = true
@@ -98,6 +105,18 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Map")
+                } footer: {
+                    if AccountSession.shared.signedIn {
+                        let places = model.mappedPlaces
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Nearby streets uses your approximate location to find blocks within 1 km. Browsing the map can download streets in view.")
+                            if places.count > 5 {
+                                Text("See all \(places.count) covered areas in Offline maps.")
+                            } else if !places.isEmpty {
+                                Text("Browse \(places.formatted(.list(type: .and))).")
+                            }
+                        }
+                    }
                 }
 
                 AccountSettingsSection(model: model, onSignOut: onSignOut)
@@ -134,6 +153,18 @@ struct SettingsView: View {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 withAnimation(transitionAnimation) { visible = true }
+            }
+        }
+        .accessibilityHidden(introducingTour)
+        .overlay {
+            if introducingTour {
+                WelcomeScreen {
+                    onReplayTour()
+                    close()
+                } onSkip: {
+                    withAnimation(transitionAnimation) { introducingTour = false }
+                }
+                .transition(.opacity)
             }
         }
         .opacity(visible ? 1 : 0)

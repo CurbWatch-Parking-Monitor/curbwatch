@@ -9,6 +9,7 @@ struct RiskChartPager<Today: View, Week: View>: View {
     @ViewBuilder let week: Week
 
     @Environment(\.isPanelFull) private var isFull
+    @Environment(FirstRunTour.self) private var tour: FirstRunTour?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var todaySize = CGSize.zero
     @State private var weekHeight: CGFloat = 0
@@ -46,7 +47,7 @@ struct RiskChartPager<Today: View, Week: View>: View {
         // Include the gutter so the gesture can start just outside the last bar.
         .padding(.horizontal, ChartSlide.gutter)
         .contentShape(.rect)
-        .gesture(ChartEdgePan(width: width, showsWeek: showsWeek, enabled: isFull) { translation in
+        .gesture(ChartEdgePan(width: width, showsWeek: showsWeek, enabled: isFull && tour?.isSpotlit != true) { translation in
             drag = ChartSlide.progress(fromWeek: showsWeek, translation: translation, width: width)
         } ended: { translation, velocity in
             let projected = ChartSlide.progress(fromWeek: showsWeek, translation: translation + velocity * 0.16, width: width)

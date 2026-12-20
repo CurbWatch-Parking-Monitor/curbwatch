@@ -12,6 +12,7 @@ import SwiftUI
 @Observable
 final class PanelModel {
     enum Size { case peek, summary, full }
+    var community: CommunityPage?
 
     /// The panel's top-level pages, switched from the rail, in the rail's order.
     enum Section: Int, Hashable { case risk, parked, vehicles, discover }
@@ -41,16 +42,25 @@ final class PanelModel {
         didSet {
             if case .street = page { return }
             riskPreview = nil
+            practiceBlock = nil
         }
     }
     /// The page within the vehicles section, kept while another section shows.
     private(set) var vehiclePage: VehiclePage = .list
     private(set) var move: Move = .forward
-    private(set) var showsLeaderboard = false
+    enum DiscoverDestination: Hashable { case leaderboard, facts }
+    /// A spotlight can open a fact directly, without the list underneath it.
+    private(set) var discoverReport: DiscoverDestination?
+    var discoverPage: DiscoverDestination? { selectedFact == nil ? discoverReport : .facts }
+    /// Keep both counts and their reporting period together while exploring a street.
+    private(set) var selectedFact: WeeklySpotlight?
     let discovery = StreetLeaderboard()
+    let tour = FirstRunTour()
     var showsAllTickets = false
     var query = ""
     private var riskPreview: StreetPreview?
+    private(set) var practiceBlock: StreetBlock?
+    private var streetParent: Page = .search
     private(set) var rankedStreet: StreetPreview?
     var streetPreview: StreetPreview? { section == .discover ? rankedStreet : riskPreview }
     /// The hour picked in search's week grid; nil follows the clock. Kept while a
@@ -104,8 +114,9 @@ final class PanelModel {
     var peekHeight: CGFloat { min(max(headerHeight - peekTuck, 64), 160).rounded() }
 
     var minimumBodyHeight: CGFloat {
-        guard hasRail else { return 0 }
-        return max(0, PanelMetrics.cornerInset + PanelRail.height - headerHeight - PanelMetrics.contentTop)
+        let reports = PanelMetrics.reportHeight + PanelMetrics.reportGap + PanelMetrics.communityButtonHeight
+        guard hasRail else { return reports }
+        return max(reports, PanelMetrics.cornerInset + PanelRail.height - headerHeight - PanelMetrics.contentTop)
     }
 
     /// The summary's last row lines up with the rail's foot. The header reserves
@@ -122,7 +133,9 @@ final class PanelModel {
         return min(max(wanted.rounded(), floor), max(maxSummaryHeight.rounded(), floor))
     }
 
-    var detents: Set<PresentationDetent> { PanelDetents.all(detentGeneration) }
+    var detents: Set<PresentationDetent> {
+        tour.isSpotlit ? [detent] : PanelDetents.all(detentGeneration)
+    }
 
     var detent: PresentationDetent {
         get {
@@ -237,7 +250,7 @@ final class PanelModel {
             switch next {
             case .risk: returnHome()
             case .vehicles: showVehicles(.list)
-            case .discover: showLeaderboard(false)
+            case .discover: showDiscoverPage(nil)
             case .parked: break
             }
             return
@@ -247,23 +260,48 @@ final class PanelModel {
         section = next
     }
 
-    func showLeaderboard(_ show: Bool) {
-        guard section == .discover, showsLeaderboard != show else { return }
-        move = show ? .forward : .back
+    func showDiscoverPage(_ destination: DiscoverDestination?) {
+        guard section == .discover, discoverPage != destination else { return }
+        move = destination == nil ? .back : .forward
         withAnimation(.smooth(duration: 0.32)) {
-            showsLeaderboard = show
-            if !show { rankedStreet = nil }
+            rankedStreet = nil
+            selectedFact = nil
+            discoverReport = destination
         }
     }
 
+    func openSpotlight(_ spotlight: DiscoverSpotlight) {
+        guard section == .discover, discoverPage == nil, size == .full else { return }
+        switch spotlight {
+        case .fact(let item):
+            move = .forward
+            withAnimation(.smooth(duration: 0.32)) { selectedFact = item }
+        case .ranking(let row):
+            discovery.cityCode = row.city.code
+            discovery.order = .most
+            showDiscoverPage(.leaderboard)
+        }
+    }
+
+    func openFact(_ item: WeeklySpotlight) {
+        guard section == .discover, discoverPage == .facts,
+              selectedFact == nil, rankedStreet == nil else { return }
+        move = .forward
+        withAnimation(.smooth(duration: 0.32)) { selectedFact = item }
+    }
+
     func showRankedStreet(_ preview: StreetPreview) {
-        guard section == .discover, showsLeaderboard else { return }
+        guard section == .discover, discoverPage != nil else { return }
         move = .forward
         if isBottomPanel { size = .summary }
         withAnimation(.smooth(duration: 0.32)) { rankedStreet = preview }
     }
 
     func open(_ street: StreetEntry, preview: StreetPreview? = nil) {
+        streetParent = page == .home ? .home : .search
+        let example = StreetIndex.Example.broadway.match
+        practiceBlock = tour.step == .broadway && preview?.code == example.code && street.name == example.name
+            ? preview?.busiestTimedBlock : nil
         riskPreview = preview
         show(.street(street))
     }
@@ -272,7 +310,7 @@ final class PanelModel {
         if section == .discover {
             move = .back
             withAnimation(.smooth(duration: 0.32)) { completeBack() }
-        } else if case .street = page { show(.search) } else { returnHome() }
+        } else if parentPage == .search { show(.search) } else { returnHome() }
     }
 
     /// Whether Back and the back swipe have a page to go back to in this section.
@@ -280,7 +318,7 @@ final class PanelModel {
         switch section {
         case .risk: parentPage != nil
         case .vehicles: vehiclePage.parent != nil
-        case .discover: showsLeaderboard
+        case .discover: discoverPage != nil
         case .parked: false
         }
     }
@@ -291,7 +329,7 @@ final class PanelModel {
         switch page {
         case .home: return nil
         case .search: return .home
-        case .street: return .search
+        case .street: return streetParent
         }
     }
 
@@ -310,7 +348,13 @@ final class PanelModel {
             vehiclePage = parent
         case .discover:
             move = .back
-            if rankedStreet != nil { rankedStreet = nil } else { showsLeaderboard = false }
+            if rankedStreet != nil {
+                rankedStreet = nil
+            } else if selectedFact != nil {
+                selectedFact = nil
+            } else {
+                discoverReport = nil
+            }
         case .parked:
             break
         }
@@ -320,6 +364,7 @@ final class PanelModel {
     func returnHome() {
         guard page != .home || section != .risk else { return }
         rankedStreet = nil
+        selectedFact = nil
         query = ""
         insightSlot = nil
         show(.home)

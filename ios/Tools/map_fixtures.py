@@ -12,6 +12,10 @@ def generate(root, output):
     output.mkdir(parents=True, exist_ok=True)
     cities = []
     windows = base64.b64encode(bytes([255, 129] * 16 + [120, 129])).decode()
+    # The Broadway lesson also needs a chart with a distinct peak every day.
+    # Each day has 24 start hours, each with 25 possible durations. The pairs
+    # encode run length, then activity. Noon has three days, other hours one.
+    practice = base64.b64encode(bytes([150, 129, 150, 129, 25, 131, 150, 129, 125, 129] * 7)).decode()
     for code, seed in {
         "us-ny-syracuse": root / "ios/CurbWatch/Resources/syracuse-risk.json",
         "us-ny-new-york-city": root / "backend/seeds/new-york-city.json.gz",
@@ -48,7 +52,7 @@ def generate(root, output):
                 block["key"] = hashlib.sha256(f"{code}/{identity}".encode()).hexdigest()[:32]
                 if header["weeks"] and block.get("tickets"):
                     # Known 1-day high-activity windows exercise map/dial parity.
-                    block["windows"] = windows
+                    block["windows"] = practice if name == "BROADWAY · Manhattan" else windows
                 x, y = block["lines"][0][:2]
                 groups[int(x * 100), int(y * 100)][name].append(block)
         files = []

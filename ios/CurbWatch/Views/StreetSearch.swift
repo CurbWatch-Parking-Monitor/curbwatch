@@ -6,14 +6,18 @@ struct StreetSearchPage: View {
     let model: RiskModel
     @Bindable var panel: PanelModel
     let obstruction: PanelObstruction
+    // Hold the departing row in place during the slide to the block list.
+    var offersBroadway = false
     @FocusState private var isSearchFocused: Bool
     @State private var matches: [StreetIndex.Match] = []
     @State private var addresses: [SearchAddress] = []
     @State private var loading = false
     @State private var selectionTask: Task<Void, Never>?
+    @State private var pendingStreet: String?
     @State private var streetError = false
     @State private var addressError = false
 
+    private struct SearchRequest: Equatable { let text: String, revision: ObjectIdentifier? }
     private var query: String { panel.query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var origin: CLLocationCoordinate2D? { model.location.location?.coordinate ?? model.focusedBlock?.center }
 
@@ -26,12 +30,30 @@ struct StreetSearchPage: View {
                     if !loading, addresses.count == 1 && matches.isEmpty, let only = addresses.first { choose(only) }
                     else if !loading, matches.count == 1 && addresses.isEmpty, let only = matches.first { open(only) }
                 }
+                .tourTarget(.search)
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.returnHome() }
             }
         } content: {
             VStack(alignment: .leading, spacing: 22) {
                 if query.isEmpty {
+                    if offersBroadway {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ExampleStreetRows(title: nil, examples: [.broadway], opening: pendingStreet, action: open)
+                                .disabled(pendingStreet != nil)
+                                .accessibilityIdentifier("tour.broadway")
+                            if streetError {
+                                Text("Couldn’t load Broadway. Check your connection and tap to retry, or dismiss this tip to search.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .tourTarget(.broadway)
+                    }
                     if !panel.showsCityFirst { nearby }
+                    if model.localCandidates.isEmpty, !panel.showsCityFirst {
+                        ExampleStreetRows(title: "Explore covered streets", examples: StreetIndex.Example.suggestions(near: origin, index: model.maps.index),
+                                          opening: pendingStreet, action: open)
+                        if streetError && !offersBroadway { Message("Couldn’t load the street. Try again.") }
+                    }
                     if let insights = model.insights, let clock = model.clock {
                         CityInsightsSections(
                             insights: insights, clock: clock, now: model.now,
@@ -58,13 +80,16 @@ struct StreetSearchPage: View {
                 }
             }
         }
-        .task(id: query) { await search(query) }
+        .task(id: SearchRequest(text: query, revision: model.maps.index.map(ObjectIdentifier.init))) { await search(query) }
         .onChange(of: query) { cancelSelection() }
         .onDisappear { cancelSelection() }
         // Typing needs the room: tapping the field takes the panel to full height,
         // and pulling the panel back down puts the keyboard away.
         .onChange(of: isSearchFocused) { _, focused in
-            if focused { panel.size = .full }
+            if focused {
+                if panel.tour.step == .search || panel.tour.step == .broadway { panel.tour.finish() }
+                panel.size = .full
+            }
         }
         .onChange(of: panel.size) { _, size in
             if size != .full { isSearchFocused = false }
@@ -176,6 +201,7 @@ struct StreetSearchPage: View {
     private func cancelSelection() {
         selectionTask?.cancel()
         selectionTask = nil
+        pendingStreet = nil
     }
 
     private func reportSearch() {
@@ -189,22 +215,19 @@ struct StreetSearchPage: View {
         reportSearch()
         isSearchFocused = false
         cancelSelection()
+        pendingStreet = match.id
         streetError = false
         let point = origin ?? MKCoordinateRegion.syracuse.center
         selectionTask = Task {
             do {
-                guard let index = model.maps.index else { throw CityRiskMap.LoadError.missing }
-                try await model.maps.prepare(code: match.code, street: match.name)
-                try Task.checkCancellation()
-                let preview = try await Task.detached(priority: .userInitiated) {
-                    try StreetPreview(index: index, match: match, near: point)
-                }.value
-                guard let preview else { throw CityRiskMap.LoadError.missing }
+                let preview = try await StreetPreview.load(match, maps: model.maps, near: point)
                 guard !Task.isCancelled, panel.section == .risk, panel.page == .search else { return }
+                pendingStreet = nil
                 selectionTask = nil
                 panel.open(preview.street, preview: preview)
             } catch {
                 guard !Task.isCancelled else { return }
+                pendingStreet = nil
                 selectionTask = nil
                 streetError = true
             }
@@ -243,12 +266,49 @@ struct StreetSearchPage: View {
     }
 }
 
+struct ExampleStreetRows: View {
+    var title: LocalizedStringKey?
+    let examples: [StreetIndex.Example]
+    let opening: String?
+    let action: (StreetIndex.Match) -> Void
+
+    var body: some View {
+        RowGroup(title: title, items: examples) { example in
+            Button { action(example.match) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "road.lanes")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: example.title).font(.body.weight(.semibold))
+                        Text(verbatim: example.match.city).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    if opening == example.id {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold()).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .buttonStyle(RowButtonStyle())
+        }
+    }
+}
+
 /// Every block of one street, with its risk for your stay.
 struct StreetBlocksPage: View {
     let model: RiskModel
     let panel: PanelModel
     let street: StreetEntry
     let obstruction: PanelObstruction
+    // Keep these together while navigating back, even after the panel
+    // clears its preview. Block IDs belong to this specific snapshot.
+    let preview: StreetPreview?
+    var featured: StreetBlock?
 
     var body: some View {
         PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
@@ -259,34 +319,69 @@ struct StreetBlocksPage: View {
                         .font(.title3.weight(.bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    Text("^[\(street.blockIDs.count) block](inflect: true)")
+                    let count = street.blockIDs.count
+                    let subtitle: LocalizedStringKey = if let city = preview?.map.city {
+                        "\(city) · ^[\(count) block](inflect: true)"
+                    } else {
+                        "^[\(count) block](inflect: true)"
+                    }
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                 }
                 Spacer(minLength: 8)
                 CircleIconButton(symbol: "xmark", label: "Close") { panel.returnHome() }
             }
         } content: {
-            RowGroup(title: title, items: blocks) { block in
-                Button {
-                    if let preview = panel.streetPreview {
-                        model.select(block, from: preview)
-                        if panel.isBottomPanel { panel.size = .summary }
-                    } else {
-                        model.select(block, method: "search")
+            VStack(alignment: .leading, spacing: 18) {
+                if let block = featured, let preview {
+                    Button { select(block) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "mappin.and.ellipse").foregroundStyle(.tint)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(block.from)–\(block.to) Broadway")
+                                    .font(.body.weight(.semibold))
+                                Text("\(block.ticketCount) tickets in \(preview.map.weeks) weeks")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
                     }
-                    panel.returnHome()
-                } label: {
-                    BlockRow(block: block, result: result(for: block), showsStreetName: false)
+                    .buttonStyle(RowButtonStyle())
+                    .background(.fill.tertiary, in: .rect(cornerRadius: 22))
+                    .accessibilityIdentifier("tour.busyBlock")
+                    .tourTarget(.busyBlock)
                 }
-                .buttonStyle(RowButtonStyle())
+                RowGroup(title: title, items: blocks) { block in
+                    Button { select(block) } label: {
+                        BlockRow(block: block, result: result(for: block), showsStreetName: false)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                }
             }
         }
     }
 
+    private func select(_ block: StreetBlock) {
+        if let preview {
+            model.select(block, from: preview)
+            if panel.isBottomPanel { panel.size = .summary }
+        } else {
+            model.select(block, method: "search")
+        }
+        panel.returnHome()
+    }
+
     private var blocks: [StreetBlock] {
-        guard let city = panel.streetPreview?.map ?? model.city else { return [] }
-        return street.blockIDs.compactMap { city.blocks.indices.contains($0) ? city.blocks[$0] : nil }
+        guard let city = preview?.map ?? model.city else { return [] }
+        let promotedID = featured?.id
+        return street.blockIDs.compactMap { $0 != promotedID && city.blocks.indices.contains($0) ? city.blocks[$0] : nil }
     }
 
     /// Opened from an hour picked in search's week grid, the street shows that
@@ -297,13 +392,13 @@ struct StreetBlocksPage: View {
     }
 
     private var title: LocalizedStringKey {
-        if model.city?.citywide != nil || model.city?.streetsOnly == true { return "Mapped blocks" }
+        if let city = preview?.map ?? model.city, city.citywide != nil || city.streetsOnly { return "Mapped blocks" }
         guard let window = pickedWindow, let clock = model.clock else { return "Ticket activity during similar stays" }
         return "Ticket activity, \(clock.shortWeekday(window.weekday)) \(clock.hourText(window.startHour))"
     }
 
     private func result(for block: StreetBlock) -> RiskResult? {
-        if let city = panel.streetPreview?.map {
+        if let city = preview?.map {
             let clock = CityClock(timeZone: city.timeZone)
             return city.activity(for: block, in: clock.window(startingAt: model.now, hours: model.stayHours))
         }

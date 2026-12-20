@@ -3,36 +3,49 @@ import SwiftUI
 struct DiscoverPage: View {
     let panel: PanelModel
     let obstruction: PanelObstruction
+    let cityCode: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         PanelPage(obstruction: obstruction) {
-            PanelTitle(symbol: "sparkles", caption: "Around the city", title: "Discover") { }
+            PanelTitle(symbol: "sparkles", caption: "Your city & friends", title: "Discover") { }
         } content: {
-            VStack(alignment: .leading, spacing: 20) {
-                Button { panel.showLeaderboard(true) } label: {
-                    LeaderboardPoster()
+            let gap = PanelMetrics.reportGap
+            let layout = typeSize >= .xxLarge
+                ? AnyLayout(VStackLayout(spacing: gap))
+                : AnyLayout(HStackLayout(spacing: gap))
+            VStack(alignment: .leading, spacing: gap) {
+                layout {
+                    Button { panel.showDiscoverPage(.leaderboard) } label: {
+                        DiscoverPoster(destination: .leaderboard)
+                    }
+                    Button { panel.showDiscoverPage(.facts) } label: {
+                        DiscoverPoster(destination: .facts)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .buttonStyle(PosterPress())
-                .accessibilityHint("Compare the three most and least ticketed streets.")
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("About the rankings", systemImage: "chart.bar.xaxis")
-                        .font(.headline)
-                    Text("Compare seven reported days in each city. Dates vary by city. Tap a street to see its blocks on the map and check ticket activity for your planned stay.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                .tourTarget(.discover)
+
+                layout {
+                    Button { panel.community = .friends } label: {
+                        CommunityCapsule(title: "Friends", fillsWidth: true) { FriendCards() }
+                    }
+                    .accessibilityHint("Add friends, compare streaks and join challenges.")
+                    Button { panel.community = .wrapped } label: {
+                        CommunityCapsule(title: "Wrapped", fillsWidth: true) { WrappedReceipt() }
+                    }
+                    .accessibilityHint("See your parking year in one receipt.")
                 }
-                .padding(.top, 6)
-                .visualEffect { content, proxy in
-                    let room = proxy.bounds(of: .scrollView)?.maxY ?? .infinity
-                    return content.opacity(min(1, max(0, (room - 44) / 44)))
-                }
+                .buttonStyle(.plain)
+
+                DiscoverFooter(panel: panel, cityCode: cityCode)
             }
         }
     }
 }
 
-private struct PosterPress: ButtonStyle {
+struct PosterPress: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -43,59 +56,131 @@ private struct PosterPress: ButtonStyle {
     }
 }
 
-private struct LeaderboardPoster: View {
+private extension PanelModel.DiscoverDestination {
+    var title: LocalizedStringKey {
+        switch self {
+        case .leaderboard: "Leaderboards"
+        case .facts: "Data for nerds"
+        }
+    }
+}
+
+/// When larger type stacks the posters, place the artwork beside the
+/// title so both reports stay within reach of the tour spotlight.
+private struct DiscoverPoster: View {
+    let destination: PanelModel.DiscoverDestination
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var revealed = false
 
+    private var rankings: Bool { destination == .leaderboard }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                Label("Weekly", systemImage: "calendar")
-                    .font(.caption.bold()).padding(.horizontal, 11).padding(.vertical, 7)
-                    .background(.black.opacity(0.24), in: .capsule)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.body.bold())
-                    .frame(width: 36, height: 36)
-                    .glassEffect(.regular.tint(.white.opacity(0.12)), in: .circle)
+        let stacked = typeSize >= .xxLarge
+        let layout = stacked
+            ? AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        layout {
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: rankings ? "trophy.fill" : "eyeglasses")
+                    .font(.system(size: rankings ? 41 : 39, weight: .bold))
+                    .foregroundStyle(LinearGradient(
+                        colors: rankings ? [LeaderboardPalette.gold.highlight, LeaderboardPalette.gold.metal] :
+                            [.white, Color(red: 0.50, green: 0.91, blue: 0.84)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay {
+                        if rankings {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(LeaderboardPalette.gold.shade.opacity(0.46))
+                                .offset(y: -8)
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.28), radius: 4, y: 4)
+                    .rotationEffect(.degrees(revealed ? -9 : -16))
+                    .scaleEffect((revealed ? 1 : 0.86) * (stacked ? 0.74 : 1))
+                    .frame(width: stacked ? 50 : nil, height: 54)
+                    .accessibilityHidden(true)
             }
-            Spacer(minLength: 64)
-            Text("Leaderboards")
-                .font(.system(.title, design: .rounded, weight: .bold))
-                .minimumScaleFactor(0.8)
-            Text("Find the most and least ticketed streets.")
-                .font(.subheadline.weight(.medium))
-                .fixedSize(horizontal: false, vertical: true)
+            if !stacked { Spacer(minLength: 1) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(destination.title)
+                    .font(.system(.headline, design: .rounded, weight: .bold))
+                    .minimumScaleFactor(0.85)
+                Text(rankings ? "Streets ranked by ticket count." : "Weekly stats with punchlines.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.84))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.trailing, stacked ? 16 : 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white.opacity(0.84))
+                .accessibilityHidden(true)
         }
         .multilineTextAlignment(.leading)
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 226, alignment: .leading)
+        .padding(14)
+        .frame(minHeight: stacked ? 100 : PanelMetrics.reportHeight)
         .foregroundStyle(.white)
-        .background(alignment: .top) {
-            ZStack(alignment: .top) {
-                LinearGradient(colors: [Color(red: 0.34, green: 0.23, blue: 0.86),
-                                        Color(red: 0.64, green: 0.36, blue: 0.96),
-                                        Color(red: 0.99, green: 0.64, blue: 0.45)],
+        .background { ReportSkyline(rankings: rankings) }
+        .clipShape(.rect(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        .contentShape(.rect(cornerRadius: 22))
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.25)) { revealed = true }
+        }
+    }
+}
+
+private struct ReportSkyline: View {
+    let rankings: Bool
+
+    var body: some View {
+        let base = rankings ? Color(red: 0.105, green: 0.145, blue: 0.24)
+                            : Color(red: 0.045, green: 0.20, blue: 0.235)
+        let glow = rankings ? Color(red: 0.78, green: 0.55, blue: 0.41)
+                            : Color(red: 0.22, green: 0.60, blue: 0.62)
+        ZStack(alignment: .top) {
+            base
+            ZStack {
+                LinearGradient(colors: [rankings ? LeaderboardPalette.slate : base, glow],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                CityNight().frame(height: 150)
-                Image(systemName: "trophy.fill")
-                    .font(.system(size: 68, weight: .bold))
-                    .foregroundStyle(LinearGradient(colors: [.white, .yellow, .orange],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .shadow(color: .orange.opacity(0.6), radius: 15)
-                    .shadow(color: .indigo, radius: 3, y: 5)
-                    .rotationEffect(.degrees(revealed ? -7 : -18))
-                    .scaleEffect(revealed ? 1 : 0.78)
-                    .padding(.top, 36)
-                LinearGradient(stops: [.init(color: .clear, location: 0.36),
-                                       .init(color: Color(red: 0.12, green: 0.09, blue: 0.35), location: 0.7)],
+                if rankings {
+                    CityNight()
+                } else {
+                    TicketGraph()
+                }
+                LinearGradient(colors: [base.opacity(0.60), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                LinearGradient(stops: [.init(color: .clear, location: 0.38),
+                                       .init(color: base, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
+            .frame(height: 108)
         }
-        .clipShape(.rect(cornerRadius: 26))
-        .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.35)) { revealed = true }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Decorative bars on the facts poster.
+private struct TicketGraph: View {
+    var body: some View {
+        Canvas { context, size in
+            let heights: [CGFloat] = [14, 20, 12, 35, 23, 16, 39, 27, 45, 38, 24, 48, 72, 52, 83, 62, 48, 53]
+            let step = size.width / CGFloat(heights.count)
+            for (i, height) in heights.enumerated() {
+                let x = CGFloat(i) * step
+                let rect = CGRect(x: x, y: size.height - height, width: step - 4, height: height + 6)
+                context.fill(Path(roundedRect: rect, cornerRadius: 5),
+                             with: .linearGradient(Gradient(colors: [.mint.opacity(0.55), .cyan.opacity(0.12)]),
+                                                   startPoint: rect.origin, endPoint: CGPoint(x: x, y: size.height)))
+            }
         }
+        .accessibilityHidden(true)
     }
 }
 
@@ -103,12 +188,12 @@ private struct LeaderboardPoster: View {
 private struct CityNight: View {
     var body: some View {
         Canvas { context, size in
-            let heights: [CGFloat] = [70, 52, 90, 61, 47, 61, 39, 45, 53, 34, 71, 56, 99, 82, 54, 77]
+            let heights: [CGFloat] = [54, 49, 52, 40, 55, 39, 47, 55, 40, 66, 52, 86, 61, 57, 43, 63]
             let w = size.width / CGFloat(heights.count)
             for (i, h) in heights.enumerated() {
                 let x = CGFloat(i) * w
                 let y = size.height - h
-                let ink = Color.indigo.opacity(i.isMultiple(of: 2) ? 0.88 : 0.62)
+                let ink = LeaderboardPalette.midnight.opacity(i.isMultiple(of: 2) ? 0.88 : 0.62)
                 context.fill(Path(CGRect(x: x, y: y, width: w + 1, height: h)), with: .color(ink))
                 if h > 85 {
                     context.fill(Path(CGRect(x: x + 4, y: y - 5, width: w - 8, height: 5)), with: .color(ink))
@@ -116,150 +201,178 @@ private struct CityNight: View {
                 }
                 for j in 0..<Int(h / 9) where (i + j) % 3 != 0 {
                     let box = CGRect(x: x + 4, y: y + 6 + CGFloat(j * 9), width: w * 0.35, height: 3)
-                    context.fill(Path(box), with: .color(.yellow.opacity(0.64)))
+                    context.fill(Path(box), with: .color(LeaderboardPalette.gold.tint.opacity(0.64)))
                 }
             }
-            for i in 0..<25 {
-                let x = size.width * CGFloat((i * 37) % 97) / 100
-                let y = CGFloat((i * 29) % 61) + 8
-                var star = context
-                star.translateBy(x: x, y: y)
-                star.rotate(by: .degrees(Double(i * 47)))
-                let fill: Color = [.mint, .white, .yellow, .pink][i % 4]
-                star.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: 2.5, height: i.isMultiple(of: 2) ? 7 : 3),
-                               cornerRadius: 1), with: .color(fill.opacity(0.8)))
+            for (x, y) in [(0.41, 0.28), (0.52, 0.17), (0.60, 0.34), (0.79, 0.38), (0.32, 0.12)] {
+                let dot = CGRect(x: size.width * x, y: size.height * y, width: 1.6, height: 1.6)
+                context.fill(Path(ellipseIn: dot), with: .color(.white.opacity(0.72)))
             }
         }
         .accessibilityHidden(true)
     }
 }
 
-struct StreetLeaderboardPage: View {
-    let maps: OfflineMaps
+struct DiscoverReportPage: View {
     let panel: PanelModel
+    let destination: PanelModel.DiscoverDestination
     let obstruction: PanelObstruction
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
     @State private var refresh = 0
 
     var body: some View {
-        let board = panel.discovery
-        PanelPage(obstruction: obstruction, headerVerticalInset: PanelMetrics.inset) {
-            VehicleSubpageHeader(title: Text("Leaderboards"),
-                                 subtitle: board.usingSnapshot ? Text("Weekly snapshot") : Text("Weekly ticket counts"),
-                                 onBack: { panel.goBack() }) {
+        @Bindable var board = panel.discovery
+        let report = destination == .leaderboard ? board.rankings : board.facts
+        let code = destination == .leaderboard ? $board.cityCode : $board.factsCityCode
+        // A bottom tab bar leaves less room for the stage at the middle detent.
+        // Use the same header spacing at both heights so the podium stays put.
+        let inset: CGFloat = typeSize.isAccessibilitySize ? 8 : (panel.hasBottomTabs ? 14 : 20)
+        PanelPage(obstruction: obstruction, headerVerticalInset: inset) {
+            HStack(spacing: 10) {
+                CircleIconButton(symbol: "chevron.left", label: "Back") { panel.goBack() }
+                ReportCityMenu(destination: destination, cities: report.weeks, code: code)
+                Spacer(minLength: 0)
                 if board.loading {
                     ProgressView().frame(width: 44, height: 44)
                 } else {
-                    CircleIconButton(symbol: "arrow.clockwise", label: "Refresh rankings") { refresh += 1 }
+                    CircleIconButton(symbol: "arrow.clockwise", label: "Refresh weekly data") { refresh += 1 }
                 }
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {
-                if board.cities.isEmpty {
-                    BoardMessage(loading: board.loading, failed: board.failed) { refresh += 1 }
+                if report.weeks.isEmpty {
+                    BoardMessage(loading: board.loading, failed: board.failed,
+                                 needsCategories: destination == .facts) { refresh += 1 }
                 } else {
-                    if board.failed && !board.usingSnapshot {
-                        Text("Refresh failed. Showing the last available rankings.").font(.footnote)
-                    }
-                    BoardResults(maps: maps, board: board, panel: panel)
+                    ReportResults(panel: panel, destination: destination, report: report, code: code.wrappedValue)
                 }
             }
         }
+        // Only the podium has a permanent night sky.
+        .environment(\.colorScheme, destination == .leaderboard ? .dark : scheme)
         .task(id: refresh) {
-            guard panel.rankedStreet == nil else { return }
+            guard panel.rankedStreet == nil, panel.selectedFact == nil else { return }
             await board.load(force: refresh > 0)
         }
+    }
+}
+
+/// Keep the city control in reach when the breakdown scrolls.
+private struct ReportCityMenu: View {
+    let destination: PanelModel.DiscoverDestination
+    let cities: [CityStreetWeek]
+    @Binding var code: String?
+
+    var body: some View {
+        let city = cities.first { $0.code == code }
+        Menu {
+            Picker("City", selection: $code) {
+                Text("All cities").tag(String?.none)
+                ForEach(cities) { city in
+                    Text(verbatim: city.name).tag(Optional(city.code))
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(destination.title)
+                    .font(destination == .facts ? .system(.title3, design: .rounded, weight: .bold) : .title3.bold())
+                    .foregroundStyle(.primary)
+                HStack(spacing: 5) {
+                    Text(verbatim: city?.name ?? String(localized: "All cities"))
+                    Image(systemName: "chevron.down").font(.caption2.bold())
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(destination == .facts ? Color.primary.opacity(0.72) : Color.white.opacity(0.82))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(cities.isEmpty)
+        .accessibilityHint("Choose a city")
     }
 }
 
 private struct BoardMessage: View {
     let loading: Bool
     let failed: Bool
+    var needsCategories = false
     let retry: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: failed ? "wifi.exclamationmark" : "trophy.fill")
+            Image(systemName: failed ? "wifi.exclamationmark" : (needsCategories ? "eyeglasses" : "trophy.fill"))
                 .font(.largeTitle).foregroundStyle(.orange.gradient)
             if loading {
-                Text("Loading street rankings…").font(.headline)
+                Text("Loading weekly data…").font(.headline)
             } else {
-                Text(failed ? "Rankings unavailable" : "No published week yet").font(.headline)
-                Text(failed ? "Couldn’t reach the weekly street rankings. Try again later." :
-                     "Results appear when the city publishes a week of street data.")
+                Text(failed ? "Weekly data unavailable" :
+                     (needsCategories ? "No weekly breakdown yet" : "No published week yet")).font(.headline)
+                Text(failed ? "Couldn’t reach the weekly data. Try again later." :
+                     (needsCategories ? "There’s no weekly breakdown by violation for this city yet." :
+                      "Results appear when the city publishes a week of street data."))
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button("Try again", action: retry).buttonStyle(.glass)
             }
         }
         .multilineTextAlignment(.center)
         .padding(18).frame(maxWidth: .infinity, minHeight: 190)
-        .background(Color.panelCard, in: .rect(cornerRadius: 24))
+        .background(.black.opacity(0.20), in: .rect(cornerRadius: 24))
     }
 }
 
-private struct BoardResults: View {
-    let maps: OfflineMaps
-    @Bindable var board: StreetLeaderboard
+/// Both reports use the same weekly feed and street navigation, but each has
+/// its own city selection. Only the leaderboard reads the ranking order.
+private struct ReportResults: View {
     let panel: PanelModel
+    let destination: PanelModel.DiscoverDestination
+    let report: WeeklyReport
+    let code: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var opening: String?
+
+    var body: some View {
+        let board = panel.discovery
+        let cities = report.weeks.filter { code == nil || $0.code == code }
+        VStack(alignment: .leading, spacing: 14) {
+            switch destination {
+            case .leaderboard:
+                ReportStreetLink(panel: panel) { opening, select in
+                    LeaderboardResults(board: board, cities: cities, opening: opening, select: select)
+                }
+            case .facts:
+                WeeklyFacts(items: WeeklySpotlight.highlights(for: cities),
+                            filteredByCity: code != nil, select: panel.openFact)
+            }
+            ReportNote(destination: destination, cities: cities, savedCodes: report.savedCodes, failed: board.failed)
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.31), value: code)
+    }
+}
+
+/// Share map preparation, cancellation and retry feedback between the podium
+/// and a single fact. Reading the list of jokes never downloads street tiles.
+struct ReportStreetLink<Content: View>: View {
+    @Environment(OfflineMaps.self) private var maps
+    let panel: PanelModel
+    @ViewBuilder let content: (String?, @escaping (StreetIndex.Match) -> Void) -> Content
+    @State private var opening: StreetIndex.Match?
     @State private var mapError = false
 
     var body: some View {
-        let selected = board.cities.first { $0.code == board.cityCode }
-        let scope = selected.map { [$0] } ?? board.cities
-        let rows = StreetStanding.leaders(in: scope, order: board.order)
         VStack(alignment: .leading, spacing: 14) {
-            Menu {
-                Picker("City", selection: $board.cityCode) {
-                    Text("All cities").tag(String?.none)
-                    ForEach(board.cities) { city in
-                        Text(verbatim: city.name).tag(Optional(city.code))
-                    }
-                }
-            } label: {
-                HStack {
-                    Image(systemName: "building.2.fill").foregroundStyle(.indigo)
-                    Text(verbatim: selected?.name ?? String(localized: "All cities"))
-                        .font(.subheadline.bold())
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down").font(.caption.bold())
-                }
-                .padding(.horizontal, 5).frame(minHeight: 32)
-            }
-            .buttonStyle(.glass)
-            Picker("Ticket count", selection: $board.order) {
-                Text("Most ticketed").tag(TicketOrder.most)
-                Text("Least ticketed").tag(TicketOrder.fewest)
-            }
-            .pickerStyle(.segmented)
-            if rows.isEmpty {
-                BoardMessage(loading: board.loading, failed: board.failed) {
-                    Task { await board.load(force: true) }
-                }
-            } else {
-                ForEach(rows) { row in
-                    Button { opening = row.id } label: {
-                        StandingCard(row: row, order: board.order, busy: opening == row.id)
-                    }
-                    .buttonStyle(PosterPress())
-                    .accessibilityHint("Show the street and its blocks on the map")
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
-                }
-                if mapError {
-                    Label("Street map unavailable. Try again later.", systemImage: "map")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                RankingNote(cities: scope, usingSnapshot: board.usingSnapshot)
+            content(opening?.id) { opening = $0 }
+            if mapError {
+                Label("Street map unavailable. Try again later.", systemImage: "map")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.31), value: board.order)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.31), value: board.cityCode)
-        .sensoryFeedback(.selection, trigger: board.order)
-        .onChange(of: board.order) { resetSelection() }
-        .onChange(of: board.cityCode) { resetSelection() }
-        .task(id: opening) {
-            guard let opening, let row = rows.first(where: { $0.id == opening }) else { return }
-            await open(row)
+        .onChange(of: panel.discovery.cityCode) { resetSelection() }
+        .onChange(of: panel.discovery.order) { resetSelection() }
+        .task(id: opening?.id) {
+            if let opening { await open(opening) }
         }
     }
 
@@ -268,18 +381,11 @@ private struct BoardResults: View {
         mapError = false
     }
 
-    private func open(_ row: StreetStanding) async {
+    private func open(_ match: StreetIndex.Match) async {
         mapError = false
-        let match = StreetIndex.Match(code: row.city.code, city: row.city.name, name: row.entry.street)
         do {
-            guard let index = maps.index else { throw CityRiskMap.LoadError.missing }
-            try await maps.prepare(code: match.code, street: match.name)
-            try Task.checkCancellation()
-            let preview = try await Task.detached(priority: .userInitiated) {
-                try StreetPreview(index: index, match: match)
-            }.value
-            guard let preview else { throw CityRiskMap.LoadError.missing }
-            guard !Task.isCancelled, opening == row.id else { return }
+            let preview = try await StreetPreview.load(match, maps: maps)
+            guard !Task.isCancelled, opening?.id == match.id else { return }
             opening = nil
             panel.showRankedStreet(preview)
         } catch {
@@ -290,101 +396,86 @@ private struct BoardResults: View {
     }
 }
 
-private struct StandingCard: View {
-    let row: StreetStanding
-    let order: TicketOrder
-    let busy: Bool
-
-    private var ink: Color {
-        order == .most ? Color(red: 0.49, green: 0.08, blue: 0.24) : Color(red: 0.01, green: 0.28, blue: 0.28)
-    }
-
-    private var colors: [Color] {
-        order == .most ? [Color(red: 1, green: 0.85, blue: 0.68), Color(red: 1, green: 0.62, blue: 0.65)] :
-            [Color(red: 0.77, green: 0.99, blue: 0.82), Color(red: 0.39, green: 0.87, blue: 0.87)]
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Text("#\(row.rank)")
-                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .foregroundStyle(.white)
-                    .background(ink, in: .capsule)
-                if row.tieCount > 1 {
-                    Text("\(row.tieCount.formatted()) tied")
-                        .font(.caption.weight(.semibold))
-                }
-                Spacer(minLength: 0)
-                if busy { ProgressView().tint(ink) }
-                else { Image(systemName: "map.fill").font(.subheadline) }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: row.entry.street)
-                    .font(.system(.title3, design: .rounded, weight: .heavy))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: row.city.name)
-                    .font(.subheadline.weight(.medium))
-            }
-            Divider().overlay(ink.opacity(0.18))
-            ViewThatFits(in: .horizontal) {
-                HStack { count; Spacer(minLength: 6); period }
-                VStack(alignment: .leading) { count; period }
-            }
-        }
-        .foregroundStyle(ink)
-        .multilineTextAlignment(.leading)
-        .padding(15)
-        .background {
-            ZStack(alignment: .topTrailing) {
-                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "ticket.fill")
-                    .font(.system(size: 100)).rotationEffect(.degrees(-24))
-                    .foregroundStyle(.white.opacity(0.20))
-                    .offset(x: 22, y: -8)
-            }
-            .clipShape(.rect(cornerRadius: 22))
-        }
-        .contentShape(.rect(cornerRadius: 22))
-        .accessibilityElement(children: .combine)
-    }
-
-    private var count: some View {
-        Text("^[\(row.entry.tickets) ticket](inflect: true)")
-            .font(.system(.headline, design: .rounded, weight: .bold))
-            .monospacedDigit()
-            .contentTransition(.numericText())
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var period: some View {
-        Text(verbatim: row.city.period ?? "")
-            .font(.caption.weight(.semibold))
-            .fixedSize(horizontal: true, vertical: false)
+extension StreetStanding {
+    /// A board can compare several cities, each publishing at its own pace.
+    /// Only group the dates when the displayed streets cover the very same week.
+    static func sharedPeriod(_ rows: [Self]) -> String? {
+        CityStreetWeek.sharedPeriod(rows.map(\.city))
     }
 }
 
-private struct RankingNote: View {
+private struct LeaderboardResults: View {
+    @Bindable var board: StreetLeaderboard
     let cities: [CityStreetWeek]
-    let usingSnapshot: Bool
+    let opening: String?
+    let select: (StreetIndex.Match) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let pending = cities.filter { $0.most.isEmpty }.map(\.name)
+        let rows = StreetStanding.leaders(in: cities, order: board.order)
         VStack(alignment: .leading, spacing: 8) {
-            if !pending.isEmpty {
-                Text("Awaiting data from \(pending.formatted(.list(type: .and))).")
-                    .fontWeight(.semibold)
+            Picker("Ticket count", selection: $board.order) {
+                Text("Most ticketed").tag(TicketOrder.most)
+                Text("Least ticketed").tag(TicketOrder.fewest)
             }
-            if usingSnapshot {
-                Text("These weeks came with the app. Refresh to check for newer rankings.")
-                    .fontWeight(.semibold)
+            .pickerStyle(.segmented)
+            // Keep white labels readable through the system's translucent selection.
+            .background(LeaderboardPalette.midnight.opacity(0.68), in: .capsule)
+            if rows.isEmpty {
+                BoardMessage(loading: board.loading, failed: board.failed) {
+                    Task { await board.load(force: true) }
+                }
+            } else {
+                StreetPodium(rows: rows, opening: opening, select: open)
+                    .id(rows.map(\.id) + [board.order.rawValue])
+                    .transition(.opacity)
+                WeeklySnapshot(rows: rows, opening: opening, select: open)
+                    .padding(.top, 12)
             }
-            Text("Each city covers seven days. Counts include all matched blocks on the street. Equal counts share a rank.")
-            Text("Zero means no tickets were recorded on a previously ticketed street that week. Parking volume and restrictions vary. Always check posted signs.")
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.31), value: board.order)
+        .sensoryFeedback(.selection, trigger: board.order)
+    }
+
+    private func open(_ row: StreetStanding) {
+        select(StreetIndex.Match(code: row.city.code, city: row.city.name, name: row.entry.street))
+    }
+}
+
+private struct ReportNote: View {
+    let destination: PanelModel.DiscoverDestination
+    let cities: [CityStreetWeek]
+    let savedCodes: Set<String>
+    let failed: Bool
+
+    var body: some View {
+        let saved = cities.filter { savedCodes.contains($0.code) }.map(\.name)
+        VStack(alignment: .leading, spacing: 10) {
+            if failed {
+                Label("Refresh failed. Showing the last available data.", systemImage: "clock.arrow.circlepath")
+            } else if !saved.isEmpty {
+                if saved.count == cities.count {
+                    Label(destination == .leaderboard ? "Saved snapshot. Refresh to check for newer rankings." :
+                          "Saved weekly breakdowns. Refresh to check for newer data.", systemImage: "clock.arrow.circlepath")
+                } else {
+                    Label("Using saved weeks for \(saved.formatted(.list(type: .and))).",
+                          systemImage: "clock.arrow.circlepath")
+                }
+            }
+            if destination == .leaderboard {
+                DisclosureGroup("How rankings work") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Each city covers seven days. Counts include all matched blocks on the street. Equal counts share a rank.")
+                        Text("Zero means no tickets were recorded on a previously ticketed street that week. Parking volume and restrictions vary. Always check posted signs.")
+                    }
+                    .padding(.top, 6)
+                }
+                .fontWeight(.medium)
+                .tint(.white)
+            }
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(destination == .leaderboard ? Color.white.opacity(0.82) : Color.primary.opacity(0.72))
         .fixedSize(horizontal: false, vertical: true)
     }
 }

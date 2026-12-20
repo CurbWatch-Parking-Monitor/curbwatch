@@ -50,11 +50,12 @@ final class StreetIndex: Sendable {
         }
     }
 
-    func visible(in rect: MKMapRect) -> Coverage? {
-        let point = MKMapPoint(x: rect.midX, y: rect.midY)
+    func visible(in rect: MKMapRect, focus: MKMapPoint? = nil) -> Coverage? {
+        let point = focus ?? MKMapPoint(x: rect.midX, y: rect.midY)
         // A county's bounding box may include another city or a gap in its streets.
         let candidates = coverage.filter { $0.bounds.intersects(rect) }.sorted {
-            $0.distance(to: point) < $1.distance(to: point)
+            if $0.bounds.contains(point) != $1.bounds.contains(point) { return $0.bounds.contains(point) }
+            return $0.distance(to: point) < $1.distance(to: point)
         }
         return candidates.first { area in
             releases[area.code]?.files.contains { $0.rect.intersects(rect) } == true
@@ -75,6 +76,50 @@ final class StreetIndex: Sendable {
         }
     }
     private nonisolated(unsafe) let directories = NSCache<NSString, Directory>()
+
+    /// A few recognizable starting points, independent of the user's GPS city.
+    /// Check the tiny directory entries once. Only a tap loads street geometry.
+    struct Example: Identifiable, Sendable {
+        let match: Match
+        let title: String
+        var id: String { match.id }
+
+        static let broadway = Example(
+            match: Match(code: NYCTicketServices.code, city: "New York City, NY", name: "BROADWAY · Manhattan"),
+            title: "Broadway · Manhattan"
+        )
+
+        static func suggestions(near origin: CLLocationCoordinate2D?, index: StreetIndex?) -> [Example] {
+            guard let index else { return [] }
+            let picks = [
+                Example(match: Match(code: ColoradoParking.denver, city: "Denver, CO", name: "N TEJON ST"), title: "North Tejon St"),
+                Example(match: Match(code: ColoradoParking.boulder, city: "Boulder, CO", name: "Pearl St"), title: "Pearl St"),
+                Example(match: Match(code: ColoradoParking.springs, city: "Colorado Springs, CO", name: "N Tejon St"), title: "North Tejon St"),
+                Example(match: Match(code: BuffaloTicketServices.code, city: "Buffalo, NY", name: "Main St"), title: "Main St"),
+                Example(match: Match(code: DCTicketServices.code, city: "Washington, DC", name: "M ST NW"), title: "M St NW"),
+                Example(match: Match(code: MontgomeryTicketServices.code, city: "Bethesda, MD", name: "Bethesda Ave"), title: "Bethesda Ave"),
+                Example(match: Match(code: NYCTicketServices.code, city: "New York City, NY", name: "W 42 ST · Manhattan"), title: "West 42nd St"),
+                Example(match: Match(code: "us-ny-syracuse", city: "Syracuse, NY", name: "E Genesee St"), title: "E Genesee St")
+            ]
+            var rows: [(Example, Coverage)] = index.coverage.compactMap { area in
+                guard let city = index.releases[area.code] else { return nil }
+                if let favorite = picks.first(where: { $0.match.code == area.code }),
+                   city.files.contains(where: { $0.streets.contains(favorite.match.name) }) {
+                    return (favorite, area)
+                }
+                guard let name = city.files.first?.streets.first else { return nil }
+                let match = Match(code: area.code, city: city.header.city, name: name)
+                return (Example(match: match, title: name), area)
+            }
+            if let origin {
+                let point = MKMapPoint(origin)
+                rows.sort { $0.1.distance(to: point) < $1.1.distance(to: point) }
+            } else {
+                rows.sort { $0.0.match.city < $1.0.match.city }
+            }
+            return rows.map(\.0)
+        }
+    }
 
     private static let aliases = ["FIRST": "1", "SECOND": "2", "THIRD": "3", "FOURTH": "4", "FIFTH": "5",
                        "SIXTH": "6", "SEVENTH": "7", "EIGHTH": "8", "NINTH": "9", "TENTH": "10",

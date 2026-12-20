@@ -7,6 +7,29 @@ struct StreetPreview: Sendable {
     let map: CityRiskMap
     let street: StreetEntry
 
+    /// Only promote a block that can actually show the duration dial. Its
+    /// historical total is independent of the hour when someone takes the tour.
+    var busiestTimedBlock: StreetBlock? {
+        guard map.weeks >= 4 else { return nil }
+        return map.blocks.lazy.filter {
+            $0.streetID == street.id && $0.ticketCount > 0 && ($0.windows != nil || $0.masks.contains { $0 != 0 })
+                && !$0.from.isEmpty && !$0.to.isEmpty
+        }.max { $0.ticketCount < $1.ticketCount }
+    }
+
+    @MainActor static func load(_ match: StreetIndex.Match, maps: OfflineMaps,
+                                near origin: CLLocationCoordinate2D? = nil) async throws -> Self {
+        guard let index = maps.index else { throw CityRiskMap.LoadError.missing }
+        try await maps.prepare(code: match.code, street: match.name)
+        try Task.checkCancellation()
+        let preview = try await Task.detached(priority: .userInitiated) {
+            try StreetPreview(index: index, match: match, near: origin)
+        }.value
+        try Task.checkCancellation()
+        guard maps.index === index, let preview else { throw CityRiskMap.LoadError.missing }
+        return preview
+    }
+
     init?(index: StreetIndex, match: StreetIndex.Match, near origin: CLLocationCoordinate2D? = nil) throws {
         guard let map = try index.street(match), var street = map.streets.first else { return nil }
         self.code = match.code

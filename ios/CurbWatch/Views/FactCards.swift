@@ -25,10 +25,10 @@ struct FineFact: View {
     var body: some View {
         let stock = Stock.thermal(scheme, contrast)
         let heading = PrintedHeading("Typical fine", color: stock.faint)
-        // "None" keeps the total's line height, so a block without fines doesn't change the row's.
+        // Reserve the total's line height when there is no published amount.
         let total = ZStack(alignment: .leading) {
             Text(verbatim: "0").font(.system(.title2, design: .monospaced, weight: .bold)).hidden()
-            if let dollars { ReceiptTotal(dollars: dollars) } else { FactValue(text: Text("None")) }
+            if let dollars { ReceiptTotal(dollars: dollars) } else { FactValue(text: Text("Not listed")) }
         }
         // Its own height always: offered less by the slip's stack, a long total would shrink to fit it.
         .fixedSize(horizontal: false, vertical: true)
@@ -59,7 +59,7 @@ struct FineFact: View {
         .factPadding()
         .background { Receipt(stock: stock) }
         .factCard("Typical fine", weight: Share.fine,
-                  value: dollars.map { Text($0, format: .currency(code: "USD").precision(.fractionLength(0))) } ?? Text("None"))
+                  value: dollars.map { Text($0, format: .currency(code: "USD").precision(.fractionLength(0))) } ?? Text("Not listed"))
     }
 }
 
@@ -254,7 +254,7 @@ struct BlockHistory: View {
     private var typicalFine: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Typical fine").font(.caption.weight(.semibold))
-            (fine.map { Text("$\($0)") } ?? Text("None"))
+            (fine.map { Text("$\($0)") } ?? Text("Not listed"))
                 .font(.system(.title2, design: .rounded, weight: .bold))
                 .monospacedDigit()
         }

@@ -16,6 +16,7 @@ struct RiskPanel: View {
 
     /// How far a back swipe has carried the page to the right, and whether one is under way.
     @State private var backOffset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSwipingBack = false
     /// A released swipe is still sliding to rest; the next one waits for it.
     @State private var isSettling = false
@@ -27,6 +28,12 @@ struct RiskPanel: View {
             let usesStreetHeader = panel.section == .parked || (panel.section == .risk && panel.page == .home)
             let width = max(proxy.size.width, 1)
             let progress = min(1, backOffset / width)
+            // Resolve the destination before creating the sheet's background.
+            // Its separate host can retain the old page during a detent change.
+            let report = panel.section == .discover ? panel.discoverPage : nil
+            // The list and its punchline detail share one continuous background.
+            let sharesBackdrop = panel.selectedFact != nil && panel.discoverReport == .facts
+            let reportOpacity = panel.rankedStreet != nil ? progress : (sharesBackdrop ? 1 : 1 - progress)
             ZStack(alignment: .top) {
                 // During a back swipe, the page it goes back to comes in from the
                 // leading edge as the page above slides away, as the Back button does.
@@ -43,7 +50,7 @@ struct RiskPanel: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
             // The whole page starts a swipe, not just its text and controls.
             .contentShape(.rect)
-            .gesture(BackSwipe(isEnabled: panel.canGoBack && !isSettling) { offset in
+            .gesture(BackSwipe(isEnabled: panel.canGoBack && !isSettling && !panel.tour.isSpotlit) { offset in
                 isSwipingBack = true
                 backOffset = min(offset, width)
             } onEnd: { offset, velocity in
@@ -53,7 +60,8 @@ struct RiskPanel: View {
             .onChange(of: panel.page) { resetBackSwipe() }
             .onChange(of: panel.vehiclePage) { resetBackSwipe() }
             .onChange(of: panel.rankedStreet?.street) { resetBackSwipe() }
-            .onChange(of: panel.showsLeaderboard) { resetBackSwipe() }
+            .onChange(of: panel.selectedFact?.id) { resetBackSwipe() }
+            .onChange(of: panel.discoverPage) { resetBackSwipe() }
             .onChange(of: panel.section) { resetBackSwipe() }
             // Clip the sides, for the sliding pages, and the rail's column below the
             // header, so a page sliding in or out never passes under the rail. The sheet
@@ -66,6 +74,14 @@ struct RiskPanel: View {
                 )
                 .frame(height: proxy.size.height + proxy.safeAreaInsets.bottom + 200)
             }
+            // The backdrop fills the entire sheet outside the mask, including
+            // the system insets and the clear column underneath the Duo rail.
+            .presentationBackground {
+                DiscoverSheetBackdrop(destination: report, opacity: reportOpacity)
+            }
+            .environment(panel.tour)
+            .environment(model.maps)
+            .scrollDisabled(panel.tour.isSpotlit)
             .environment(\.panelRailWidth, panel.hasRail ? PanelRail.width : 0)
             .environment(\.bottomTabInset, panel.bottomTabInset)
             .environment(\.isPanelCollapsed, isCollapsed)
@@ -98,13 +114,17 @@ struct RiskPanel: View {
             switch panel.section {
             case .discover:
                 if let preview = panel.rankedStreet {
-                    StreetBlocksPage(model: model, panel: panel, street: preview.street, obstruction: obstruction)
+                    StreetBlocksPage(model: model, panel: panel, street: preview.street, obstruction: obstruction,
+                                     preview: preview)
                         .transition(pageTransition)
-                } else if panel.showsLeaderboard {
-                    StreetLeaderboardPage(maps: model.maps, panel: panel, obstruction: obstruction)
+                } else if let item = panel.selectedFact {
+                    FactDetailPage(panel: panel, item: item, obstruction: obstruction)
+                        .transition(pageTransition)
+                } else if let destination = panel.discoverPage {
+                    DiscoverReportPage(panel: panel, destination: destination, obstruction: obstruction)
                         .transition(pageTransition)
                 } else {
-                    DiscoverPage(panel: panel, obstruction: obstruction)
+                    discoverRoot(obstruction: obstruction)
                         .transition(pageTransition)
                 }
             case .parked:
@@ -113,13 +133,23 @@ struct RiskPanel: View {
             case .risk:
                 switch panel.page {
                 case .home:
-                    HomePage(model: model, panel: panel, obstruction: obstruction)
-                        .transition(pageTransition)
+                    ScrollViewReader { scroll in
+                        HomePage(model: model, panel: panel, obstruction: obstruction)
+                            .onChange(of: panel.tour.step) { _, step in
+                                guard step == .history else { return }
+                                withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+                                    scroll.scrollTo(FirstRunTour.Step.history, anchor: .center)
+                                }
+                            }
+                    }
+                    .transition(pageTransition)
                 case .search:
-                    StreetSearchPage(model: model, panel: panel, obstruction: obstruction)
+                    StreetSearchPage(model: model, panel: panel, obstruction: obstruction,
+                                     offersBroadway: panel.tour.step == .broadway)
                         .transition(pageTransition)
                 case .street(let street):
-                    StreetBlocksPage(model: model, panel: panel, street: street, obstruction: obstruction)
+                    StreetBlocksPage(model: model, panel: panel, street: street, obstruction: obstruction,
+                                     preview: panel.streetPreview, featured: panel.practiceBlock)
                         .transition(pageTransition)
                 }
             case .vehicles:
@@ -154,6 +184,11 @@ struct RiskPanel: View {
         }
     }
 
+    private func discoverRoot(obstruction: PanelObstruction) -> some View {
+        DiscoverPage(panel: panel, obstruction: obstruction,
+                     cityCode: panel.size == .full ? model.spotlightCityCode : nil)
+    }
+
     /// The page a back swipe reveals beneath the current one.
     @ViewBuilder
     private func parentPage(obstruction: PanelObstruction) -> some View {
@@ -163,10 +198,12 @@ struct RiskPanel: View {
         case .vehicles:
             if let parent = panel.vehiclePage.parent { vehiclesPage(parent, obstruction: obstruction) }
         case .discover:
-            if panel.rankedStreet != nil {
-                StreetLeaderboardPage(maps: model.maps, panel: panel, obstruction: obstruction)
+            if panel.rankedStreet != nil, let item = panel.selectedFact {
+                FactDetailPage(panel: panel, item: item, obstruction: obstruction)
+            } else if panel.rankedStreet != nil || panel.selectedFact != nil, let destination = panel.discoverReport {
+                DiscoverReportPage(panel: panel, destination: destination, obstruction: obstruction)
             } else {
-                DiscoverPage(panel: panel, obstruction: obstruction)
+                discoverRoot(obstruction: obstruction)
             }
         case .parked:
             EmptyView()
@@ -191,7 +228,9 @@ struct RiskPanel: View {
         switch page {
         case .home: HomePage(model: model, panel: panel, obstruction: obstruction)
         case .search: StreetSearchPage(model: model, panel: panel, obstruction: obstruction)
-        case .street(let street): StreetBlocksPage(model: model, panel: panel, street: street, obstruction: obstruction)
+        case .street(let street):
+            StreetBlocksPage(model: model, panel: panel, street: street, obstruction: obstruction,
+                             preview: panel.streetPreview, featured: panel.practiceBlock)
         }
     }
 
@@ -237,6 +276,7 @@ struct RiskPanel: View {
     private var pageTransition: AnyTransition {
         switch panel.move {
         case .forward, .back:
+            if reduceMotion && panel.section == .discover { return .opacity }
             let back = panel.move == .back
             return .asymmetric(
                 insertion: .move(edge: back ? .leading : .trailing).combined(with: .opacity),
@@ -338,6 +378,9 @@ private struct HomePage: View {
         .onChange(of: panel.size) { _, size in
             if size != .full { showsWeek = false }
         }
+        .onChange(of: panel.tour.step) { _, step in
+            if step == .hourly { showsWeek = false }
+        }
     }
 
     private var searchButton: some View {
@@ -360,7 +403,11 @@ private struct HomePage: View {
         case .address(let place):
             PanelTitle(symbol: "mappin.circle.fill", caption: "Selected address", title: "\(place.title)") { searchButton }
         case .outside:
-            PanelTitle(symbol: "map", title: "No matching block") { searchButton }
+            if model.locationGap == .noLocalHistory {
+                PanelTitle(symbol: "map.fill", title: "Explore parking") { searchButton }
+            } else {
+                PanelTitle(symbol: "location.magnifyingglass", title: "Find your block") { searchButton }
+            }
         case .choosing:
             PanelTitle(symbol: "location.fill", caption: "Near you", title: "Which block are you on?") { searchButton }
         case .result(let block):
@@ -378,9 +425,12 @@ private struct HomePage: View {
             SecondaryButton(title: "Try Again") { model.retryNearby() }
         case .needsPermission:
             VStack(alignment: .leading, spacing: 18) {
-                Message(model.online ? "CurbWatch sends your approximate location to load nearby streets." : "CurbWatch matches your location to the Syracuse map on this iPhone.")
+                Message(model.online ? "CurbWatch sends your approximate location to load nearby streets." : "CurbWatch checks your location against streets stored on this iPhone.")
                 VStack(spacing: 10) {
-                    PrimaryButton(title: "Use My Location", symbol: "location.fill") { model.requestLocation() }
+                    PrimaryButton(title: "Use My Location", symbol: "location.fill") {
+                        panel.tour.pickedBlock()
+                        model.requestLocation()
+                    }
                     if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
                 }
             }
@@ -398,19 +448,14 @@ private struct HomePage: View {
                 SecondaryButton(title: "Search Again") { panel.openSearch() }
             }
         case .outside:
-            VStack(alignment: .leading, spacing: 18) {
-                Message(model.online ? "No covered block matches your location. Check the map for nearby streets." : "Tap a mapped street to view parking information. Use Nearby streets in Buffalo.")
-                VStack(spacing: 10) {
-                    if !model.online { PrimaryButton(title: "Explore Syracuse", symbol: "sparkle.magnifyingglass") { model.exploreBusiestBlock() } }
-                    if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }
-                }
-            }
+            CoverageSummary(model: model, panel: panel)
         case .choosing(let candidates):
             VStack(alignment: .leading, spacing: 14) {
-                Message(model.isColorado ? "A few streets are close by. Pick yours to see parking information." : "A few streets are close by. Pick yours to see its risk.")
+                Message("A few streets are close by. Pick yours for parking information.")
                 RowGroup(items: candidates) { candidate in
                     Button {
                         model.select(candidate.block)
+                        panel.tour.pickedBlock()
                     } label: {
                         BlockRow(block: candidate.block, result: model.risk(for: candidate.block), distance: candidate.distance)
                     }
@@ -429,6 +474,50 @@ private struct HomePage: View {
             ResultDetails(model: model, block: block, showsWeek: $showsWeek) {
                 panel.openSearch(cityFirst: true)
             }
+        }
+    }
+}
+
+/// Keep the map at the current location until someone chooses a destination.
+private struct CoverageSummary: View {
+    let model: RiskModel
+    let panel: PanelModel
+    @State private var opening: StreetIndex.Match?
+    @State private var failed = false
+
+    var body: some View {
+        let gap = model.locationGap
+        VStack(alignment: .leading, spacing: 14) {
+            switch gap {
+            case .uncertain:
+                Message("Your location is approximate. Search for a street or tap a block on the map.")
+            case .betweenBlocks:
+                Message("There’s ticket history nearby. Choose your block to see it.")
+            case .noLocalHistory:
+                Message("We don’t have ticket history for this spot yet. Search for a street or address to plan ahead.")
+            }
+            let examples = StreetIndex.Example.suggestions(near: model.location.location?.coordinate, index: model.maps.index)
+            if gap == .noLocalHistory, !examples.isEmpty {
+                ExampleStreetRows(title: "Try a covered street", examples: Array(examples.prefix(2)),
+                                  opening: opening?.id) { opening = $0 }
+                if failed { Message("Couldn’t load the street. Try again.") }
+            } else {
+                PrimaryButton(title: "Choose a Street", symbol: "magnifyingglass") { panel.openSearch() }
+            }
+        }
+        .task(id: opening?.id) {
+            guard let match = opening else { return }
+            failed = false
+            do {
+                let preview = try await StreetPreview.load(match, maps: model.maps)
+                guard !Task.isCancelled, panel.section == .risk, panel.page == .home,
+                      model.phase == .outside, model.locationGap == .noLocalHistory else { return }
+                panel.open(preview.street, preview: preview)
+            } catch {
+                guard !Task.isCancelled else { return }
+                failed = true
+            }
+            opening = nil
         }
     }
 }
@@ -453,6 +542,8 @@ private struct ResultHeader: View {
             here ? "Buffalo · You're on" : "Buffalo · Checking"
         } else if model.displayedCityCode == DCTicketServices.code {
             here ? "Washington, DC · You're on" : "Washington, DC · Checking"
+        } else if model.isColorado, let city = model.city {
+            here ? "\(city.city) · You're on" : "\(city.city) · Checking"
         } else {
             here ? "You're on" : "Checking"
         }
@@ -508,6 +599,7 @@ private struct ResultSummary: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .tourTarget(.risk)
                 Spacer(minLength: 18)
                 stayPicker
                 Spacer(minLength: 18)
@@ -517,8 +609,8 @@ private struct ResultSummary: View {
             .sensoryFeedback(.impact(weight: .light), trigger: block.id)
         } else if model.city?.streetsOnly == true {
             VStack(alignment: .leading, spacing: 12) {
-                Text("This city has no data available.").font(.headline)
-                Text("Check posted signs for parking rules.")
+                Text("Street map").font(.headline)
+                Text("Block ticket history is unavailable here. Check posted signs for parking rules.")
                     .foregroundStyle(.secondary)
             }
         } else if model.city?.citywide != nil {
@@ -529,7 +621,7 @@ private struct ResultSummary: View {
                 } else {
                     Text("No area schedule published here.")
                 }
-                Text("Check signs for your side of the street. Denver publishes ticket counts citywide only.")
+                Text("Check signs for your side of the street. Ticket totals cover the whole city.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Citywide tickets") { panel.size = panel.size == .full ? .summary : .full }
@@ -615,11 +707,11 @@ private struct ResultSummary: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
             // Extend the tap target into the spacing on either side of the row.
-            .padding(.vertical, 15)
+            .padding(.vertical, PanelMetrics.hourlyTapPadding)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .padding(.vertical, -15)
+        .padding(.vertical, -PanelMetrics.hourlyTapPadding)
         .accessibilityHint(chartHint)
     }
 
@@ -630,6 +722,7 @@ private struct ResultSummary: View {
 }
 
 private struct ResultDetails: View {
+    @Environment(FirstRunTour.self) private var tour
     let model: RiskModel
     let block: StreetBlock
     @Binding var showsWeek: Bool
@@ -640,11 +733,24 @@ private struct ResultDetails: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let city = model.city, model.risk(for: block) != nil {
                     RiskChartPager(showsWeek: $showsWeek) {
-                        HourlyRiskChart(points: model.hourlyRisk(for: block), now: hoursSinceMidnight(clock), clock: clock)
+                        HourlyRiskChart(points: model.hourlyRisk(for: block), now: hoursSinceMidnight(clock),
+                                        clock: clock, practiceHour: tour.targetHour, onInspect: tour.inspect)
+                            .tourContext(.hourly)
                     } week: {
                         BlockWeek(block: block, city: city, clock: clock, now: model.now)
                     }
                     .id(block.id)
+                    .onChange(of: showsWeek) { _, week in
+                        if week, tour.step == .hourly { tour.finish() }
+                    }
+                    .onChange(of: block.key) {
+                        if tour.step?.needsFullPanel == true { tour.finish() }
+                    }
+                }
+                if let result = model.risk(for: block), result.level > RiskLevel(chance: result.chance) {
+                    Text("Repeated ticketing at these hours on similar days raises the risk level. The percentage counts only matching days of the week.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 if let better = model.betterTime(for: block) {
                     BetterTimeRow(better: better, stayHours: model.stayHours, clock: clock)
@@ -662,6 +768,8 @@ private struct ResultDetails: View {
                     Text(city.attribution).font(.caption2).foregroundStyle(.secondary)
                 } else {
                     BlockHistory(count: block.ticketCount, category: block.topCategories.first, fine: block.typicalFine)
+                        .tourTarget(.history)
+                        .id(FirstRunTour.Step.history)
                 }
                 if let insights = model.insights {
                     ExploreCityRow(insights: insights, onExplore: onExplore)
@@ -683,9 +791,16 @@ private struct ResultDetails: View {
                         .scrollIndicators(.hidden)
                     }
                 }
-                if model.displayedCityCode == NYCTicketServices.code {
-                    Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                if let city = model.city, city.citywide == nil, !city.streetsOnly {
+                    let format = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: city.timeZone)
+                    if model.displayedCityCode == NYCTicketServices.code {
+                        Text("Some NYC tickets can’t be matched to a block. Activity may be higher than shown.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Text("How often this block was ticketed, from \(city.attribution) records \(city.coverageStart.formatted(format)) to \(city.coverageEnd.formatted(format)). Past tickets don't guarantee future ones.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

@@ -105,6 +105,7 @@ struct DriverPreferences: Codable, Sendable {
     var remind: Bool?
     var lead: Int?
     var ticketAlerts: Bool?
+    var tourTips: [String]?
 
     static func contact(_ profile: DriverProfile) -> Self {
         let avatar: String = switch profile.avatar {

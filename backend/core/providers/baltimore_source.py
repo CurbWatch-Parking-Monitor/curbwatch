@@ -46,14 +46,17 @@ def tickets(first, last, undated, version):
     if undated:
         period = f"({period} OR ViolDate IS NULL)"
     where = f"{PARKING} AND {period}"
-    ids = arcgis.membership(FINANCE, where)
+    # Several early quarters have no citations. Only advance across a gap
+    # with an explicit empty ID list, a matching count and a stable revision.
+    ids = arcgis.inventory(FINANCE, where)
     count = arcgis.request(baltimore.URL, where=where, returnCountOnly="true")["count"]
-    if count != len(ids):
+    if type(count) is not int or count != len(ids):
         raise ImportValidationError("Incomplete Baltimore parking inventory")
-    for feature in arcgis.records(FINANCE, FIELDS, ids=ids, where=where, oid="ESRI_OID"):
-        # The object ID is a paging cursor, not a durable identifier.
-        row = feature["attributes"]
-        yield {"attributes": {k: row[k] for k in FIELDS.split(",")}}
+    if ids:
+        for feature in arcgis.records(FINANCE, FIELDS, ids=ids, where=where, oid="ESRI_OID"):
+            # The object ID is a paging cursor, not a durable identifier.
+            row = feature["attributes"]
+            yield {"attributes": {k: row[k] for k in FIELDS.split(",")}}
     if revision() != version:
         raise ImportValidationError("Baltimore changed during download")
 

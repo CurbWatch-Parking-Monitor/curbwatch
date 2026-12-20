@@ -69,6 +69,25 @@ class BaltimoreSource(SimpleTestCase):
             with self.assertRaises(ImportValidationError):
                 archive.identify(ticket(1, LAST, code=code))
 
+    def test_empty_historical_quarter_requires_independent_confirmation(self):
+        empty = {"objectIds": []}
+        gap = (date(2003, 8, 6), date(2003, 11, 3), False, 2)
+        valid = [empty, {"count": 0}, {"editingInfo": {"lastEditDate": 2}}]
+        with patch.object(source.arcgis, "request", side_effect=valid):
+            self.assertEqual(list(source.tickets(*gap)), [])
+        for invalid in [
+            [{"objectIds": None}],
+            [empty | {"exceededTransferLimit": True}],
+            [empty, {"count": 1}],
+            [empty, {"count": False}],
+            [empty, {"count": 0}, {"editingInfo": {"lastEditDate": 3}}],
+        ]:
+            with (
+                patch.object(source.arcgis, "request", side_effect=invalid),
+                self.assertRaises(ImportValidationError),
+            ):
+                list(source.tickets(*gap))
+
     def test_count_identity_revision_and_public_fields(self):
         row = ticket(1, LAST)
         page = {

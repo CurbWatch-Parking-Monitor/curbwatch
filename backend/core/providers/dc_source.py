@@ -53,10 +53,17 @@ def request(url, **params):
             time.sleep(2**attempt)
 
 
-def membership(url, where="1=1"):
+def inventory(url, where):
     data = request(url + "/query", where=where, returnIdsOnly="true")
-    ids = sorted(data["objectIds"] or [])
-    if not ids or len(ids) != len(set(ids)) or data.get("exceededTransferLimit"):
+    ids = data.get("objectIds")
+    if not isinstance(ids, list) or len(ids) != len(set(ids)) or data.get("exceededTransferLimit"):
+        raise ImportValidationError("Invalid ArcGIS source IDs")
+    return sorted(ids)
+
+
+def membership(url, where="1=1"):
+    ids = inventory(url, where)
+    if not ids:
         raise ImportValidationError("Invalid ArcGIS source IDs")
     return ids
 

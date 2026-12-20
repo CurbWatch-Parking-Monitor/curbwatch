@@ -7,7 +7,7 @@ import Testing
     let midtown = CLLocationCoordinate2D(latitude: 40.758, longitude: -73.978)
 
     @Test func streetDirectoryWorksOutsideTheGPSCity() throws {
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let matches = try index.search("Fifth Avenue", near: syracuse)
         let alternate = try index.search("5th Ave.", near: syracuse)
         #expect(!matches.contains { $0.name.hasPrefix("15 AVE") })
@@ -15,7 +15,7 @@ import Testing
         let match = try #require(matches.first { $0.name == "5 AVE · Manhattan" })
         let qualified = try index.search("Fifth Avenue, Manhattan, NY", near: syracuse)
         #expect(qualified.first?.name == match.name)
-        let preview = try #require(try StreetPreview(match: match, near: midtown))
+        let preview = try #require(try StreetPreview(index: MapFixture.index(), match: match, near: midtown))
         #expect(preview.map.streets.count == 1)
         let nearest = try #require(preview.map.candidates(near: midtown, within: 2_000).first)
         #expect(preview.street.blockIDs.first == nearest.id)
@@ -24,10 +24,10 @@ import Testing
     }
 
     @Test func wideRegionDrawsOnlyOneCity() throws {
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let point = MKMapPoint(midtown)
         let view = MKMapRect(x: point.x - 5_000_000, y: point.y - 5_000_000, width: 10_000_000, height: 10_000_000)
-        let city = try #require(StreetIndex.Coverage.visible(in: view))
+        let city = try #require(index.visible(in: view))
         #expect(city.code == NYCTicketServices.code)
         let window = HourWindow(weekday: 3, startHour: 9, hourCount: 2)
         var count = 0
@@ -43,10 +43,10 @@ import Testing
     }
 
     @MainActor @Test func addressMatchKeepsThePinAndDoesNotInventRisk() async throws {
-        let model = RiskModel()
+        let model = RiskModel(maps: OfflineMaps(index: try MapFixture.index()))
         await model.prepareCity()
-        let street = try #require(try StreetIndex().search("Fifth Avenue", near: syracuse).first { $0.name == "5 AVE · Manhattan" })
-        let preview = try #require(try StreetPreview(match: street, near: midtown))
+        let street = try #require(try MapFixture.index().search("Fifth Avenue", near: syracuse).first { $0.name == "5 AVE · Manhattan" })
+        let preview = try #require(try StreetPreview(index: MapFixture.index(), match: street, near: midtown))
         let block = preview.map.blocks[preview.street.blockIDs[0]]
         let coordinate = block.lines[0][0]
         let address = SearchAddress(title: "Fifth Avenue", detail: "New York, NY",
@@ -64,7 +64,7 @@ import Testing
     }
 
     @Test func confirmedBlockSurvivesRefreshAndGPSJitter() throws {
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let (_, map) = try #require(try index.neighborhood(at: midtown))
         let block = try #require(map.candidates(near: midtown, within: 200).first?.block)
         var memory = BlockMemory(block, confirmed: true)

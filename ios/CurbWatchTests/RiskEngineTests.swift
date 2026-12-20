@@ -29,6 +29,21 @@ import Testing
         return (map, block)
     }
 
+    @Test func serverLevelIsIndependentOfHistoricalPercentage() {
+        let (map, original) = city(masks: [:])
+        let runs = Data(Array(repeating: [UInt8(255), UInt8(133)], count: 16).flatMap { $0 } + [120, 133])
+        let block = StreetBlock(id: 0, streetID: 0, streetName: "Waverly Ave", number: 200, from: "", to: "",
+                                lines: original.lines, ticketCount: 50, typicalFine: nil, topCategories: [],
+                                masks: [], windows: runs)
+        for window in [HourWindow(weekday: 3, startHour: 14, hourCount: 1),
+                       HourWindow(weekday: 6, startHour: 23, hourCount: 25)] {
+            let result = map.risk(for: block, in: window)
+            #expect(result.level == .high)
+            #expect(result.ticketedDays == 5)
+            #expect(result.chance == 5.0 / 52.0)
+        }
+    }
+
     @Test func noBlockHistoryDiffersFromAnEmptyHour() {
         let window = HourWindow(weekday: 0, startHour: 9, hourCount: 1)
         let (empty, unobserved) = city(masks: [:], ticketCount: 0)

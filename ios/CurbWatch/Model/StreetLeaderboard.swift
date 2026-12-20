@@ -78,7 +78,7 @@ struct StreetStanding: Identifiable, Sendable {
 
 extension MobileAPI {
     func weeklyStreets() async throws -> [CityStreetWeek] {
-        let data = try await send("streets/leaderboards/", method: "GET")
+        let data = try await AccountSession.shared.privateRequest("streets/leaderboards/")
         return try Self.decodeWeeks(data)
     }
 

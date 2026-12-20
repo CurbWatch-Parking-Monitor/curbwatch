@@ -44,7 +44,6 @@ struct AccountRoot: View {
                     .sentryReplayMask()
                     .disabled(signingIn)
                     .onAppear { reveal.ready(.login) }
-                    .task { await model.prepareCity() }
             }
         }
         .background {

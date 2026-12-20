@@ -1,6 +1,6 @@
 import Foundation
 
-/// City-wide patterns from the bundled year of tickets: when they get written,
+/// City-wide patterns from the current release: when they get written,
 /// which streets are busiest at a given hour, and what they are for. Built once,
 /// off the main thread, when the city loads.
 struct CityInsights: Sendable {
@@ -35,6 +35,23 @@ struct CityInsights: Sendable {
     private let busiest: [[BusyStreet]]
 
     init(city: CityRiskMap) {
+        if let summary = city.summary, summary.grid.count == 168, summary.ranking.count == 168 {
+            let entries = Dictionary(uniqueKeysWithValues: city.streets.map { ($0.name, $0) })
+            let n = summary.categories.values.reduce(0, +)
+            weeks = city.weeks
+            slotActivity = summary.grid
+            peakActivity = summary.grid.max() ?? 0
+            categories = summary.categories.filter { $0.value > 0 }
+                .map { Category(name: $0.key, count: $0.value, share: Double($0.value) / Double(max(n, 1))) }
+                .sorted { $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count }
+            busiest = summary.ranking.map { ranks in
+                ranks.compactMap { rank in
+                    guard let street = entries[rank.name] else { return nil }
+                    return BusyStreet(street: street, ticketedDays: rank.n, comparableDays: city.weeks)
+                }
+            }
+            return
+        }
         let all = city.allDatesMask
         var activity = [Int](repeating: 0, count: 168)
         for block in city.blocks {
@@ -48,7 +65,7 @@ struct CityInsights: Sendable {
         for street in city.streets {
             for slot in 0..<168 {
                 var ticketed: UInt64 = 0
-                for id in street.blockIDs { ticketed |= city.blocks[id].masks[slot] }
+                for id in street.blockIDs where city.blocks[id].masks.indices.contains(slot) { ticketed |= city.blocks[id].masks[slot] }
                 days[slot] = (ticketed & all).nonzeroBitCount
             }
             for slot in 0..<168 where days[slot] > 0 {

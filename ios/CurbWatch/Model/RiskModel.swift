@@ -53,6 +53,7 @@ final class RiskModel {
     /// GPS fixes worse than this are never trusted to pick a block on their own.
     static let maxTrustedAccuracy = 60.0
 
+    private(set) var maps: OfflineMaps
     let location = LocationService()
     let parking = ParkingStore()
     let profile = ProfileStore()
@@ -83,6 +84,9 @@ final class RiskModel {
         rememberedBlock = nil
         cachedStay = nil
         suspendNearby()
+        maps = OfflineMaps()
+        replaceMap(nil)
+        loadedRevision = nil
         manualBlockID = nil
         manualAnchor = nil
         localCandidates = []
@@ -134,6 +138,16 @@ final class RiskModel {
             await AccountSession.shared.push.restoreRegistration(data.pushRegistered == true)
         } catch {
             guard generation == token, AccountSession.shared.user?.id == owner else { return }
+            // Only an unexpired Keychain session with completed downloads can
+            // open a saved map when the initial account request is unavailable.
+            if initial, AccountSession.isTemporary(error), let disk = AccountSession.shared.mapStorage {
+                await maps.restore(disk)
+                guard generation == token, AccountSession.shared.user?.id == owner else { return }
+                if !maps.installed.isEmpty {
+                    readyOwner = owner
+                    return
+                }
+            }
             if error is DecodingError {
                 accountError = "CurbWatch couldn’t read the account update. Try again later."
             } else if (error as? MobileAPI.Failure)?.status == 429 {
@@ -204,7 +218,8 @@ final class RiskModel {
     /// from it hands control back to GPS.
     @ObservationIgnored private var manualAnchor: CLLocation?
 
-    init() {
+    init(maps: OfflineMaps = OfflineMaps()) {
+        self.maps = maps
         location.onUpdate = { [weak self] location in self?.locationChanged(location) }
     }
 
@@ -305,7 +320,7 @@ final class RiskModel {
     func retryNearby() {
         checkingCoverage = true
         queryCenter = nil
-        if let fix = location.location { locationChanged(fix) }
+        Task { await load() }
     }
 
     private func fetchNearby(_ fix: CLLocation) {
@@ -325,7 +340,19 @@ final class RiskModel {
         download = Task {
             let started = Date.now
             do {
-                let (map, code, clipped) = try await MobileAPI.shared.nearby(point)
+                let result: (CityRiskMap?, String?, Bool)
+                do {
+                    result = try await MobileAPI.shared.nearby(point)
+                } catch {
+                    guard AccountSession.isTemporary(error), let index = maps.index else { throw error }
+                    let coordinate = fix.coordinate
+                    let local = try await Task.detached {
+                        try index.neighborhood(at: coordinate, radius: 1000)
+                    }.value
+                    guard let local, maps.installed[local.0] != nil else { throw error }
+                    result = (local.1, local.0, false)
+                }
+                let (map, code, clipped) = result
                 guard !Task.isCancelled, online, location.authorization == .allowed else { return }
                 replaceMap(map, code: code)
                 noCoverage = map == nil
@@ -350,42 +377,48 @@ final class RiskModel {
 
     // MARK: - Loading
 
-    @ObservationIgnored private var cityLoad: Task<(CityRiskMap, TicketLocator, CityInsights), Error>?
+    private var loadedRevision: String?
 
-    /// Warm just the bundled street data while the account form is on screen.
-    /// A fast sign-in and the map share the same read.
     func prepareCity() async {
-        guard locationMap == nil else { return }
         guard !online else { return }
-        let generation = mapRevision
-        let load = cityLoad ?? Task.detached(priority: .userInitiated) {
-            let city = try CityRiskMap.loadBundled()
-            return (city, TicketLocator(city: city), CityInsights(city: city))
-        }
-        cityLoad = load
-        defer { cityLoad = nil }
+        let token = generation
+        let code = OfflineMaps.syracuse
         do {
-            let (city, locator, insights) = try await load.value
-            guard self.locationMap == nil, !online, mapRevision == generation else { return }
-            self.locationMap = city
-            cityCode = "us-ny-syracuse"
-            self.locationInsights = insights
+            try await maps.open()
+            guard let index = maps.index, let revision = index.releases[code]?.revision else {
+                throw CityRiskMap.LoadError.missing
+            }
+            if locationMap != nil, loadedRevision == revision { return }
+            try await maps.prepare(code: code)
+            let (city, locator, insights) = try await Task.detached(priority: .userInitiated) {
+                guard let city = try index.readMap(code: code) else { throw CityRiskMap.LoadError.missing }
+                return (city, TicketLocator(city: city), CityInsights(city: city))
+            }.value
+            guard generation == token, !online, maps.index === index else { return }
+            let key = inspectingMap ? nil : focusedBlock?.key
+            replaceMap(city, code: code)
+            if let key { manualBlockID = city.blocks.first(where: { $0.key == key })?.id }
+            loadedRevision = revision
+            locationInsights = insights
             ticketLocator = locator
-            didFailToLoad = false
+            if let fix = location.location { updateCandidates(fix) }
         } catch {
-            didFailToLoad = true
+            if generation == token && !online { didFailToLoad = true }
         }
     }
 
     func load() async {
-        if online {
-            await resumeParking()
-            return
+        let token = generation
+        do { try await maps.open() }
+        catch {
+            guard generation == token else { return }
+            didFailToLoad = true
         }
-        await prepareCity()
-        guard !Task.isCancelled, city != nil else { return }
-        if let current = location.location { locationChanged(current) }
+        guard generation == token else { return }
+        if !online { await prepareCity() }
+        guard generation == token else { return }
         await resumeParking()
+        await maps.sync()
     }
 
     func resumeParking() async {
@@ -405,7 +438,7 @@ final class RiskModel {
             locationChanged(fix)
         }
         if let session = parking.session, let key = session.blockKey, parkedBlock == nil {
-            try? await StreetDownloads.shared.prepare(around: session.coordinate, radius: 150)
+            try? await maps.prepare(around: session.coordinate, radius: 150)
             guard !Task.isCancelled, parking.session?.blockKey == key else { return }
             cachedStay = nil
             parkingDataRevision &+= 1
@@ -517,7 +550,7 @@ final class RiskModel {
         if locationMap?.blocks.contains(where: { $0.key == key }) == true { return locationMap }
         _ = parkingDataRevision
         if cachedStay?.key != key {
-            cachedStay = (key, try? StreetIndex().neighborhood(at: session.coordinate, radius: 150)?.1)
+            cachedStay = (key, try? maps.index?.neighborhood(at: session.coordinate, radius: 150)?.1)
         }
         return cachedStay?.map
     }
@@ -525,7 +558,12 @@ final class RiskModel {
     var parkedBlock: StreetBlock? {
         guard let city = parkingMap, let session = parking.session else { return nil }
         if let key = session.blockKey { return city.blocks.first { $0.key == key } }
-        guard !online, city.blocks.indices.contains(session.blockID) else { return nil }
+        guard !online else { return nil }
+        if let keys = maps.index?.releases[OfflineMaps.syracuse]?.header.legacyKeys {
+            guard keys.indices.contains(session.blockID) else { return nil }
+            return city.blocks.first { $0.key == keys[session.blockID] }
+        }
+        guard city.blocks.indices.contains(session.blockID) else { return nil }
         return city.blocks[session.blockID]
     }
 
@@ -666,7 +704,7 @@ final class RiskModel {
         manualAnchor = nil
         manualBlockID = nil
         searchedAddress = address
-        guard let (code, map) = try? StreetIndex().neighborhood(at: address.coordinate),
+        guard let (code, map) = try? maps.index?.neighborhood(at: address.coordinate),
               let candidate = map.candidates(near: address.coordinate, within: 60).first(where: {
                   address.matches($0.block.streetName)
               }) else { return }
@@ -682,7 +720,7 @@ final class RiskModel {
             select(match.block)
             return match.block.id
         }
-        guard let (code, map) = try? StreetIndex().neighborhood(at: coordinate),
+        guard let (code, map) = try? maps.index?.neighborhood(at: coordinate),
               let match = map.candidates(near: coordinate, within: 40).first else { return nil }
         inspection = (code, map)
         select(match.block)

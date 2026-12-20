@@ -26,7 +26,8 @@ struct RiskResult: Equatable, Sendable {
     let comparableDays: Int
 
     var chance: Double { comparableDays > 0 ? Double(ticketedDays) / Double(comparableDays) : 0 }
-    var level: RiskLevel { RiskLevel(chance: chance) }
+    var computedLevel: RiskLevel? = nil
+    var level: RiskLevel { computedLevel ?? RiskLevel(chance: chance) }
 }
 
 /// Wall-clock arithmetic in the city's own time zone, whatever the phone's zone is.
@@ -111,11 +112,16 @@ extension CityRiskMap {
     /// one ticket during the window. Exact for multi-hour windows (no independence
     /// assumption), because each hour stores which dates were ticketed.
     func risk(for block: StreetBlock, in window: HourWindow) -> RiskResult {
+        if let value = block.windows?.activityByte(for: window) {
+            return RiskResult(window: window, ticketedDays: Int(value & 63), comparableDays: weeks,
+                              computedLevel: RiskLevel(rawValue: Int(value >> 6)))
+        }
         var ticketed: UInt64 = 0
         for offset in 0..<window.hourCount {
             let absoluteHour = window.startHour + offset
             let daysLater = absoluteHour / 24
             let weekday = (window.weekday + daysLater) % 7
+            guard !block.masks.isEmpty else { break }
             let mask = block.masks[weekday * 24 + absoluteHour % 24]
             ticketed |= align(mask, daysLater: daysLater, after: window.weekday)
         }
@@ -137,5 +143,24 @@ extension CityRiskMap {
         let later = (weekday + daysLater) % 7
         let back = { (day: Int) in (endWeekday - day + 7) % 7 }  // days before coverageEnd
         return (back(later) - back(weekday) + daysLater) / 7
+    }
+}
+
+extension Data {
+    /// The server packs a level (high two bits) and distinct day count
+    /// for 25 possible durations starting at each hour of the week.
+    func activityByte(for window: HourWindow) -> UInt8? {
+        guard (1...25).contains(window.hourCount), count.isMultiple(of: 2) else { return nil }
+        var offset = (window.weekday * 24 + window.startHour) * 25 + window.hourCount - 1
+        return withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            for i in stride(from: 0, to: bytes.count, by: 2) {
+                offset -= Int(bytes[i])
+                if offset < 0 {
+                    let value = bytes[i + 1]
+                    return value >> 6 <= 2 ? value : nil
+                }
+            }
+            return nil
+        }
     }
 }

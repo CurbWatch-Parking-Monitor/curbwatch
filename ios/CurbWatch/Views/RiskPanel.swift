@@ -101,7 +101,7 @@ struct RiskPanel: View {
                     StreetBlocksPage(model: model, panel: panel, street: preview.street, obstruction: obstruction)
                         .transition(pageTransition)
                 } else if panel.showsLeaderboard {
-                    StreetLeaderboardPage(panel: panel, obstruction: obstruction)
+                    StreetLeaderboardPage(maps: model.maps, panel: panel, obstruction: obstruction)
                         .transition(pageTransition)
                 } else {
                     DiscoverPage(panel: panel, obstruction: obstruction)
@@ -164,7 +164,7 @@ struct RiskPanel: View {
             if let parent = panel.vehiclePage.parent { vehiclesPage(parent, obstruction: obstruction) }
         case .discover:
             if panel.rankedStreet != nil {
-                StreetLeaderboardPage(panel: panel, obstruction: obstruction)
+                StreetLeaderboardPage(maps: model.maps, panel: panel, obstruction: obstruction)
             } else {
                 DiscoverPage(panel: panel, obstruction: obstruction)
             }
@@ -374,15 +374,11 @@ private struct HomePage: View {
         case .loading:
             Message("Getting a year of ticket history ready.")
         case .failed:
-            if model.online {
-                Message("Check your connection or switch to the offline map in Settings.")
-                SecondaryButton(title: "Try Again") { model.retryNearby() }
-            } else {
-                Message("Reinstall CurbWatch to restore its street data.")
-            }
+            Message("Couldn’t open this map. Check your connection or update your downloads in Settings.")
+            SecondaryButton(title: "Try Again") { model.retryNearby() }
         case .needsPermission:
             VStack(alignment: .leading, spacing: 18) {
-                Message(model.online ? "CurbWatch sends your approximate location to load nearby streets." : "CurbWatch matches your location to the offline Syracuse map on this iPhone.")
+                Message(model.online ? "CurbWatch sends your approximate location to load nearby streets." : "CurbWatch matches your location to the Syracuse map on this iPhone.")
                 VStack(spacing: 10) {
                     PrimaryButton(title: "Use My Location", symbol: "location.fill") { model.requestLocation() }
                     if model.city != nil { SecondaryButton(title: "Choose a Street") { panel.openSearch() } }

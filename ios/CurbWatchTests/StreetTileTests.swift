@@ -1,4 +1,3 @@
-import Compression
 import CryptoKit
 import MapKit
 import Testing
@@ -10,56 +9,76 @@ import Testing
         func record() { count += 1 }
     }
 
-    private func fixture() throws -> (StreetTile, Data) {
-        // Unique bytes keep this test isolated from previous runs and real map data.
-        let raw = Data(UUID().uuidString.utf8)
-        let digest = SHA256.hash(data: raw).withUnsafeBytes(StreetTile.key)
-        let tile = StreetTile(id: 0, digest: digest, size: raw.count, bundled: false)
-        var packed = Data(count: 256)
-        let count = packed.withUnsafeMutableBytes { output in
-            raw.withUnsafeBytes { input in
-                compression_encode_buffer(output.baseAddress!.assumingMemoryBound(to: UInt8.self), output.count,
-                                          input.baseAddress!.assumingMemoryBound(to: UInt8.self), input.count,
-                                          nil, COMPRESSION_ZLIB)
-            }
-        }
-        try #require(count > 0)
-        return (tile, packed.prefix(count))
+    private func fixture() -> (MapRelease.Part, Data) {
+        let raw = Data("[{\"name\":\"Waverly Ave\",\"blocks\":[]}]".utf8)
+        let hash = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        return (MapRelease.Part(hash: hash, length: raw.count, size: raw.count, streets: ["Waverly Ave"],
+                                bounds: [-76.14, 43, -76.13, 43.1]), raw)
     }
 
     @Test func repeatedAndSimultaneousRequestsReuseTheSameFile() async throws {
-        let (tile, packed) = try fixture()
-        let file = StreetTile.folder.appending(path: tile.digest)
-        defer { try? FileManager.default.removeItem(at: file) }
+        let (tile, bytes) = fixture()
         let requests = Requests()
-        let downloads = StreetDownloads { name in
-            #expect(name == tile.digest)
+        let disk = MapStorage(token: UUID().uuidString) { path in
+            #expect(path == "maps/files/" + tile.hash + "/")
             await requests.record()
             try await Task.sleep(for: .milliseconds(30))
-            return packed
+            return bytes
         }
-        async let first: Void = downloads.load([tile])
-        async let second: Void = downloads.load([tile])
+        async let first: Void = disk.part(tile, install: true)
+        async let second: Void = disk.part(tile, install: false)
         _ = try await (first, second)
-        try await downloads.load([tile])
-        #expect(try Data(contentsOf: file) == packed)
-        #expect(tile.cached()?.count == tile.size)
+        try await disk.part(tile, install: true)
+        #expect(try disk.cached(tile) == bytes)
         #expect(await requests.count == 1)
+        await disk.close()
+        #expect(throws: (any Error).self) { try disk.cached(tile) }
     }
 
     @Test func rejectsWrongContentAndTruncationBeforeCaching() async throws {
-        let (tile, packed) = try fixture()
-        let (_, other) = try fixture()
-        for invalid in [other, Data(packed.prefix(4)), Data()] {
-            let downloads = StreetDownloads { _ in invalid }
-            await #expect(throws: CityRiskMap.LoadError.self) { try await downloads.load([tile]) }
-            #expect(tile.cached() == nil)
-            #expect(!FileManager.default.fileExists(atPath: StreetTile.folder.appending(path: tile.digest).path))
+        let (tile, bytes) = fixture()
+        for invalid in [Data(repeating: 0, count: bytes.count), Data(bytes.prefix(4)), Data()] {
+            let disk = MapStorage(token: UUID().uuidString) { _ in invalid }
+            await #expect(throws: CityRiskMap.LoadError.self) { try await disk.part(tile, install: true) }
+            #expect(await disk.fileNames().isEmpty)
+            await disk.close()
         }
     }
 
+    @MainActor @Test func coldStartAndInterruptedUpdatePreserveCompleteCities() async throws {
+        let (part, bytes) = fixture()
+        let index = try MapFixture.index()
+        let header = try #require(index.releases[OfflineMaps.syracuse]?.header)
+        let release = MapRelease(code: OfflineMaps.syracuse, revision: "first", header: header, files: [part])
+        struct Catalog: Encodable { let version = 1; let cities: [MapRelease] }
+        let catalog = try JSONEncoder().encode(Catalog(cities: [release]))
+        let token = UUID().uuidString
+        let disk = MapStorage(token: token) { path in path == "maps/catalog/" ? catalog : bytes }
+        let maps = OfflineMaps()
+        await maps.restore(disk)
+        await maps.sync(manual: true)
+        #expect(maps.installed[release.code]?.revision == "first")
+        let cold = OfflineMaps()
+        let isolated = MapStorage(token: UUID().uuidString) { _ in throw URLError(.notConnectedToInternet) }
+        #expect(throws: (any Error).self) { try isolated.cached(part) }
+        let offline = MapStorage(token: token) { _ in throw URLError(.notConnectedToInternet) }
+        await cold.restore(offline)
+        await cold.sync(manual: true)
+        #expect(cold.index?.releases[release.code]?.revision == "first")
+        #expect(try offline.cached(part) == bytes)
+        await cold.remove()
+        #expect(!cold.requested && cold.installed.isEmpty)
+        await disk.close()
+    }
+
+    @Test func mapsAreTestResourcesOnly() throws {
+        #expect(Bundle.main.url(forResource: "syracuse-risk", withExtension: "json") == nil)
+        #expect(Bundle.main.url(forResource: "streets", withExtension: "sqlite") == nil)
+        #expect(try MapFixture.index().coverage.count == 8)
+    }
+
     @Test func oneNeighborhoodAndOneStreetUseSubsetsOfCityData() throws {
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let code = NYCTicketServices.code
         let rect = StreetIndex.region(at: .init(latitude: 40.758, longitude: -73.978))
         let all = try index.tiles(code: code)

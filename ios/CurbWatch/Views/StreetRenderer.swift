@@ -4,6 +4,7 @@ import SwiftUI
 /// One overlay across all zoom levels. MapKit splits it into visible map rectangles,
 /// clips them and redraws only the newly exposed parts during a pan.
 final class StreetLayer: NSObject, MKOverlay {
+    let index: StreetIndex
     let area: StreetIndex.Coverage
     var coordinate: CLLocationCoordinate2D { MKMapPoint(x: area.bounds.midX, y: area.bounds.midY).coordinate }
     var boundingMapRect: MKMapRect { area.bounds }
@@ -11,7 +12,8 @@ final class StreetLayer: NSObject, MKOverlay {
     let custom: Bool
     let overrides: [String: Int]
 
-    init(area: StreetIndex.Coverage, window: HourWindow, custom: Bool, overrides: [String: Int]) {
+    init(index: StreetIndex, area: StreetIndex.Coverage, window: HourWindow, custom: Bool, overrides: [String: Int]) {
+        self.index = index
         self.area = area
         self.window = window
         self.custom = custom
@@ -61,7 +63,7 @@ final class StreetRenderer: MKOverlayRenderer {
         let rect = mapRect.insetBy(dx: -4 / scale, dy: -4 / scale).intersection(layer.boundingMapRect)
         guard !rect.isNull else { return }
         do {
-            let index = try StreetIndex()
+            let index = layer.index
             try index.draw(in: rect, activeCity: layer.area.code, window: layer.window, overrides: layer.overrides) { level, bytes in
                 let i = level + 1
                 StreetIndex.readLines(bytes) { points in

@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test func visibleStreetCoverageFollowsTheCamera() throws {
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let window = HourWindow(weekday: 0, startHour: 10, hourCount: 2)
         func count(_ latitude: Double, _ longitude: Double, radius: Double) throws -> Int {
             let center = MKMapPoint(CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
@@ -68,14 +68,14 @@ import Testing
     }
 
     @MainActor @Test func browsingAnotherCityKeepsParkingAndVehicleContext() async throws {
-        let model = RiskModel()
+        let model = RiskModel(maps: OfflineMaps(index: try MapFixture.index()))
         await model.prepareCity()
         let home = try #require(model.locationMap?.blocks.first)
         let stay = ParkingSession(blockID: home.id, start: .now, hours: 2,
                                   latitude: home.center.latitude, longitude: home.center.longitude)
         model.parking.restore(AccountStay(stay, city: "us-ny-syracuse"), preferences: DriverPreferences())
         let point = CLLocationCoordinate2D(latitude: 40.754, longitude: -73.986)
-        let (_, nyc) = try #require(try StreetIndex().neighborhood(at: point))
+        let (_, nyc) = try #require(try MapFixture.index().neighborhood(at: point))
         let block = try #require(nyc.candidates(near: point, within: 180).first?.block)
         #expect(model.selectBlock(near: block.lines[0][0]) != nil)
         #expect(model.displayedCityCode == NYCTicketServices.code)
@@ -83,7 +83,7 @@ import Testing
         #expect(model.ticketCity == "us-ny-syracuse")
         #expect(model.parkingOutlook?.block == home)
         let bethesda = CLLocationCoordinate2D(latitude: 38.988, longitude: -77.097)
-        let (code, county) = try #require(try StreetIndex().neighborhood(at: bethesda))
+        let (code, county) = try #require(try MapFixture.index().neighborhood(at: bethesda))
         #expect(code == MontgomeryTicketServices.code)
         let street = try #require(county.blocks.first(where: { $0.ticketCount > 0 }))
         let days = try #require(street.weekdays)
@@ -100,7 +100,7 @@ import Testing
     }
 
     @Test func indexedColorsMatchTheBlockDialAcrossMidnight() throws {
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let location = CLLocationCoordinate2D(latitude: 40.754, longitude: -73.986)
         let (code, map) = try #require(try index.neighborhood(at: location))
         #expect(code == NYCTicketServices.code)

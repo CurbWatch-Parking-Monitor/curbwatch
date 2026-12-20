@@ -189,6 +189,12 @@ struct RiskHomeView: View {
             #endif
         }
         .task { await keepTime() }
+        .onChange(of: model.maps.index?.releases[OfflineMaps.syracuse]?.revision) { previous, _ in
+            if previous != nil { Task { await model.prepareCity() } }
+        }
+        .onChange(of: model.maps.connected) { _, connected in
+            if connected { Task { await model.reloadAccount(); await model.load() } }
+        }
         .onChange(of: model.garage.monitorsTickets, initial: true) { _, enabled in
             TicketRefresh.schedule(enabled: enabled)
             if enabled, scenePhase == .active { checkVehiclesIfStale() }
@@ -275,7 +281,7 @@ struct RiskHomeView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { cancelStreetFocus(); return }
             model.now = .now
-            Task { await model.resumeParking() }
+            Task { await model.resumeParking(); await model.maps.sync() }
             if panel.section == .vehicles || model.garage.monitorsTickets { checkVehiclesIfStale() }
         }
     }

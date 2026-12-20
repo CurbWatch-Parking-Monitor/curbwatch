@@ -1195,8 +1195,8 @@ try {
       [375, 812, MONTGOMERY, "Fairmont Ave"],
       [1280, 800, DC, "10th St NW"],
       [320, 568, NYC, "W 40 St"],
-      [390, 844, BUFFALO, "Main St"],
       [390, 844, HYATTSVILLE, "W City Ave"],
+      [390, 844, BUFFALO, "Main St"],
     ]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction(
@@ -1227,6 +1227,17 @@ try {
       if (id === BOULDER || id === SPRINGS || id === HYATTSVILLE) {
         await page.getByRole("heading", { name: "This city has no data available." }).waitFor();
         assert.equal(await page.locator("cw-hourly-chart, .dial, .facts").count(), 0);
+        if (id === HYATTSVILLE) {
+          // The selected road must use the opaque gray focus stroke.
+          await page.waitForFunction(() => {
+            const canvas = document.querySelector("cw-map>canvas");
+            const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < data.length; i += 4)
+              if (data[i] === 133 && data[i+1] === 137 && data[i+2] === 144 && data[i+3] === 255)
+                return true;
+            return false;
+          });
+        }
         await shot(id.slice(6));
         assert.equal(await button("Look up parking tickets").count(), 0);
         await click("Vehicles");
@@ -1458,7 +1469,7 @@ try {
         await shot("nyc-overview-pan");
       }
     }
-    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[MONTGOMERY].point, places[DC].point, places[NYC].point, places[BUFFALO].point, places[HYATTSVILLE].point]);
+    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[MONTGOMERY].point, places[DC].point, places[NYC].point, places[HYATTSVILLE].point, places[BUFFALO].point]);
     await shot("buffalo");
     await click("Vehicles");
     await button("Buffalo ticket history").waitFor();

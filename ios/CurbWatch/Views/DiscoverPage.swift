@@ -135,6 +135,7 @@ private struct CityNight: View {
 }
 
 struct StreetLeaderboardPage: View {
+    let maps: OfflineMaps
     let panel: PanelModel
     let obstruction: PanelObstruction
     @State private var refresh = 0
@@ -159,7 +160,7 @@ struct StreetLeaderboardPage: View {
                     if board.failed && !board.usingSnapshot {
                         Text("Refresh failed. Showing the last available rankings.").font(.footnote)
                     }
-                    BoardResults(board: board, panel: panel)
+                    BoardResults(maps: maps, board: board, panel: panel)
                 }
             }
         }
@@ -196,6 +197,7 @@ private struct BoardMessage: View {
 }
 
 private struct BoardResults: View {
+    let maps: OfflineMaps
     @Bindable var board: StreetLeaderboard
     let panel: PanelModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -270,10 +272,11 @@ private struct BoardResults: View {
         mapError = false
         let match = StreetIndex.Match(code: row.city.code, city: row.city.name, name: row.entry.street)
         do {
-            try await StreetDownloads.shared.prepare(code: match.code, street: match.name)
+            guard let index = maps.index else { throw CityRiskMap.LoadError.missing }
+            try await maps.prepare(code: match.code, street: match.name)
             try Task.checkCancellation()
             let preview = try await Task.detached(priority: .userInitiated) {
-                try StreetPreview(match: match)
+                try StreetPreview(index: index, match: match)
             }.value
             guard let preview else { throw CityRiskMap.LoadError.missing }
             guard !Task.isCancelled, opening == row.id else { return }

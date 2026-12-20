@@ -1,9 +1,18 @@
 import CoreLocation
 import Foundation
 
-/// The bundled file written by `ios/Tools/build_risk_snapshot.py`.
+/// Authenticated street and activity data.
 struct RiskSnapshot: Decodable, Sendable {
-    struct Citywide: Decodable, Sendable {
+    struct Insights: Codable, Sendable {
+        struct Rank: Codable, Sendable {
+            let name: String
+            let n: Int
+        }
+        let grid: [Int]
+        let ranking: [[Rank]]
+        let categories: [String: Int]
+    }
+    struct Citywide: Codable, Sendable {
         let year: Int
         let categories: [String: Int]
 
@@ -34,6 +43,7 @@ struct RiskSnapshot: Decodable, Sendable {
         /// [[slot, mask], …]. Slot = weekday (Monday = 0) × 24 + hour. Bit i of the
         /// mask = a ticket on the i-th most recent comparable date for that weekday.
         let slots: [[Int]]?
+        let windows: Data?
         /// v2 carries historical counts from Monday through Sunday, without hour masks.
         let weekdays: [Int]?
         let sweeping: String?
@@ -49,6 +59,7 @@ struct RiskSnapshot: Decodable, Sendable {
     let categories: [String]
     let citywide: Citywide?
     let streets: [Street]
+    var insights: Insights? = nil
 }
 
 /// One block of one street (for example, the 200 block of Marshall St).
@@ -69,6 +80,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
     let topCategories: [String]
     /// 168 weekday-hour slots, Monday 00:00 first.
     let masks: [UInt64]
+    let windows: Data?
     let minLatitude: Double, maxLatitude: Double
     let minLongitude: Double, maxLongitude: Double
 
@@ -76,7 +88,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
         id: Int, streetID: Int, streetName: String, number: Int, from: String, to: String,
         lines: [[CLLocationCoordinate2D]], ticketCount: Int, typicalFine: Int?,
         topCategories: [String], masks: [UInt64], key: String? = nil, weekdays: [Int]? = nil,
-        sweeping: String? = nil
+        sweeping: String? = nil, windows: Data? = nil
     ) {
         self.id = id
         self.key = key
@@ -92,6 +104,7 @@ struct StreetBlock: Identifiable, Hashable, Sendable {
         self.typicalFine = typicalFine
         self.topCategories = topCategories
         self.masks = masks
+        self.windows = windows
         let points = lines.flatMap(\.self)
         minLatitude = points.map(\.latitude).min() ?? 0
         maxLatitude = points.map(\.latitude).max() ?? 0
@@ -153,11 +166,12 @@ struct CityRiskMap: Sendable {
     let categoryTotals: [CategoryTotal]
     let streetsOnly: Bool
     let citywide: RiskSnapshot.Citywide?
+    let summary: RiskSnapshot.Insights?
 
     init(
         city: String, timeZone: TimeZone, weeks: Int, coverageStart: Date, coverageEnd: Date,
         attribution: String, blocks: [StreetBlock], streets: [StreetEntry], categoryTotals: [CategoryTotal] = [],
-        citywide: RiskSnapshot.Citywide? = nil, streetsOnly: Bool = false
+        citywide: RiskSnapshot.Citywide? = nil, streetsOnly: Bool = false, summary: RiskSnapshot.Insights? = nil
     ) {
         self.city = city
         self.timeZone = timeZone
@@ -169,6 +183,7 @@ struct CityRiskMap: Sendable {
         self.streets = streets
         self.categoryTotals = categoryTotals
         self.citywide = citywide
+        self.summary = summary
         self.streetsOnly = streetsOnly
         endWeekday = CityClock(timeZone: timeZone).weekday(of: coverageEnd)
     }
@@ -221,7 +236,17 @@ struct CityRiskMap: Sendable {
                 for pair in raw.cats ?? [] where pair.count == 2 && categoryCounts.indices.contains(pair[0]) {
                     categoryCounts[pair[0]] += max(0, pair[1])
                 }
-                var masks = [UInt64](repeating: 0, count: 7 * 24)
+                if let data = raw.windows {
+                    guard data.count.isMultiple(of: 2), data.count <= 8400 else { throw LoadError.invalid }
+                    var length = 0
+                    for i in stride(from: 0, to: data.count, by: 2) {
+                        guard data[i] > 0, data[i+1] >> 6 <= 2, Int(data[i+1] & 63) <= snapshot.weeks
+                        else { throw LoadError.invalid }
+                        length += Int(data[i])
+                    }
+                    guard length == 4200 else { throw LoadError.invalid }
+                }
+                var masks = [UInt64](repeating: 0, count: raw.windows == nil && snapshot.insights == nil ? 168 : 0)
                 for pair in raw.slots ?? [] where pair.count == 2 && masks.indices.contains(pair[0]) {
                     masks[pair[0]] = UInt64(clamping: pair[1])
                 }
@@ -233,7 +258,7 @@ struct CityRiskMap: Sendable {
                     number: raw.block, from: raw.from, to: raw.to, lines: lines,
                     ticketCount: raw.tickets ?? 0, typicalFine: raw.fine,
                     topCategories: categories, masks: masks, key: raw.key, weekdays: raw.weekdays,
-                    sweeping: raw.sweeping
+                    sweeping: raw.sweeping, windows: raw.windows
                 )
                 ids.append(block.id)
                 blocks.append(block)
@@ -247,16 +272,8 @@ struct CityRiskMap: Sendable {
             coverageStart: start, coverageEnd: end, attribution: snapshot.attribution,
             blocks: blocks, streets: streets,
             categoryTotals: zip(snapshot.categories, categoryCounts).map { CategoryTotal(name: $0, count: $1) },
-            citywide: snapshot.citywide, streetsOnly: snapshot.version == 4
+            citywide: snapshot.citywide, streetsOnly: snapshot.version == 4, summary: snapshot.insights
         )
-    }
-
-    static func loadBundled() throws -> CityRiskMap {
-        guard let url = Bundle.main.url(forResource: "syracuse-risk", withExtension: "json") else {
-            throw LoadError.missing
-        }
-        let snapshot = try JSONDecoder().decode(RiskSnapshot.self, from: Data(contentsOf: url))
-        return try CityRiskMap(snapshot: snapshot)
     }
 
     /// The block with the most tickets: a lively place to explore from anywhere.

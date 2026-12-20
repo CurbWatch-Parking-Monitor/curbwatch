@@ -68,11 +68,11 @@ import Testing
             throw MobileAPI.Failure(404, Data())
         }
         #expect(!board.loading && board.usingSnapshot)
-        let index = try StreetIndex()
+        let index = try MapFixture.index()
         let codes = Set(board.cities.map(\.code))
         // Bethesda has weekday totals only. It cannot supply a dated weekly ranking.
         #expect(codes == Set([uri, "us-ny-new-york-city", "us-dc-washington"]))
-        #expect(codes.isSubset(of: Set(StreetIndex.Coverage.all.map(\.code))))
+        #expect(codes.isSubset(of: Set(index.coverage.map(\.code))))
         for city in board.cities {
             #expect(city.period != nil)
             #expect(city.most.count == 3 && city.fewest.count == 3)
@@ -107,7 +107,7 @@ import Testing
         panel.showLeaderboard(true)
         #expect(panel.showsLeaderboard && panel.canGoBack)
         let match = StreetIndex.Match(code: uri, city: "Syracuse", name: "Walnut Pl")
-        let preview = try #require(try StreetPreview(match: match))
+        let preview = try #require(try StreetPreview(index: MapFixture.index(), match: match))
         panel.showRankedStreet(preview)
         #expect(panel.openStreet == preview.street)
         panel.completeBack()

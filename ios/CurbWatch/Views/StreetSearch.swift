@@ -153,8 +153,9 @@ struct StreetSearchPage: View {
         try? await Task.sleep(for: .milliseconds(280))
         guard !Task.isCancelled else { return }
         let point = origin ?? MKCoordinateRegion.syracuse.center
+        let index = model.maps.index
         let streets = await Task.detached(priority: .userInitiated) {
-            try? StreetIndex().search(text, near: point)
+            try? index?.search(text, near: point)
         }.value
         guard !Task.isCancelled else { return }
         matches = streets ?? []
@@ -192,10 +193,11 @@ struct StreetSearchPage: View {
         let point = origin ?? MKCoordinateRegion.syracuse.center
         selectionTask = Task {
             do {
-                try await StreetDownloads.shared.prepare(code: match.code, street: match.name)
+                guard let index = model.maps.index else { throw CityRiskMap.LoadError.missing }
+                try await model.maps.prepare(code: match.code, street: match.name)
                 try Task.checkCancellation()
                 let preview = try await Task.detached(priority: .userInitiated) {
-                    try StreetPreview(match: match, near: point)
+                    try StreetPreview(index: index, match: match, near: point)
                 }.value
                 guard let preview else { throw CityRiskMap.LoadError.missing }
                 guard !Task.isCancelled, panel.section == .risk, panel.page == .search else { return }
@@ -215,7 +217,7 @@ struct StreetSearchPage: View {
         cancelSelection()
         selectionTask = Task {
             // An Apple Maps address is still useful without a risk estimate.
-            try? await StreetDownloads.shared.prepare(around: address.coordinate)
+            try? await model.maps.prepare(around: address.coordinate)
             guard !Task.isCancelled, panel.section == .risk, panel.page == .search else { return }
             selectionTask = nil
             model.showAddress(address)

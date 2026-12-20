@@ -89,6 +89,11 @@ struct SettingsView: View {
                         Label("Map style", systemImage: "map.fill")
                     }
                     if AccountSession.shared.signedIn {
+                        NavigationLink {
+                            OfflineMapsPage(maps: model.maps)
+                        } label: {
+                            Label("Offline maps", systemImage: "arrow.down.circle")
+                        }
                         Toggle("Nearby streets", isOn: Binding(get: { model.online }, set: { model.useNearby($0) }))
                     }
                 } header: {

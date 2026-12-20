@@ -1,10 +1,6 @@
 """Sign and upload CurbWatch on a disposable GitHub-hosted Mac."""
 
 import base64
-import hashlib
-import http.client
-import json
-import zlib
 import os
 import plistlib
 import re
@@ -88,41 +84,7 @@ def signing_keychain(directory, certificate, password):
             run("security", "delete-keychain", keychain)
 
 
-def map_file(name, limit):
-    # Use the app's public origin. Redirects and oversized responses fail closed.
-    connection = http.client.HTTPSConnection("api.curbwatch.io", timeout=6)
-    try:
-        connection.request("GET", "/maps/v1/" + name)
-        response = connection.getresponse()
-        data = response.read(limit + 1)
-        if response.status != 200 or len(data) > limit:
-            raise ValueError("map unavailable")
-        return data
-    finally:
-        connection.close()
-
-
-def hosted_map_revision():
-    """Allow downloads only for a working host. Xcode also checks the local seed hashes."""
-    try:
-        catalog = json.loads(map_file("catalog.json", 256 * 1024))
-        files = catalog["files"]
-        if not isinstance(files, list) or not files or not all(re.fullmatch("[0-9a-f]{64}", f) for f in files):
-            return ""
-        revision = hashlib.sha256("".join(sorted(files)).encode()).hexdigest()
-        if catalog["revision"] != revision:
-            return ""
-        sample = map_file(files[0] + ".cwmap", 9 * 1024 * 1024)
-        decoder = zlib.decompressobj(-15)
-        data = decoder.decompress(sample, 8 * 1024 * 1024 + 1)
-        if not decoder.eof or decoder.unused_data or hashlib.sha256(data).hexdigest() != files[0]:
-            return ""
-        return revision
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, zlib.error):
-        return ""
-
-
-def upload(directory, credentials, map_revision=""):
+def upload(directory, credentials):
     certificate = directory / "distribution.p12"
     certificate.write_bytes(base64.b64decode(credentials["IOS_DISTRIBUTION_P12_BASE64"]))
     source = directory / "app.mobileprovision"
@@ -164,9 +126,11 @@ def upload(directory, credentials, map_revision=""):
                 "CURRENT_PROJECT_VERSION=" + build,
                 "SENTRY_IOS_DSN=" + dsn,
                 "SENTRY_ENVIRONMENT=testflight",
-                "CW_HOSTED_MAP_REVISION=" + map_revision,
             )
             app = archive / "Products/Applications/CurbWatch.app/Info.plist"
+            forbidden = {"syracuse-risk.json", "streets.sqlite", "map-fixtures"}
+            if any(item.name in forbidden for item in app.parent.rglob("*")):
+                raise SystemExit("Unexpected map resources in the archive.")
             info = plistlib.loads(app.read_bytes())
             if (info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"]) != (
                 BUNDLE,
@@ -210,7 +174,7 @@ def main():
         raise SystemExit("Invalid SENTRY_IOS_DSN in ios-testflight.")
     credentials["SENTRY_IOS_DSN"] = dsn
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as directory:
-        upload(Path(directory), credentials, hosted_map_revision())
+        upload(Path(directory), credentials)
 
 
 if __name__ == "__main__":

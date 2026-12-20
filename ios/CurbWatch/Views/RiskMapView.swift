@@ -152,7 +152,7 @@ struct RiskMapView: UIViewRepresentable {
                     : .excludingAll
                 map.preferredConfiguration = configuration
             }
-            guard let area = StreetIndex.Coverage.visible(in: map.visibleMapRect) else {
+            guard let index = view.model.maps.index, let area = index.visible(in: map.visibleMapRect) else {
                 if let streets {
                     map.removeOverlay(streets)
                     self.streets = nil
@@ -163,7 +163,7 @@ struct RiskMapView: UIViewRepresentable {
             let model = view.model
             let window = model.stayWindow ?? CityClock(timeZone: TimeZone(identifier: "America/New_York")!)
                 .window(startingAt: model.now, hours: model.stayHours)
-            guard streets?.area.code != area.code || streets?.window != window || streets?.custom != custom || revision != model.mapRevision else { return }
+            guard streets?.index !== index || streets?.area.code != area.code || streets?.window != window || streets?.custom != custom || revision != model.mapRevision else { return }
             revision = model.mapRevision
             if let streets { map.removeOverlay(streets) }
             var overrides: [String: Int] = [:]
@@ -174,7 +174,7 @@ struct RiskMapView: UIViewRepresentable {
                     }
                 }
             }
-            let layer = StreetLayer(area: area, window: window, custom: custom, overrides: overrides)
+            let layer = StreetLayer(index: index, area: area, window: window, custom: custom, overrides: overrides)
             streets = layer
             map.insertOverlay(layer, at: 0, level: .aboveRoads)
             requestVisibleTiles(map)
@@ -188,12 +188,12 @@ struct RiskMapView: UIViewRepresentable {
             tileTask = Task { @MainActor [weak self, weak map, weak layer = streets] in
                 guard !Task.isCancelled else { return }
                 self?.view.onMapUnavailable(false)
-                guard let layer, !layer.area.bundled else { return }
+                guard let self, let layer else { return }
                 try? await Task.sleep(for: .milliseconds(160))
                 guard !Task.isCancelled, let rect = map?.visibleMapRect else { return }
                 var lastPaint = CACurrentMediaTime()
                 do {
-                    try await StreetDownloads.shared.prepare(code: layer.area.code, rect: rect) {
+                    try await self.view.model.maps.prepare(code: layer.area.code, rect: rect) { [weak self] in
                         guard !Task.isCancelled, self?.streets === layer,
                               CACurrentMediaTime() - lastPaint > 0.35 else { return }
                         map?.renderer(for: layer)?.setNeedsDisplay(rect)
@@ -201,9 +201,9 @@ struct RiskMapView: UIViewRepresentable {
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self?.view.onMapUnavailable(true)
+                    self.view.onMapUnavailable(true)
                 }
-                guard !Task.isCancelled, self?.streets === layer else { return }
+                guard !Task.isCancelled, self.streets === layer else { return }
                 map?.renderer(for: layer)?.setNeedsDisplay(rect)
             }
         }
@@ -257,8 +257,8 @@ struct RiskMapView: UIViewRepresentable {
                     highlights.append(Highlight(lines, color: tint, width: width, dashed: dashed))
                 }
             }
-            // Downloaded street-only neighborhoods may lie outside the bundled index.
-            if close && city.streetsOnly {
+            // Draw the nearby fallback only when the catalog overlay covers a different city.
+            if close && city.streetsOnly && streets?.area.code != model.displayedCityCode {
                 draw(Array(city.blocks.indices), width: 3, color: UIColor.systemGray.withAlphaComponent(0.7))
             }
             if let street = view.street { draw(street.blockIDs, width: 7, source: view.preview?.map) }
@@ -288,7 +288,7 @@ struct RiskMapView: UIViewRepresentable {
         }
 
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
-            if streets?.area.code != StreetIndex.Coverage.visible(in: map.visibleMapRect)?.code {
+            if streets?.area.code != view.model.maps.index?.visible(in: map.visibleMapRect)?.code {
                 updateStreets(map)
             }
             let current = map.camera
@@ -300,7 +300,7 @@ struct RiskMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, regionDidChangeAnimated animated: Bool) {
             updateSelection(map)
             mapViewDidChangeVisibleRegion(map)
-            if streets?.area.bundled == false { requestVisibleTiles(map) }
+            if streets != nil { requestVisibleTiles(map) }
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
@@ -355,7 +355,7 @@ struct RiskMapView: UIViewRepresentable {
             let coordinate = map.convert(sender.location(in: map), toCoordinateFrom: map)
             tapTask?.cancel()
             tapTask = Task { @MainActor [weak self] in
-                try? await StreetDownloads.shared.prepare(around: coordinate, radius: 40)
+                try? await self?.view.model.maps.prepare(around: coordinate, radius: 40)
                 guard !Task.isCancelled else { return }
                 self?.view.onTap(coordinate)
             }

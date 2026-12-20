@@ -52,8 +52,21 @@ final class AccountSession {
     private let vault: any AccountVault
     static let shared = AccountSession()
     private var token: String? { grant?.token }
+    private(set) var mapStorage: MapStorage?
     private var grant: AccountGrant? {
         didSet {
+            if oldValue?.token != grant?.token {
+                if let previous = mapStorage {
+                    Task { await previous.close() }
+                }
+                mapStorage = grant.map { current in
+                    let credential = current.token
+                    return MapStorage(token: credential) { [weak self] path in
+                        guard let self else { throw CancellationError() }
+                        return try await self.mapRequest(path, credential: credential)
+                    }
+                }
+            }
             guard oldValue?.user.id != grant?.user.id else { return }
             if grant == nil, self === AccountSession.shared { Analytics.shared.clear() }
             push.restore(grant)
@@ -169,7 +182,7 @@ final class AccountSession {
         }
     }
 
-    private static func isTemporary(_ error: Error) -> Bool {
+    static func isTemporary(_ error: Error) -> Bool {
         if let failure = error as? MobileAPI.Failure {
             return [408, 500, 502, 503, 504].contains(failure.status)
         }
@@ -242,6 +255,17 @@ final class AccountSession {
 
     let push: TicketPush
     var signedIn: Bool { token != nil }
+
+    private func mapRequest(_ path: String, credential: String) async throws -> Data {
+        expireIfNeeded()
+        guard token == credential else { throw CancellationError() }
+        do {
+            return try await privateRequest(path)
+        } catch let error as MobileAPI.Failure where error.status == 401 {
+            if token == credential { invalidate() }
+            throw error
+        }
+    }
 
     func privateRequest(_ path: String, method: String = "GET", body: Data? = nil,
                         query: [URLQueryItem] = []) async throws -> Data {

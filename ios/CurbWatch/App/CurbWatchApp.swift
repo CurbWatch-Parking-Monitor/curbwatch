@@ -19,6 +19,9 @@ struct CurbWatchApp: App {
             AccountRoot(model: model)
                 .environment(account)
         }
+        .backgroundTask(.appRefresh(OfflineMaps.refreshID)) {
+            await model.maps.refresh()
+        }
         .backgroundTask(.appRefresh(TicketRefresh.identifier)) {
             await TicketRefresh.run(in: garage)
         }

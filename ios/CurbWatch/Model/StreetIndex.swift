@@ -1,65 +1,64 @@
 import MapKit
-import SQLite3
 
-/// Read-only map data. Each render worker opens its own connection. No plate,
-/// account, parking or location data is written to the index.
-final class StreetIndex {
-    private let db: OpaquePointer
-    private var cities: [String: CityRiskMap] = [:]
-
-    init(url: URL? = Bundle.main.url(forResource: "streets", withExtension: "sqlite")) throws {
-        var handle: OpaquePointer?
-        guard let url,
-              sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let handle
-        else {
-            sqlite3_close(handle)
-            throw CityRiskMap.LoadError.missing
-        }
-        db = handle
+extension MapRelease.Part {
+    var rect: MKMapRect {
+        let nw = MKMapPoint(CLLocationCoordinate2D(latitude: bounds[3], longitude: bounds[0]))
+        let se = MKMapPoint(CLLocationCoordinate2D(latitude: bounds[1], longitude: bounds[2]))
+        return MKMapRect(x: nw.x, y: nw.y, width: max(1, se.x - nw.x), height: max(1, se.y - nw.y))
     }
+}
 
-    deinit { sqlite3_close(db) }
+extension MapRelease {
+    func map(_ streets: [RiskSnapshot.Street]) throws -> CityRiskMap {
+        let h = header
+        return try CityRiskMap(snapshot: RiskSnapshot(version: h.version, city: h.city, timeZone: h.timeZone,
+            weeks: h.weeks, coverageStart: h.coverageStart, coverageEnd: h.coverageEnd,
+            attribution: h.attribution, categories: h.categories, citywide: h.citywide,
+            streets: streets, insights: h.insights))
+    }
+}
+
+/// One immutable catalog per account revision. Only visible chunks are decoded.
+/// NSCache synchronizes concurrent MapKit workers and evicts under memory pressure.
+final class StreetIndex: Sendable {
+    let releases: [String: MapRelease]
+    let coverage: [Coverage]
+    private let read: @Sendable (MapRelease.Part) throws -> Data
+    private final class Chunk {
+        let rows: [RiskSnapshot.Street]
+        init(_ data: Data) throws {
+            rows = try JSONDecoder().decode([RiskSnapshot.Street].self, from: data)
+        }
+    }
+    private nonisolated(unsafe) let cache = NSCache<NSString, Chunk>()
+
+    init(cities: [MapRelease], read: @escaping @Sendable (MapRelease.Part) throws -> Data) {
+        releases = Dictionary(uniqueKeysWithValues: cities.map { ($0.code, $0) })
+        self.read = read
+        coverage = cities.map { city in
+            Coverage(code: city.code, bounds: city.files.reduce(MKMapRect.null) { $0.union($1.rect) })
+        }
+        cache.totalCostLimit = 24 * 1024 * 1024
+    }
 
     struct Coverage: Sendable {
         let code: String
         let bounds: MKMapRect
-        let bundled: Bool
-
-        static let all: [Coverage] = (try? StreetIndex().coverage()) ?? []
-
-        /// A wide viewport can intersect more than one city. Choose the one
-        /// closest to the map center, independently of the user's GPS city.
-        static func visible(in rect: MKMapRect) -> Coverage? {
-            let point = MKMapPoint(x: rect.midX, y: rect.midY)
-            return all.filter { $0.bounds.intersects(rect) }.min {
-                $0.distance(to: point) < $1.distance(to: point)
-            }
-        }
 
         func distance(to point: MKMapPoint) -> Double {
             hypot(point.x - bounds.midX, point.y - bounds.midY)
         }
     }
 
-    private func coverage() throws -> [Coverage] {
-        var result = [Coverage]()
-        try query("SELECT city, x0, x1, y0, y1, (SELECT bundled FROM tile WHERE city = coverage.city LIMIT 1) FROM coverage ORDER BY city") { row in
-            let rect = MKMapRect(x: Double(row.integer(1)), y: Double(row.integer(3)),
-                                 width: Double(row.integer(2) - row.integer(1)),
-                                 height: Double(row.integer(4) - row.integer(3)))
-            result.append(Coverage(code: row.text(0), bounds: rect, bundled: row.integer(5) != 0))
+    func visible(in rect: MKMapRect) -> Coverage? {
+        let point = MKMapPoint(x: rect.midX, y: rect.midY)
+        // A county's bounding box may include another city or a gap in its streets.
+        let candidates = coverage.filter { $0.bounds.intersects(rect) }.sorted {
+            $0.distance(to: point) < $1.distance(to: point)
         }
-        return result
-    }
-
-    private func metadata(_ code: String) throws -> CityRiskMap {
-        if let city = cities[code] { return city }
-        try query("SELECT snapshot FROM cities WHERE code = ?", values: [code]) { row in
-            let snapshot = try JSONDecoder().decode(RiskSnapshot.self, from: Data(row.text(0).utf8))
-            cities[code] = try CityRiskMap(snapshot: snapshot)
+        return candidates.first { area in
+            releases[area.code]?.files.contains { $0.rect.intersects(rect) } == true
         }
-        guard let city = cities[code] else { throw CityRiskMap.LoadError.invalid }
-        return city
     }
 
     struct Match: Identifiable, Sendable {
@@ -68,6 +67,14 @@ final class StreetIndex {
         let name: String
         var id: String { code + "/" + name }
     }
+
+    private final class Directory {
+        let entries: [(name: String, key: String)]
+        init(_ city: MapRelease) {
+            entries = Set(city.files.flatMap(\.streets)).map { ($0, StreetIndex.searchKey($0)) }
+        }
+    }
+    private nonisolated(unsafe) let directories = NSCache<NSString, Directory>()
 
     private static let aliases = ["FIRST": "1", "SECOND": "2", "THIRD": "3", "FOURTH": "4", "FIFTH": "5",
                        "SIXTH": "6", "SEVENTH": "7", "EIGHTH": "8", "NINTH": "9", "TENTH": "10",
@@ -89,104 +96,46 @@ final class StreetIndex {
         guard !normalized.isEmpty else { return [] }
         let point = MKMapPoint(origin)
         var results = [Match]()
-        // Bound partial matches per city so a common name never crowds out other cities.
-        for area in Coverage.all.sorted(by: { $0.distance(to: point) < $1.distance(to: point) }) {
-            let city = try metadata(area.code)
-            var key = normalized
-            let cityName = city.city.components(separatedBy: ",")[0]
-            var suffixes = [Self.searchKey(city.city), Self.searchKey(cityName)]
+        for area in coverage.sorted(by: { $0.distance(to: point) < $1.distance(to: point) }) {
+            try Task.checkCancellation()
+            guard let city = releases[area.code] else { continue }
+            let name = city.header.city
+            let cityName = name.components(separatedBy: ",")[0]
+            var suffixes = [Self.searchKey(name), Self.searchKey(cityName)]
             if cityName == "New York City" { suffixes += ["NEW YORK NY", "NEW YORK", "NYC"] }
-            if let state = city.city.components(separatedBy: ", ").last { suffixes.append(state.uppercased()) }
+            if let state = name.components(separatedBy: ", ").last { suffixes.append(state.uppercased()) }
+            var key = normalized
             for suffix in suffixes where key.hasSuffix(" " + suffix) {
                 key.removeLast(suffix.count + 1)
                 break
             }
-            try query("""
-                SELECT street FROM directory
-                WHERE city = ? AND instr(label, ?2) > 0
-                    AND (?2 NOT GLOB '[0-9]*' OR instr(' ' || label, ' ' || ?2) > 0)
-                ORDER BY label = ?2 DESC, instr(label, ?2) = 1 DESC, length(label), street
-                LIMIT 24
-                """, values: [area.code, key]) { row in
-                results.append(Match(code: area.code, city: city.city, name: row.text(0)))
+            let numeric = key.first?.isNumber == true
+            var hits = [(Int, Int, String)]()
+            let directory: Directory
+            if let cached = directories.object(forKey: area.code as NSString) {
+                directory = cached
+            } else {
+                directory = Directory(city)
+                directories.setObject(directory, forKey: area.code as NSString)
+            }
+            for (street, label) in directory.entries {
+                guard numeric ? (" " + label).contains(" " + key) : label.contains(key) else { continue }
+                hits.append((label == key ? 0 : label.hasPrefix(key) ? 1 : 2, label.count, street))
+            }
+            for hit in hits.sorted(by: <).prefix(24) {
+                results.append(Match(code: area.code, city: name, name: hit.2))
             }
         }
         return results
     }
 
-    func tiles(code: String, in rect: MKMapRect? = nil, street: String? = nil) throws -> [StreetTile] {
-        var sql = "SELECT id, digest, size, bundled FROM tile WHERE "
-        var values = [code]
-        if rect != nil { sql += "x0 <= ? AND x1 >= ? AND y0 <= ? AND y1 >= ? AND " }
-        sql += "city = ?"
-        if let street {
-            sql += " AND id IN (SELECT id FROM named WHERE street = ?)"
-            values.append(street)
+    func tiles(code: String, in rect: MKMapRect? = nil, street: String? = nil) throws -> [MapRelease.Part] {
+        guard let release = releases[code] else { throw CityRiskMap.LoadError.missing }
+        return release.files.filter { file in
+            if let rect, !file.rect.intersects(rect) { return false }
+            if let street, !file.streets.contains(street) { return false }
+            return true
         }
-        var result = [StreetTile]()
-        try query(sql, rect: rect, values: values) { row in
-            result.append(StreetTile(id: row.integer(0), digest: row.text(1), size: row.integer(2),
-                                     bundled: row.integer(3) == 1))
-        }
-        return result
-    }
-
-    private func data(for tile: StreetTile) throws -> Data? {
-        if let data = tile.cached() { return data }
-        guard tile.bundled else { return nil }
-        var data: Data?
-        try query("SELECT data FROM payload WHERE id = ?", values: [String(tile.id)]) { row in
-            data = try tile.decode(Data(row.bytes(0)))
-        }
-        return data
-    }
-
-    func street(_ match: Match) throws -> CityRiskMap? {
-        try readMap(code: match.code, street: match.name)
-    }
-
-    /// Only the requested weekday/hour masks are needed to draw the map.
-    func draw(in rect: MKMapRect, activeCity: String? = nil, window: HourWindow, overrides: [String: Int],
-              line: (Int, UnsafeRawBufferPointer) -> Void) throws {
-        guard let code = activeCity ?? Coverage.visible(in: rect)?.code else { return }
-        let city = try metadata(code)
-        var table = Array(repeating: -1, count: 168)
-        for offset in 0..<window.hourCount {
-            let hour = window.startHour + offset
-            let slot = ((window.weekday * 24) + hour) % 168
-            table[slot] = city.alignmentShift(daysLater: hour / 24, after: window.weekday)
-        }
-        for tile in try tiles(code: code, in: rect) {
-            guard let data = try data(for: tile) else { continue }
-            try tile.read(data, in: rect) { key, lines, slots, _ in
-                let level: Int
-                if !overrides.isEmpty, let fresh = overrides[StreetTile.key(key)] {
-                    level = fresh
-                } else if slots.isEmpty || city.weeks < 4 {
-                    level = -1
-                } else {
-                    var dates: UInt64 = 0
-                    for i in stride(from: 0, to: slots.count, by: 9) {
-                        let shift = table[Int(slots[i])]
-                        if shift >= 0 {
-                            dates |= slots.loadUnaligned(fromByteOffset: i + 1, as: UInt64.self) << shift
-                        }
-                    }
-                    let days = (dates & city.allDatesMask).nonzeroBitCount
-                    level = RiskLevel(chance: Double(days) / Double(city.weeks)).rawValue
-                }
-                line(level, lines)
-            }
-        }
-    }
-
-    /// A tap needs the full record, including names and masks. Rebuild just a local
-    /// neighbourhood so search and parking can use the same model as a GPS lookup.
-    func neighborhood(at point: CLLocationCoordinate2D, radius: Double = 600) throws -> (String, CityRiskMap)? {
-        let rect = Self.region(at: point, radius: radius)
-        guard let area = Coverage.visible(in: rect),
-              let map = try readMap(code: area.code, rect: rect) else { return nil }
-        return (area.code, map)
     }
 
     static func region(at point: CLLocationCoordinate2D, radius: Double = 600) -> MKMapRect {
@@ -195,105 +144,78 @@ final class StreetIndex {
         return MKMapRect(x: center.x - pad, y: center.y - pad, width: 2 * pad, height: 2 * pad)
     }
 
-    private struct Details: Decodable {
-        let name, start, end: String
-        let number, tickets: Int
-        let fine: Int?
-        let categories: [String]
-        let weekdays: [Int]?
-        let sweeping: String?
+    func neighborhood(at point: CLLocationCoordinate2D, radius: Double = 600) throws -> (String, CityRiskMap)? {
+        let rect = Self.region(at: point, radius: radius)
+        guard let area = visible(in: rect), let map = try readMap(code: area.code, rect: rect) else { return nil }
+        return (area.code, map)
     }
 
-    private func readMap(code: String, rect: MKMapRect? = nil, street: String? = nil) throws -> CityRiskMap? {
-        let decoder = JSONDecoder()
-        var records = [(Details, String, [[CLLocationCoordinate2D]], [UInt64])]()
-        for tile in try tiles(code: code, in: rect, street: street) {
-            guard let data = try data(for: tile) else { continue }
-            try tile.read(data, in: rect) { key, lines, slots, info in
-                let details = try decoder.decode(Details.self, from: Data(info))
-                if let street, details.name != street { return }
-                var paths: [[CLLocationCoordinate2D]] = []
-                Self.readLines(lines) { paths.append($0.map(\.coordinate)) }
-                var masks = Array(repeating: UInt64(0), count: 168)
-                for i in stride(from: 0, to: slots.count, by: 9) {
-                    masks[Int(slots[i])] = slots.loadUnaligned(fromByteOffset: i + 1, as: UInt64.self)
+    func street(_ match: Match) throws -> CityRiskMap? {
+        try readMap(code: match.code, street: match.name)
+    }
+
+    private func rows(_ part: MapRelease.Part) throws -> [RiskSnapshot.Street] {
+        if let chunk = cache.object(forKey: part.hash as NSString) { return chunk.rows }
+        let chunk = try Chunk(read(part))
+        cache.setObject(chunk, forKey: part.hash as NSString, cost: part.length * 3)
+        return chunk.rows
+    }
+
+    private func intersects(_ block: RiskSnapshot.Block, _ rect: MKMapRect) -> Bool {
+        block.lines.contains { line in
+            var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
+            for i in stride(from: 0, to: line.count - 1, by: 2) {
+                let point = MKMapPoint(CLLocationCoordinate2D(latitude: line[i+1], longitude: line[i]))
+                x0 = min(x0, point.x); x1 = max(x1, point.x)
+                y0 = min(y0, point.y); y1 = max(y1, point.y)
+            }
+            return x0 <= rect.maxX && y0 <= rect.maxY && x1 >= rect.minX && y1 >= rect.minY
+        }
+    }
+
+    func readMap(code: String, rect: MKMapRect? = nil, street: String? = nil) throws -> CityRiskMap? {
+        guard let release = releases[code] else { return nil }
+        var selected = [String: [RiskSnapshot.Block]]()
+        for part in try tiles(code: code, in: rect, street: street) {
+            try Task.checkCancellation()
+            for row in try rows(part) where street == nil || row.name == street {
+                let blocks = rect.map { view in row.blocks.filter { intersects($0, view) } } ?? row.blocks
+                if !blocks.isEmpty { selected[row.name, default: []] += blocks }
+            }
+        }
+        guard !selected.isEmpty else { return nil }
+        let streets = selected.keys.sorted().map { name in
+            RiskSnapshot.Street(name: name, blocks: (selected[name] ?? []).sorted { $0.block < $1.block })
+        }
+        return try release.map(streets)
+    }
+
+    func draw(in rect: MKMapRect, activeCity: String? = nil, window: HourWindow, overrides: [String: Int],
+              line: (Int, [[Double]]) -> Void) throws {
+        guard let code = activeCity ?? visible(in: rect)?.code, let release = releases[code] else { return }
+        for part in try tiles(code: code, in: rect) {
+            // Missing files are fetched by the camera task, never on a rendering thread.
+            guard let streets = try? rows(part) else { continue }
+            for street in streets {
+                for raw in street.blocks where intersects(raw, rect) {
+                    var level = -1
+                    if let key = raw.key, let override = overrides[key] {
+                        level = override
+                    } else if release.header.weeks >= 4, (raw.tickets ?? 0) > 0,
+                              let value = raw.windows?.activityByte(for: window) {
+                        level = Int(value >> 6)
+                    }
+                    line(level, raw.lines)
                 }
-                records.append((details, StreetTile.key(key), paths, masks))
             }
-        }
-        guard !records.isEmpty else { return nil }
-        records.sort { ($0.0.name, $0.0.number, $0.1) < ($1.0.name, $1.0.number, $1.1) }
-        var blocks = [StreetBlock]()
-        var streets = [StreetEntry]()
-        for (details, key, paths, masks) in records {
-            if streets.last?.name != details.name {
-                streets.append(StreetEntry(id: streets.count, name: details.name, blockIDs: []))
-            }
-            let streetID = streets.count - 1
-            streets[streetID].blockIDs.append(blocks.count)
-            blocks.append(StreetBlock(
-                id: blocks.count, streetID: streetID, streetName: details.name, number: details.number,
-                from: details.start, to: details.end, lines: paths, ticketCount: details.tickets,
-                typicalFine: details.fine, topCategories: details.categories, masks: masks, key: key,
-                weekdays: details.weekdays, sweeping: details.sweeping
-            ))
-        }
-        let city = try metadata(code)
-        return CityRiskMap(city: city.city, timeZone: city.timeZone, weeks: city.weeks,
-                           coverageStart: city.coverageStart, coverageEnd: city.coverageEnd,
-                           attribution: city.attribution, blocks: blocks, streets: streets,
-                           citywide: city.citywide, streetsOnly: city.streetsOnly)
-    }
-
-    /// The build tool stores each path as a count followed by integer MKMapPoint pairs.
-    static func readLines(_ bytes: UnsafeRawBufferPointer, _ body: ([MKMapPoint]) -> Void) {
-        var offset = 0
-        while offset + 4 <= bytes.count {
-            let count = Int(bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
-            offset += 4
-            guard count >= 2, offset + count * 8 <= bytes.count else { return }
-            var points = [MKMapPoint]()
-            points.reserveCapacity(count)
-            for _ in 0..<count {
-                let x = bytes.loadUnaligned(fromByteOffset: offset, as: Int32.self)
-                let y = bytes.loadUnaligned(fromByteOffset: offset + 4, as: Int32.self)
-                points.append(MKMapPoint(x: Double(x), y: Double(y)))
-                offset += 8
-            }
-            body(points)
         }
     }
 
-    private struct Row {
-        let statement: OpaquePointer
-        func integer(_ column: Int32) -> Int { Int(sqlite3_column_int(statement, column)) }
-        func text(_ column: Int32) -> String { String(cString: sqlite3_column_text(statement, column)) }
-        func bytes(_ column: Int32) -> UnsafeRawBufferPointer {
-            UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, column),
-                                   count: Int(sqlite3_column_bytes(statement, column)))
+    static func readLines(_ lines: [[Double]], draw: ([MKMapPoint]) -> Void) {
+        for line in lines where line.count >= 4 {
+            draw(stride(from: 0, to: line.count - 1, by: 2).map { i in
+                MKMapPoint(CLLocationCoordinate2D(latitude: line[i+1], longitude: line[i]))
+            })
         }
-    }
-
-    private func query(_ sql: String, rect: MKMapRect? = nil, values: [String] = [], body: (Row) throws -> Void) throws {
-        var prepared: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &prepared, nil) == SQLITE_OK, let statement = prepared else {
-            throw CityRiskMap.LoadError.invalid
-        }
-        defer { sqlite3_finalize(statement) }
-        if let rect {
-            for (i, value) in [rect.maxX, rect.minX, rect.maxY, rect.minY].enumerated() {
-                sqlite3_bind_double(statement, Int32(i + 1), value)
-            }
-        }
-        for (i, value) in values.enumerated() {
-            let slot = Int32(i + (rect == nil ? 1 : 5))
-            sqlite3_bind_text(statement, slot, value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        }
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            try body(Row(statement: statement))
-            status = sqlite3_step(statement)
-        }
-        guard status == SQLITE_DONE else { throw CityRiskMap.LoadError.invalid }
     }
 }

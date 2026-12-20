@@ -7,8 +7,8 @@ struct StreetPreview: Sendable {
     let map: CityRiskMap
     let street: StreetEntry
 
-    init?(match: StreetIndex.Match, near origin: CLLocationCoordinate2D? = nil) throws {
-        guard let map = try StreetIndex().street(match), var street = map.streets.first else { return nil }
+    init?(index: StreetIndex, match: StreetIndex.Match, near origin: CLLocationCoordinate2D? = nil) throws {
+        guard let map = try index.street(match), var street = map.streets.first else { return nil }
         self.code = match.code
         self.map = map
         let nearest = origin.map { map.candidates(near: $0, within: 2_000).map(\.id) } ?? []

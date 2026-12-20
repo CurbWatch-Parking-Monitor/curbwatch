@@ -4,8 +4,6 @@ import json
 import os
 import subprocess
 
-from build_street_index import REMOTE
-
 
 def deployments():
     # Skips never enter the environment. A failed upload must not advance the baseline.
@@ -31,13 +29,12 @@ def last_upload():
 def needs_build(base):
     if base is None:
         return True
-    # Xcode builds the street index from city seeds outside ios/. Ignore tests,
-    # release bookkeeping and tools that don't participate in the archive.
+    # City seeds are inputs to simulator fixtures only. The app loads the signed-in catalog.
     changes = subprocess.check_output([
         "git", "diff", "--name-only", base, "HEAD", "--",
         "ios/CurbWatch/", "ios/CurbWatch.xcodeproj/", "ios/CurbWatch.entitlements",
-        "ios/Support/", "ios/project.yml", "ios/Tools/build_street_index.py",
-        "ios/Tools/upload_testflight.py", *(f"backend/seeds/{name}" for name in REMOTE.values()),
+        "ios/Support/", "ios/project.yml",
+        "ios/Tools/upload_testflight.py", ":(exclude)ios/CurbWatch/Resources/syracuse-risk.json",
         ":(glob,exclude)ios/**/*.md",
     ])
     return bool(changes)

@@ -539,6 +539,76 @@ async function mockTiles(ctx) {
   return () => tiles + localTiles - start;
 }
 
+async function checkIntegrationPlates(browser, url) {
+  const ctx = await browser.newContext({
+    serviceWorkers: "block",
+    viewport: { width: 390, height: 844 },
+  });
+  await ctx.addCookies([{ url, name: "test-driver", value: "1" }]);
+  const page = await ctx.newPage();
+  await mockTiles(ctx);
+  const nonce = "test-agent".padEnd(43, "x");
+  const scopes = ["tickets:read", "checks:run"];
+  const submissions = [];
+  const hooks = [];
+  await page.route("**/web/profile/api-key/**", async (route) => {
+    const request = route.request();
+    const response = await route.fetch({ method: "GET" });
+    const data = await response.json();
+    // The key has only one of the two PA city enrollments.
+    data.key = { id: "key", scopes, vehicles: ["ny-syr", "ny-nyc", "pa-syr"] };
+    data.usage.webhook_destinations = 2;
+    data.events = ["ticket.created"];
+    data.agents = [{ id: "existing", label: "Existing agent", scopes, vehicles: ["ny-syr", "ny-nyc"] }];
+    data.hooks = hooks;
+    if (request.url().endsWith("?consent=" + nonce))
+      data.consent = { label: "Test agent", host: "example.invalid", scopes };
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      submissions.push(body);
+      if (body.action === "subscribe")
+        hooks.push({ ...body, id: "hook", history: [] });
+    }
+    await route.fulfill({ json: data });
+  });
+  await page.goto(url + "/#settings/developer/" + nonce);
+  const form = page.locator("cw-developer");
+  const agent = form.locator("section").filter({ hasText: "Connect Test agent?" });
+  const hooksPanel = form.locator("details").filter({ hasText: "Webhooks" });
+  const ny = (panel) => panel.getByLabel("NY ABC123", { exact: true });
+  const pa = (panel) => panel.getByLabel("PA ABC123", { exact: true });
+  await ny(agent).waitFor();
+  await form.getByText("Connected MCP agents (1)").click();
+  await form.locator("article").getByText("NY ABC123", { exact: true }).waitFor();
+  await hooksPanel.locator("summary").click();
+  for (const panel of [agent, hooksPanel]) {
+    assert.equal(await panel.getByRole("checkbox", { name: /ABC123/ }).count(), 2);
+    assert.ok(await ny(panel).isChecked());
+    assert.ok(await pa(panel).isChecked());
+  }
+  assert.ok(!(await agent.getByLabel("Run fresh checks").isChecked()));
+  await ny(agent).uncheck();
+  assert.ok(await ny(hooksPanel).isChecked());
+  await pa(hooksPanel).uncheck();
+  await hooksPanel.getByLabel("HTTPS destination").fill("https://example.invalid/events");
+  await hooksPanel.getByLabel("ticket.created").check();
+  await hooksPanel.getByRole("button", { name: "Add destination" }).click();
+  await hooksPanel.locator("article").getByText("NY ABC123", { exact: true }).waitFor();
+  assert.deepEqual(submissions[0].vehicles, ["ny-syr", "ny-nyc"]);
+  assert.ok(await pa(hooksPanel).isChecked());
+  await ny(agent).waitFor();
+  assert.ok(!(await ny(agent).isChecked()));
+  const connected = page.waitForResponse((r) =>
+    r.request().method() === "POST" && r.url().endsWith("/profile/api-key/"),
+  );
+  await agent.getByRole("button", { name: "Allow" }).click();
+  await connected;
+  assert.equal(submissions[1].action, "connect");
+  assert.deepEqual(submissions[1].vehicles, ["pa-syr"]);
+  assert.deepEqual(submissions[1].scopes, ["tickets:read"]);
+  await ctx.close();
+}
+
 async function checkSplash(browser, url) {
   const ctx = await browser.newContext({ serviceWorkers: "block" });
   await ctx.addCookies([{ url, name: "test-driver", value: "1" }]);
@@ -710,6 +780,7 @@ try {
   if (!process.env.PWA_URL) {
     await checkSplash(browser, url);
     await checkMonitoring(browser, url);
+    await checkIntegrationPlates(browser, url);
   }
   const ctx = await browser.newContext({
     timezoneId: "America/New_York",

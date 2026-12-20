@@ -34,6 +34,19 @@ IMPORTERS = {
     washington_dc.CODE: washington_dc,
     new_york_city.CODE: new_york_city,
 }
+# Only municipal archives that publish a ticket outcome. Private checkers
+# and aggregate-only maps do not establish this capability.
+STATUS_FIELDS = {
+    "us-ny-syracuse": "status",
+    washington_dc.CODE: "DISPOSITION_DESC",
+    BALTIMORE: "GeneralStatus",
+}
+
+
+def status_defaults(code):
+    return {"ticket_status_lookback_days": 120} if code in STATUS_FIELDS else {}
+
+
 CHECKERS = {
     BALTIMORE: baltimore.check,
     **{code: partial(passport.check, city=code) for code in PASSPORT},

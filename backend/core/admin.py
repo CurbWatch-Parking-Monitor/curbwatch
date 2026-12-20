@@ -273,6 +273,7 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
         "coverage_end",
         "last_success",
         "last_computation",
+        "ticket_status_lookback_days",
         "next_check",
         "failures",
     )
@@ -307,7 +308,7 @@ class CityAdmin(RunActions, RelatedRecords, RecordAdmin):
     def get_fields(self, request, obj=None):
         if not obj:
             return ("code", "map_file", "next_check")
-        fields = ("code", "name", "timezone", "next_check")
+        fields = ("code", "name", "timezone", "next_check", "ticket_status_lookback_days")
         if self.can_replace(request) and self.has_change_permission(request, obj):
             fields += ("map_file",)
         return (*fields, *self.readonly_fields)

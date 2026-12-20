@@ -252,6 +252,22 @@ class AdminWrites(TestCase):
         )
         self.assertEqual(group.permissions.get().codename, "view_user")
 
+    def test_status_window_is_per_city_and_survives_publication(self):
+        self.staff("change_city")
+        city = City.objects.get()
+        edit = url(City, "change", CODE)
+        data = dict(name=city.name, timezone=city.timezone, **timestamp("next_check"))
+        self.assertContains(self.client.get(edit), 'name="ticket_status_lookback_days"')
+        for value in ("0", "-1"):
+            self.assertEqual(
+                self.client.post(edit, data | {"ticket_status_lookback_days": value}).status_code,
+                200,
+            )
+        for value in (30, None):
+            self.submit(edit, data | {"ticket_status_lookback_days": value or ""})
+            publish(CODE, prepare(CODE, fixture()))
+            self.assertEqual(City.objects.get().ticket_status_lookback_days, value)
+
     def test_city_editor_cannot_replace_map_without_block_permissions(self):
         self.staff("change_city", "add_city")
         self.assertEqual(self.client.get(url(City, "add")).status_code, 403)

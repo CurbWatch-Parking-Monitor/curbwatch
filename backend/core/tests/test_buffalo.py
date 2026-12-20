@@ -205,8 +205,9 @@ class BuffaloIntegration(APITestCase):
         self.assertEqual(synchronize(city.CODE), summary)
         self.assertEqual(self.rows.call_count, 2)
         self.versions.return_value = VERSIONS | {source.SUMMONSES: VERSIONS[source.SUMMONSES] + 1}
-        self.assertEqual(buffalo_download(current).ranges, [(END.replace(day=1), END)])
+        self.assertEqual(buffalo_download(current).ranges, [])
         self.assertEqual(synchronize(city.CODE)["history"]["published"], 364)
+        self.assertEqual(self.rows.call_count, 2)
         self.assertEqual(Block.objects.get().key, block.key)
         self.rows.side_effect = lambda *_: (
             summons(d, longitude="" if (END - d).days < 3 else "-78.874") for d in DAYS
@@ -216,6 +217,17 @@ class BuffaloIntegration(APITestCase):
         self.assertEqual(PublicViolation.objects.get(issued_on=END).feature, summons(END))
         self.assertEqual(Block.objects.get().tickets, 49)
         self.assertEqual(PublicViolation.objects.count(), 364)
+
+    def test_late_ticket_only_downloads_its_changed_issue_day(self):
+        synchronize(city.CODE)
+        day = END - 21 * source.DAY
+        self.versions.return_value = VERSIONS | {source.SUMMONSES: VERSIONS[source.SUMMONSES] + 1}
+        self.inventory.return_value = DAYS | {day: (2, 2, 2)}
+        self.rows.side_effect = None
+        self.rows.return_value = [summons(day), summons(day, summno="LATE")]
+        self.assertEqual(synchronize(city.CODE)["history"]["published"], 365)
+        self.assertEqual(self.rows.call_args.args[:2], (day, day))
+        self.assertIsNone(City.objects.get().ticket_status_lookback_days)
 
     def test_historical_years_resume_without_publishing_partial_maps(self):
         early = date(2024, 12, 1)

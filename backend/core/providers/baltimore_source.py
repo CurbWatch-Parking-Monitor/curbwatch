@@ -1,7 +1,7 @@
 """Baltimore Finance archive. Never request vehicle, owner or payment fields."""
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 from ..import_errors import ImportValidationError
 from . import baltimore
@@ -9,7 +9,7 @@ from . import dc_source as arcgis
 
 FINANCE = baltimore.URL.removesuffix("/query")
 PARKING = f"(isDeleted=0 OR isDeleted IS NULL) AND ViolCode IN ({baltimore.FILTER})"
-FIELDS = "Citation,ViolDate,Address,ViolCode,Description,ViolFine"
+FIELDS = "Citation,ViolDate,Address,ViolCode,Description,ViolFine,GeneralStatus"
 ROADS = (
     "https://baltegis.baltimorecity.gov/mapping/rest/services/"
     "Address_Points/Street_Centerline_Native/FeatureServer/0"
@@ -38,6 +38,33 @@ def coverage():
     if (end - start).days < 364:
         raise ImportValidationError("Incomplete Baltimore history")
     return start, end
+
+
+def older_counts(before):
+    """Find late additions without retrieving historical citation details."""
+    result = arcgis.request(
+        baltimore.URL,
+        where=f"{PARKING} AND ViolDate < DATE '{before}'",
+        returnGeometry="false",
+        groupByFieldsForStatistics="EXTRACT(YEAR FROM ViolDate)*100 + EXTRACT(MONTH FROM ViolDate)",
+        outStatistics=json.dumps(
+            [
+                dict(
+                    statisticType="count",
+                    onStatisticField="ESRI_OID",
+                    outStatisticFieldName="tickets",
+                )
+            ]
+        ),
+    )
+    totals = {}
+    for feature in result["features"]:
+        row = feature["attributes"]
+        year, month = divmod(row["EXPR_1"], 100)
+        totals[date(year, month, 1)] = row["tickets"]
+    if result.get("exceededTransferLimit") or len(totals) != len(result["features"]) or not totals:
+        raise ImportValidationError("Incomplete Baltimore monthly inventory")
+    return totals
 
 
 def tickets(first, last, undated, version):

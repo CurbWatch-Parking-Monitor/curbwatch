@@ -82,6 +82,14 @@ def streets(extra_addresses=(), split=False):
 
 
 class DCSource(SimpleTestCase):
+    def test_modification_time_requires_complete_coverage(self):
+        result = {"features": [feature(NMODIFIED=4, LASTMODIFIED=12345)]}
+        with patch.object(source, "request", return_value=result) as request:
+            self.assertEqual(source.status_revision("layer", 4), 12345)
+            self.assertIsNone(source.status_revision("layer", 5))
+            request.side_effect = ValueError("No timestamp column")
+            self.assertIsNone(source.status_revision("layer", 4))
+
     def test_catalog_uses_names_and_ignores_boundary(self):
         response = dict(
             layers=[dict(id=1, name="Boundary")],
@@ -244,6 +252,7 @@ class DCIntegration(APITestCase):
         self.rows = [ticket(i) for i in dc.QUADRANTS] + [
             ticket(1, date(2025, 10, 1), TICKET_NUMBER="older")
         ]
+        self.enterContext(patch.object(source, "status_revision", return_value=1))
         self.months = self.enterContext(
             patch.object(
                 source,

@@ -150,6 +150,24 @@ class CountyIntegration(APITestCase):
             )
         )
 
+    def test_changed_issue_dates_only_including_a_withdrawal(self):
+        synchronize(city.CODE)
+        self.rows.reset_mock()
+        late = START + timedelta(days=10)
+        self.days.return_value[late] = 2
+        del self.days.return_value[END]
+        self.rows.side_effect = lambda days, _: [ticket(late), ticket(late, ticket_number="LATE")]
+        with patch.object(
+            source,
+            "revisions",
+            return_value=VERSIONS | {source.TICKETS: VERSIONS[source.TICKETS] + 1},
+        ):
+            synchronize(city.CODE)
+        self.assertEqual(self.rows.call_count, 1)
+        self.assertEqual(self.rows.call_args.args[0], {late: 2})
+        self.assertTrue(PublicViolation.objects.get(ticket_number="LATE").in_feed)
+        self.assertFalse(PublicViolation.objects.get(issued_on=END).in_feed)
+
     def test_import_publication_replay_rollback_and_rollover(self):
         summary = synchronize(city.CODE)
         self.assertEqual(summary["history"]["published"], 365)

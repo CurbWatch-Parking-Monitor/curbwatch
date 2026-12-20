@@ -11,7 +11,11 @@ def backfill(apps, schema_editor):
 
     for code in City.objects.filter(coverage_end__isnull=False).values_list("code", flat=True):
         with transaction.atomic():
-            city = City.objects.select_for_update().defer("snapshot", "archive_state").get(pk=code)
+            city = (
+                City.objects.select_for_update()
+                .defer("snapshot", "archive_state", "ticket_status_lookback_days")
+                .get(pk=code)
+            )
             rebuild_blocks(city)
 
 

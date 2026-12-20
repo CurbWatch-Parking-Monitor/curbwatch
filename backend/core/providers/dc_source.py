@@ -211,6 +211,27 @@ def layer_count(url):
     return request(url + "/query", where="1=1", returnCountOnly="true")["count"]
 
 
+def status_revision(url, count):
+    """Trust a layer timestamp only if every ticket has one."""
+    stats = [
+        dict(statisticType=kind, onStatisticField="GIS_LAST_MOD_DTTM", outStatisticFieldName=alias)
+        for kind, alias in (("count", "nmodified"), ("max", "lastmodified"))
+    ]
+    try:
+        result = request(
+            url + "/query", where="1=1", outStatistics=json.dumps(stats), returnGeometry="false"
+        )
+        (feature,) = result["features"]
+        values = {k.lower(): v for k, v in feature["attributes"].items()}
+    except (OSError, ValueError, KeyError, EOFError):
+        # Older layers can lack GIS_LAST_MOD_DTTM. A missing optimization
+        # must never block discovery or skip a verified ticket download.
+        return None
+    if values.get("nmodified") == count and type(values.get("lastmodified")) is int:
+        return values["lastmodified"]
+    return None
+
+
 def months(today, first=None, *, defer_history=False):
     """Ignore pre-created future tables, never step over a gap inside the archive."""
     month = previous(today.replace(day=1))

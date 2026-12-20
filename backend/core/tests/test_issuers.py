@@ -59,7 +59,7 @@ class IssuerTests(TestCase):
         saved = PublicViolation.objects.get()
         self.assertNotIn("OFFICER_ID", saved.feature["attributes"])
         self.assertNotIn("BADGE_NUMBER", saved.feature["attributes"])
-        merge_feed(city, syracuse, [json.dumps(feature(1, "2026-02-01", "Paid"))])
+        merge_feed(city, syracuse, [json.dumps(feature(1, "2026-02-01", "Paid"))], full=True)
         saved.refresh_from_db()
         self.assertEqual((saved.badge_number, saved.officer_id), ("00042", "901"))
         self.assertEqual(saved.status, "Paid")

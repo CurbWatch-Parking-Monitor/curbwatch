@@ -3,6 +3,7 @@ import uuid
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.contrib.gis.db import models
+from django.core.validators import MinValueValidator
 from django.db.models.functions import Lower
 from django.utils import timezone
 
@@ -126,6 +127,12 @@ class City(Refreshable):
     state = models.CharField(max_length=2, db_index=True)
     name = models.CharField(max_length=150)
     timezone = models.CharField(max_length=64)
+    ticket_status_lookback_days = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text="Local issue dates to refresh, including today. Leave blank to skip status updates. New tickets are always imported.",
+    )
     # A monitoring-only issuer has no map publication or coverage dates.
     coverage_start = models.DateField(null=True)
     coverage_end = models.DateField(null=True)
@@ -143,6 +150,12 @@ class City(Refreshable):
 
     class Meta:
         verbose_name_plural = "cities"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(ticket_status_lookback_days__gt=0),
+                name="positive_ticket_status_lookback",
+            )
+        ]
 
     def __str__(self):
         return self.code

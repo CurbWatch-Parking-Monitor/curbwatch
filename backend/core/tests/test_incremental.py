@@ -1,7 +1,7 @@
 """Incremental public imports. All municipal inputs are synthetic."""
 
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase
@@ -155,6 +155,11 @@ class Rollups(SimpleTestCase):
 
 
 class FirstImport(TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(dc_source, "status_revision", return_value=1))
+        self.clock = self.enterContext(patch("core.public_imports.datetime"))
+        self.clock.now.return_value = datetime(2026, 5, 26)
+
     def test_syracuse_finishes_every_year_then_only_checks_the_current_feed(self):
         publish(CODE, prepare(CODE, fixture()))
         claim = str(uuid.uuid4())
@@ -188,6 +193,7 @@ class FirstImport(TestCase):
             self.assertEqual([c.args[0] for c in fetch.call_args_list], list(range(2007, 2023)))
 
     def test_dc_resumes_from_oldest_missing_month_then_downloads_only_a_change(self):
+        self.clock.now.return_value = datetime(2026, 12, 15)
         publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
         claim = str(uuid.uuid4())
         City.objects.update(lease=claim)
@@ -225,7 +231,7 @@ class FirstImport(TestCase):
             )
             fetch.reset_mock()
             self.assertEqual(synchronize(dc.CODE), summary)
-            self.assertEqual(listing.call_args.args[1], MONTH)
+            self.assertEqual(listing.call_args.args[1], date(2026, 8, 18))
             count.assert_called_once_with("first")
             fetch.assert_not_called()
             layers[MONTH] = ("changed", 4)
@@ -235,9 +241,57 @@ class FirstImport(TestCase):
 
 class SyracuseIncremental(TestCase):
     def setUp(self):
+        self.clock = self.enterContext(patch("core.public_imports.datetime"))
+        self.clock.now.return_value = datetime(2026, 5, 26)
         publish(CODE, prepare(CODE, fixture()))
         with mock_feed():
             synchronize(CODE)
+
+    def test_null_preserves_outcomes_and_accepts_late_new_and_undated_tickets(self):
+        City.objects.update(ticket_status_lookback_days=None)
+        before = PublicViolation.objects.get(ticket_number="TEST-8")
+        rows = [
+            feature(1, "2023-01-01", "Cancelled"),
+            feature(11, "2023-01-15", "Paid"),
+            feature(8, "2026-02-02", "Paid"),
+            feature(9, None, "Paid"),
+            feature(12, "2026-02-03", "Issued"),
+        ]
+        with mock_feed(rows, version=2):
+            syracuse.older_counts.return_value[date(2023, 1, 1)] = 2
+            synchronize(CODE)
+            self.assertEqual(syracuse.fetch_tickets.call_args.args[0], date(2026, 2, 2))
+        statuses = dict(PublicViolation.objects.values_list("ticket_number", "status"))
+        self.assertEqual(statuses["TEST-1"], "Paid")
+        self.assertEqual(statuses["TEST-8"], "Issued")
+        self.assertIsNone(statuses["TEST-9"])
+        self.assertEqual(statuses["TEST-11"], "Paid")
+        self.assertEqual(statuses["TEST-12"], "Issued")
+        after = PublicViolation.objects.get(pk=before.pk)
+        self.assertEqual((after.feature, after.updated_at), (before.feature, before.updated_at))
+        self.assertIsNone(City.objects.get().ticket_status_lookback_days)
+
+    def test_inclusive_boundary_and_outage_do_not_truncate_discovery(self):
+        self.assertEqual(City.objects.get().ticket_status_lookback_days, 120)
+        self.clock.now.return_value = datetime(2026, 6, 1)
+        with mock_feed([feature(8, "2026-02-02", "Paid"), records()[-1]], version=2):
+            synchronize(CODE)
+        self.assertEqual(PublicViolation.objects.get(ticket_number="TEST-8").status, "Paid")
+        self.clock.now.return_value = datetime(2026, 7, 1)
+        with mock_feed(
+            [
+                feature(8, "2026-02-02", "Cancelled"),
+                feature(10, "2026-02-05", "Issued"),
+                feature(11, "2026-06-30", "Paid"),
+                records()[-1],
+            ],
+            version=3,
+        ):
+            synchronize(CODE)
+            self.assertEqual(syracuse.fetch_tickets.call_args.args[0], date(2026, 2, 2))
+        self.assertEqual(PublicViolation.objects.get(ticket_number="TEST-8").status, "Paid")
+        self.assertEqual(PublicViolation.objects.get(ticket_number="TEST-10").status, "Issued")
+        self.assertEqual(PublicViolation.objects.get(ticket_number="TEST-11").status, "Paid")
 
     def test_noop_does_not_fetch_or_rebuild(self):
         city = City.objects.get()
@@ -318,6 +372,43 @@ class SyracuseIncremental(TestCase):
 
 
 class DCIncremental(TestCase):
+    def setUp(self):
+        self.revision = self.enterContext(
+            patch.object(dc_source, "status_revision", return_value=1)
+        )
+        self.clock = self.enterContext(patch("core.public_imports.datetime"))
+        self.clock.now.return_value = datetime(2026, 12, 15)
+
+    def test_status_change_with_stable_month_count_and_partial_window(self):
+        publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))
+        # Oct 30 and 31 are the only published dates inside this window.
+        City.objects.update(ticket_status_lookback_days=47)
+        data = [ticket(i, MONTH.replace(day=27 + i)) for i in dc.QUADRANTS]
+        with (
+            patch.object(dc_source, "months", return_value={MONTH: ("october", 4)}),
+            patch.object(dc, "fetch_streets", side_effect=streets),
+            patch.object(dc, "fetch_tickets", return_value=data) as full_layer,
+            patch.object(
+                dc_source,
+                "ticket_days",
+                return_value=[
+                    ticket(i, MONTH.replace(day=27 + i), DISPOSITION_DESC="Pending") for i in (3, 4)
+                ],
+            ) as read,
+        ):
+            synchronize(dc.CODE)
+            synchronize(dc.CODE)
+            read.assert_not_called()
+            self.revision.return_value = 2
+            synchronize(dc.CODE)
+            read.assert_called_once_with("october", date(2026, 10, 30), date(2026, 10, 31))
+            self.assertEqual(PublicViolation.objects.filter(status="Pending").count(), 2)
+            self.assertEqual(full_layer.call_count, 1)
+            self.revision.reset_mock()
+            City.objects.update(ticket_status_lookback_days=None)
+            synchronize(dc.CODE)
+            self.revision.assert_not_called()
+
     @patch("core.public_imports.BATCH_ROWS", 20)
     def test_dc_partial_month_retries_without_retiring_other_dates(self):
         publish(dc.CODE, prepare(dc.CODE, fixture() | {"city": "Washington, DC"}))

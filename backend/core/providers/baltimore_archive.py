@@ -46,7 +46,11 @@ def identify(feature):
         or (row["ViolFine"] is not None and type(row["ViolFine"]) not in (int, float))
     ):
         raise ImportValidationError("Invalid Baltimore parking citation")
-    return number, issue_time(ms).date() if ms is not None else None, None
+    # Preserve the city's code verbatim. It is not a verified payment.
+    status = row.get("GeneralStatus")
+    if status is not None and not isinstance(status, str):
+        raise ImportValidationError("Invalid Baltimore general status")
+    return number, issue_time(ms).date() if ms is not None else None, status
 
 
 def normalize(value):

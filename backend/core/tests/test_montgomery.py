@@ -321,15 +321,31 @@ class CountyLookup(SimpleTestCase):
                     submit=["Submit"],
                 ),
             )
-            return httpx.Response(200, text=form("DEMO123", portal.ZERO))
+            return httpx.Response(
+                200, text=form("DEMO123", "The Plate entered has a balance of $0.00.")
+            )
 
         client = httpx.Client(base_url=portal.BASE, transport=httpx.MockTransport(respond))
         with patch.object(portal.httpx, "Client", return_value=client):
             self.assertEqual(portal.check("DEMO123", "VA"), [])
         self.assertEqual(calls, [("GET", portal.INPUT), ("POST", portal.SUBMIT)])
 
+    def test_no_plate_match_with_county_state_reset(self):
+        html = form("DEMO123", "Plate is not found")
+        self.assertEqual(portal.tickets(portal.Page(html), "DEMO123", "VA"), [])
+        for bad in (
+            html.replace("DEMO123", "OTHER"),
+            html.replace("Plate is not found", "Plate number is too long"),
+            html.replace('value="MD"', 'value="NY"'),
+            html.replace('value="73"', 'value="09"'),
+            html.replace('value="VA"', 'value="CA"'),
+            html + results(),
+        ):
+            with self.subTest(html=bad), self.assertRaises(portal.PortalError):
+                portal.tickets(portal.Page(bad), "DEMO123", "VA")
+
     def test_unverified_response_is_never_empty(self):
-        zero = form("DEMO123", portal.ZERO)
+        zero = form("DEMO123", "The Plate entered has a balance of $0.00.")
         for html in (
             form(),
             zero.replace("DEMO123", "OTHER"),

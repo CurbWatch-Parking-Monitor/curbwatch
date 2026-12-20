@@ -9,6 +9,8 @@ from .syracuse_portal import PortalError
 from .ticket_diagnostics import Stage
 
 SUBMIT = "/pbw/inputAction.doh"
+ZERO_BALANCE = "The Plate entered has a balance of $0.00."
+PLATE_NOT_FOUND = "Plate is not found"
 HEADERS = ["Ticket Number", "Issue Date", "Violation", "Location", "Amount"]
 
 
@@ -93,6 +95,32 @@ class Page(HTMLParser):
             self.error.append(data)
         if self.form == "selectForm" and self.stack and self.stack[-1]["cell"] is not None:
             self.stack[-1]["cell"]["text"].append(data)
+
+
+def search_form(page, client_code):
+    return (
+        page.forms == [("inputForm", SUBMIT)]
+        and page.closed == {"inputForm"}
+        and page.fields.get("clientcode") == [client_code]
+        and page.fields.get("clientAccount") == ["7"]
+        and page.fields.get("requestType") == ["submit"]
+        and not page.rows
+        and not page.stack
+        and not ({"allTotalPayment", "ticketTotalPayment"} & page.fields.keys())
+    )
+
+
+def empty_result(page, plate, state, *, default_state):
+    # eTIMS can redisplay the agency's default state on an empty search.
+    # Only allow that reset for an explicit no-match or zero-balance response
+    # on the original search form. Positive results still require both IDs.
+    return (
+        page.errors in ([PLATE_NOT_FOUND], [ZERO_BALANCE])
+        and page.fields.get("plateNumber") == [plate]
+        and state in page.states
+        and page.fields.get("statePlate") in ([state], [default_state])
+        and not page.has_next
+    )
 
 
 def money(value):

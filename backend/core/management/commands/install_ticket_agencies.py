@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core.models import City
+from core.providers import status_defaults
 from core.providers.ticket_agencies import BALTIMORE, BALTIMORE_MONITORING, PASSPORT, TICKET_ONLY
 from core.snapshots import prepare, publish
 
@@ -41,6 +42,7 @@ class Command(BaseCommand):
         City.objects.get_or_create(
             code=BALTIMORE,
             defaults=dict(
+                **status_defaults(BALTIMORE),
                 name=TICKET_ONLY[BALTIMORE] + ", MD",
                 state="MD",
                 timezone="America/New_York",

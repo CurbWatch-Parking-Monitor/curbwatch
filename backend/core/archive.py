@@ -18,6 +18,7 @@ from .models import ActivitySlice, City, PublicViolation
 from .partitions import prepare_months
 from .providers import (
     IMPORTERS,
+    STATUS_FIELDS,
     STREET_MAPS,
     baltimore_archive,
     buffalo,
@@ -26,6 +27,7 @@ from .providers import (
     montgomery,
     new_york_city,
     nyc_source,
+    status_defaults,
     syracuse,
     washington_dc,
 )
@@ -38,6 +40,7 @@ from .public_imports import (
     dc_download,
     montgomery_download,
     nyc_download,
+    status_start,
     syracuse_download,
 )
 from .schedule import next_night
@@ -55,7 +58,30 @@ def scoped(ranges, undated):
     return "(" + " OR ".join(clauses or ["FALSE"]) + ")", args
 
 
-def merge_feed(city, provider, stream, *, ranges=None, undated=False):
+def preserve_status(cursor, city, match, args, cutoff):
+    """Discovery can overlap old, corrected or undated records. Keep their
+    archived outcome in both representations before computing the map delta.
+    A number absent from the archive always retains its incoming status.
+    """
+    key = STATUS_FIELDS[city.pk]
+    cursor.execute(
+        f"""
+        UPDATE incoming i SET status=saved.status,
+            feature=CASE WHEN saved.feature->'attributes' ? %s
+                THEN jsonb_set(i.feature, ARRAY['attributes', %s], saved.feature->'attributes'->%s)
+                ELSE i.feature #- ARRAY['attributes', %s] END
+        FROM core_violationkey k JOIN core_publicviolation saved
+          ON saved.id=k.id AND saved.city_id=k.city_id
+        WHERE k.city_id=%s AND k.ticket_number=i.number AND {match}
+          AND (i.issued_on >= %s::date) IS NOT TRUE
+          AND (i.status IS DISTINCT FROM saved.status OR
+               i.feature->'attributes'->%s IS DISTINCT FROM saved.feature->'attributes'->%s)
+        """,
+        [key, key, key, key, city.pk, *args, cutoff, key, key],
+    )
+
+
+def merge_feed(city, provider, stream, *, ranges=None, undated=False, full=False):
     """Reconcile only authoritative ranges. Preserve IDs across date corrections."""
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -104,6 +130,14 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
             [city.pk],
         )
         moved = [row[0] for row in cursor]
+        match, match_args = where, args
+        if moved:
+            match = f"({where} OR saved.issued_on = ANY(%s) OR saved.issued_on IS NULL)"
+            match_args = [*args, [d for d in moved if d is not None]]
+        if not full and city.pk in STATUS_FIELDS:
+            cutoff = status_start(city)
+            if not cutoff or undated or ranges is None or any(a < cutoff for a, _ in ranges):
+                preserve_status(cursor, city, match, match_args, cutoff)
         map_delta.journal(cursor, city, where, args, moved)
         # Retiring missing tickets is safe only where the entire source was read.
         cursor.execute(
@@ -123,10 +157,7 @@ def merge_feed(city, provider, stream, *, ranges=None, undated=False):
         """,
             [city.pk],
         )
-        match = where
-        if moved:
-            match = f"({where} OR saved.issued_on = ANY(%s) OR saved.issued_on IS NULL)"
-            args = [*args, [d for d in moved if d is not None]]
+        args = match_args
         cursor.execute(
             f"""
             MERGE INTO core_publicviolation AS saved
@@ -411,6 +442,8 @@ def sync_batch(code, claim, full, since, progress=None):
         for key in (
             "remaining",
             "dc_partial",
+            "dc_starts",
+            "dc_revisions",
             "buffalo_next",
             "county_next",
             "nyc_inventory",
@@ -455,6 +488,7 @@ def sync_batch(code, claim, full, since, progress=None):
                 or city.revision != current.revision
                 or city.archive_state != previous_state
                 or city.admin_requested_at != current.admin_requested_at
+                or city.ticket_status_lookback_days != current.ticket_status_lookback_days
             ):
                 raise ImportValidationError("City changed during download, retry")
             if not city:
@@ -472,7 +506,7 @@ def sync_batch(code, claim, full, since, progress=None):
                     )
                     values, _ = prepare(code, snapshot)
                     values["revision"] = ""
-                    city = City.objects.create(code=code, **values)
+                    city = City.objects.create(code=code, **values, **status_defaults(code))
                     stream.seek(0)
             summary = city.summary
             if provider is denver and prepared:
@@ -491,7 +525,12 @@ def sync_batch(code, claim, full, since, progress=None):
                 moved = []
                 if batch.ranges != []:
                     moved = merge_feed(
-                        city, provider, stream, ranges=batch.ranges, undated=batch.undated
+                        city,
+                        provider,
+                        stream,
+                        ranges=batch.ranges,
+                        undated=batch.undated,
+                        full=full,
                     )
                 if provider is montgomery and any(
                     not day or not date.fromisoformat(batch.state["map_start"]) <= day <= batch.end

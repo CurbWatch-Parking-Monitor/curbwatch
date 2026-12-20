@@ -16,7 +16,7 @@ from . import leaderboards
 from .archive import history
 from .models import ActivitySlice, Block, City, PublicViolation
 from .partitions import PARENT, lock_partition_set
-from .providers import IMPORTERS, new_york_city, nyc_source
+from .providers import IMPORTERS, STATUS_FIELDS, new_york_city, nyc_source
 from .providers.issuers import officer_fields, ticket_details
 from .public_imports import Download
 from .snapshots import block_key, encode_snapshot, prepare, publish, require
@@ -43,7 +43,7 @@ class CityForm(forms.ModelForm):
 
     class Meta:
         model = City
-        fields = ("code", "name", "timezone", "next_check")
+        fields = ("code", "name", "timezone", "next_check", "ticket_status_lookback_days")
         help_texts = {"code": "Use a city code such as us-ca-example."}
 
     def __init__(self, *args, **kwargs):
@@ -52,6 +52,12 @@ class CityForm(forms.ModelForm):
             self.fields["map_file"].required = True
         elif not self.can_replace:
             self.fields.pop("map_file", None)
+
+    def clean_ticket_status_lookback_days(self):
+        days = self.cleaned_data["ticket_status_lookback_days"]
+        if days and self.instance.pk not in STATUS_FIELDS:
+            raise ValidationError("This city's public feed has no ticket status.")
+        return days
 
     def clean_timezone(self):
         zone = self.cleaned_data["timezone"]
@@ -90,6 +96,10 @@ class CityForm(forms.ModelForm):
         return data
 
     def save_city(self, city):
+        if "ticket_status_lookback_days" in self.changed_data:
+            City.objects.filter(pk=city.pk).update(
+                ticket_status_lookback_days=city.ticket_status_lookback_days
+            )
         if self.cleaned_data.get("map_file"):
             publish(city.code, self.prepared)
             City.objects.filter(pk=city.pk).update(next_check=city.next_check)

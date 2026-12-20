@@ -36,6 +36,7 @@ def ticket(number, day, address="100 N EXAMPLE ST", code="018"):
             Address=address,
             Description="Meter",
             ViolFine=32,
+            GeneralStatus=None,
         )
     }
 
@@ -101,7 +102,8 @@ class BaltimoreSource(SimpleTestCase):
             self.assertEqual(list(source.tickets(FIRST, LAST, True, 2)), [row])
         params = fetch.call_args_list[2].kwargs
         self.assertEqual(
-            params["outFields"], "ESRI_OID,Citation,ViolDate,Address,ViolCode,Description,ViolFine"
+            params["outFields"],
+            "ESRI_OID,Citation,ViolDate,Address,ViolCode,Description,ViolFine,GeneralStatus",
         )
         self.assertIn("isDeleted", params["where"])
         self.assertIn("ViolDate IS NULL", params["where"])
@@ -123,14 +125,27 @@ class BaltimoreSource(SimpleTestCase):
 class BaltimoreImport(TestCase):
     def setUp(self):
         install_agencies()
+        self.enterContext(patch("core.public_imports.datetime")).now.return_value = datetime(
+            2026, 12, 16
+        )
         self.rows = [ticket(n, FIRST + timedelta(days=n)) for n in range(365)]
         self.rows.extend(
             [ticket(500, None), ticket(600, LAST - timedelta(days=1), "200 UNKNOWN ST")]
         )
-        self.start_patch("revision", return_value=1)
+        self.version = self.start_patch("revision", return_value=1)
+        self.start_patch("older_counts", side_effect=self.older_counts)
         self.start_patch("coverage", return_value=(FIRST, LAST))
         self.start_patch("roads", return_value=[road()])
         self.download = self.start_patch("tickets", side_effect=self.fetch)
+
+    def older_counts(self, before):
+        from collections import Counter
+
+        return Counter(
+            day.replace(day=1)
+            for _, day, _ in map(archive.identify, self.rows)
+            if day and day < before
+        )
 
     def start_patch(self, name, **kwargs):
         p = patch.object(source, name, **kwargs)
@@ -170,25 +185,50 @@ class BaltimoreImport(TestCase):
             (city.coverage_start, city.coverage_end), (FIRST, LAST - timedelta(days=1))
         )
         self.assertEqual(Block.objects.get(city_id=BALTIMORE).tickets, 364)
+        self.version.return_value = 2
         self.rows.remove(ticket(363, LAST - timedelta(days=1)))
         self.rows[362] = ticket(362, LAST - timedelta(days=2), code="27")
         updated = synchronize(BALTIMORE)
         self.assertEqual(updated["tickets"], 363)
         self.assertEqual(updated["categories"]["Street cleaning"], 1)
         self.assertFalse(PublicViolation.objects.get(ticket_number="363").in_feed)
-        self.assertEqual(self.download.call_args.args[0], LAST - timedelta(days=34))
+        self.assertEqual(self.download.call_args_list[-2].args[0], LAST - timedelta(days=119))
+        self.assertEqual(self.download.call_args.args[0], LAST - timedelta(days=29))
         self.assertEqual(PublicViolation.objects.count(), 367)
         self.assertEqual(synchronize(BALTIMORE, full=True)["tickets"], 363)
+
+    def test_baltimore_status_and_late_arrival_outside_window(self):
+        synchronize(BALTIMORE)
+        self.rows[300]["attributes"]["GeneralStatus"] = "P"
+        self.rows[2]["attributes"]["GeneralStatus"] = "O"
+        self.rows.append(ticket(900, FIRST + timedelta(days=2)))
+        self.rows.append(ticket(901, LAST + timedelta(days=1)))
+        self.start_patch("coverage", return_value=(FIRST, LAST + timedelta(days=1)))
+        self.version.return_value = 2
+        synchronize(BALTIMORE)
+        self.assertEqual(PublicViolation.objects.get(ticket_number="300").status, "P")
+        self.assertIsNone(PublicViolation.objects.get(ticket_number="2").status)
+        self.assertTrue(PublicViolation.objects.filter(ticket_number="900").exists())
+        self.assertTrue(PublicViolation.objects.filter(ticket_number="901").exists())
+        self.download.reset_mock()
+        synchronize(BALTIMORE)
+        self.download.assert_not_called()
 
     def test_duplicate_does_not_replace_active_map(self):
         synchronize(BALTIMORE)
         before = City.objects.get(pk=BALTIMORE)
+        self.version.return_value = 2
         self.rows.append(self.rows[-1])
         with self.assertRaisesRegex(ImportValidationError, "Duplicate"):
             synchronize(BALTIMORE)
         after = City.objects.get(pk=BALTIMORE)
         self.assertEqual(after.revision, before.revision)
-        self.assertEqual(after.archive_state, before.archive_state)
+        self.assertEqual(after.archive_state["next_date"], str(LAST - timedelta(days=29)))
+        self.assertTrue(after.archive_state["pending"])
+        self.rows.pop()
+        synchronize(BALTIMORE)
+        self.assertEqual(self.download.call_args.args[0], LAST - timedelta(days=29))
+        self.assertFalse(City.objects.get(pk=BALTIMORE).archive_state["pending"])
 
     def test_missing_week_does_not_publish_partial_coverage(self):
         self.rows = self.rows[:170] + self.rows[190:]

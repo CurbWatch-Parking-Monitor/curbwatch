@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from . import atlas
 from .models import Block, City
+from .providers import status_defaults
 from .providers.ticket_agencies import BALTIMORE, BALTIMORE_MONITORING, PASSPORT
 
 
@@ -276,7 +277,9 @@ def publish(code, prepared, lease=None, baseline=None):
         and city.coverage_end.weekday() == values["coverage_end"].weekday()
         and sorted(city.summary["categories"]) == sorted(values["summary"]["categories"])
     )
-    city, _ = City.objects.update_or_create(code=code, defaults=values)
+    city, _ = City.objects.update_or_create(
+        code=code, defaults=values, create_defaults=values | status_defaults(code)
+    )
     if compatible:
         # Complete source files (including weekday-only releases) can arrive
         # without a ticket journal. Diff by stable key, preserving row IDs.

@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from . import atlas
 from .models import ActivitySlice, Block, MapChange, PublicViolation
-from .providers import buffalo, new_york_city, syracuse, washington_dc
+from .providers import baltimore_archive, buffalo, new_york_city, syracuse, washington_dc
 from .providers.rollups import Activity
 
 EMPTY = ({}, {}, 0, 0)
@@ -74,7 +74,9 @@ def masks(hours, end):
 def validate(city, provider, batch, stats, start, end):
     # Apply the same coverage checks as a clean import using just the
     # small aggregate counters. Do not iterate the network to make a report.
-    if provider is washington_dc:
+    if provider is baltimore_archive:
+        baltimore_archive.validate(stats)
+    elif provider is washington_dc:
         if stats.mapped.total() < stats.rows * 0.7 or len(stats.mapped) != 4:
             raise ValueError("DC placement coverage below publication threshold")
     elif provider is new_york_city:

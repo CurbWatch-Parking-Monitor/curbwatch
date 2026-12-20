@@ -1,5 +1,8 @@
 // Closed, first-party observations. Never pass a form, model, URL or error as event data.
-import { places } from "./risk.ts";
+import { BOULDER, BUFFALO, DC, DENVER, MONTGOMERY, NYC, SPRINGS, SYR } from "./risk.ts";
+
+// The map catalog grows independently of the closed analytics schema.
+const eventCities = new Set<string>([BOULDER, BUFFALO, DC, DENVER, MONTGOMERY, NYC, SPRINGS, SYR]);
 
 type Level =
   "low" | "moderate" | "high" | "insufficient_data" | "weekday" | "unknown";
@@ -33,7 +36,7 @@ export function delayBucket(ms?: number) {
           : "24h_plus";
 }
 export function cityBucket(code?: string | null) {
-  return code && Object.hasOwn(places, code) ? code : "undisclosed";
+  return code && eventCities.has(code) ? code : "undisclosed";
 }
 
 function environment(entry: string) {

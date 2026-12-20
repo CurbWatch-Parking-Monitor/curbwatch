@@ -521,8 +521,8 @@ private struct ResultSummary: View {
             .sensoryFeedback(.impact(weight: .light), trigger: block.id)
         } else if model.city?.streetsOnly == true {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Street map").font(.headline)
-                Text("Block ticket history is unavailable here. Check posted signs for parking rules.")
+                Text("This city has no data available.").font(.headline)
+                Text("Check posted signs for parking rules.")
                     .foregroundStyle(.secondary)
             }
         } else if model.city?.citywide != nil {

@@ -19,16 +19,18 @@ from shapely.geometry import shape
 
 
 def streets(root, geoid, county):
-    with shapefile.Reader(str(root / "tl_2026_08_place.zip")) as places:
-        boundary = next(
-            shape(item.shape.__geo_interface__)
-            for item in places.iterShapeRecords()
-            if item.record.GEOID == geoid
-        )
-    prepare(boundary)
+    boundary = None
+    if geoid:
+        with shapefile.Reader(str(root / f"tl_2026_{geoid[:2]}_place.zip")) as places:
+            boundary = next(
+                shape(item.shape.__geo_interface__)
+                for item in places.iterShapeRecords()
+                if item.record.GEOID == geoid
+            )
+        prepare(boundary)
     roads = defaultdict(list)
     with shapefile.Reader(str(root / f"tl_2026_{county}_edges.zip")) as edges:
-        for item in edges.iterShapeRecords(bbox=boundary.bounds):
+        for item in edges.iterShapeRecords(bbox=boundary.bounds if boundary is not None else None):
             r = item.record
             if r.MTFCC not in {"S1200", "S1400"} or not r.FULLNAME:
                 continue
@@ -38,9 +40,9 @@ def streets(root, geoid, county):
             if not numbers:
                 continue
             road = shape(item.shape.__geo_interface__)
-            if not boundary.intersects(road):
+            if boundary is not None and not boundary.intersects(road):
                 continue
-            if not boundary.covers(road):
+            if boundary is not None and not boundary.covers(road):
                 road = road.intersection(boundary)
             lines = []
             for part in get_parts(road):

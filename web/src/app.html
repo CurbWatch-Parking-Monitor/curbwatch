@@ -367,7 +367,7 @@
             </header>
             <div class="content save-stay">
               @if (city.streetsOnly) {
-                <p>Check posted signs for time limits and parking rules.</p>
+                <ng-container *ngTemplateOutlet="streetInfo" />
               } @else if (city.citywide) {
                 <p>Check signs for sweeping times on your side of the street.</p>
               } @else if (b.weekdays) {
@@ -645,8 +645,8 @@
     </ng-template>
     <ng-template #streetInfo>
       <div class="sweep">
-        <h2>Street map</h2>
-        <p>Block ticket history is unavailable here. Check posted signs for parking rules.</p>
+        <h2>This city has no data available.</h2>
+        <p>Check posted signs for parking rules.</p>
       </div>
     </ng-template>
     <ng-template #sweeping let-b>

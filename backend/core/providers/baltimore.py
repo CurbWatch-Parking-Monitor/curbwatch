@@ -35,6 +35,12 @@ def amount(value):
     return int(cents)
 
 
+def issue_time(ms):
+    # Finance_Parking_Fines encodes Eastern wall time as UTC milliseconds.
+    # Matched against ViolDateEST in the annual layer in summer and winter.
+    return datetime.fromtimestamp(ms / 1000, UTC).replace(tzinfo=ZoneInfo("America/New_York"))
+
+
 def ticket(row):
     number = row.get("Citation")
     timestamp = row.get("ViolDate")
@@ -51,7 +57,7 @@ def ticket(row):
         or not isinstance(location, str)
     ):
         raise PortalError("Invalid Baltimore parking ticket")
-    issued = datetime.fromtimestamp(timestamp / 1000, UTC).astimezone(ZoneInfo("America/New_York"))
+    issued = issue_time(timestamp)
     balance = amount(row.get("Balance"))
     return dict(
         ticket_number=number,

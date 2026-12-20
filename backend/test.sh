@@ -54,6 +54,12 @@ monitoring = set(points) | TICKET_ONLY.keys()
 denver = "us-co-denver"
 points[denver] = (39.740, -104.990)
 street_maps = {"us-co-boulder": (40.017, -105.279), "us-co-colorado-springs": (38.834, -104.823)}
+street_maps.update({
+    "us-md-annapolis": (38.978,-76.492), "us-md-frederick": (39.414,-77.410),
+    "us-md-greenbelt": (39.001,-76.879), "us-md-hyattsville": (38.955,-76.940),
+    "us-md-laurel": (39.105,-76.85), "us-md-howard-county": (39.214,-76.858),
+    "us-md-prince-georges-county": (38.815,-76.75),
+})
 points.update(street_maps)
 assert set(City.objects.values_list("code", flat=True)) == monitoring | {denver} | set(street_maps)
 assert not PublicViolation.objects.exists()
@@ -78,7 +84,7 @@ for code, (lat, lon) in points.items():
     assert result["code"] == code and result["snapshot"]["streets"], code
     if code in street_maps:
         snapshot = result["snapshot"]
-        assert snapshot["version"] == 4 and snapshot["timeZone"] == "America/Denver"
+        assert snapshot["version"] == 4 and snapshot["timeZone"] == ("America/New_York" if code.startswith("us-md-") else "America/Denver")
         assert snapshot["weeks"] == 0 and snapshot["categories"] == []
         assert all(set(b) == {"key", "lines", "block", "from", "to"} for s in snapshot["streets"] for b in s["blocks"])
         continue
@@ -100,5 +106,5 @@ for borough, lat, lon in [
     assert area["code"] == nyc and any(s["name"].endswith(borough) and any(b["tickets"] for b in s["blocks"]) for s in area["snapshot"]["streets"]), borough
 PY
 compose run --rm --no-deps -v "$PWD/backend/examples:/input:ro" api python manage.py import_city us-ca-example /input/us-ca-example.json
-compose exec -T api python manage.py shell -c 'from core.models import City; from core.providers import IMPORTERS; assert City.objects.filter(coverage_end__isnull=False).count()==len(IMPORTERS)+3'
+compose exec -T api python manage.py shell -c 'from core.models import City; from core.providers import IMPORTERS, STREET_MAPS, PASSPORT, BALTIMORE; assert set(City.objects.filter(coverage_end__isnull=False).values_list("pk", flat=True)) == (IMPORTERS.keys() - {BALTIMORE}) | STREET_MAPS.keys() | PASSPORT.keys() | {"us-ca-example"}'
 compose -f compose.yaml -f compose.override.yaml -f backend/compose.test.yaml run --rm --no-deps api python manage.py test core --noinput

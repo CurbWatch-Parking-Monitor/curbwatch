@@ -317,14 +317,14 @@ export class App {
       this.stay.code !== SYR &&
       this.maps.installed[this.stay.code]
     ) {
-      await this.area(this.stay.point, true, this.stay, false);
+      await this.area(this.stay.point, true, this.stay, false, this.stay.code);
     } else if (!this.stay) {
       let code: string | null = null;
       try {
         code = localStorage.getItem("cw-map-city-" + this.store.user?.id);
       } catch {}
       if (code && code !== SYR && this.maps.installed[code] && places[code])
-        await this.area(places[code].point, true, undefined, false);
+        await this.area(places[code].point, true, undefined, false, code);
     }
     if (this.stay) {
       if (this.stayBlock) this.block = this.stayBlock;
@@ -726,6 +726,7 @@ export class App {
     manual = true,
     stay?: Stay,
     observe = manual && !stay,
+    selectedCode?: string,
   ) {
     const start = performance.now();
     const id = ++this.request;
@@ -734,7 +735,7 @@ export class App {
     try {
       const latitude = +point[1].toFixed(3),
         longitude = +point[0].toFixed(3);
-      const localCode = cityAt(point);
+      const localCode = selectedCode ?? cityAt(point);
       const data =
         localCode && this.maps.installed[localCode]
           ? await this.maps.snapshot(localCode, {
@@ -838,12 +839,16 @@ export class App {
             )
             .filter((part) => part !== undefined);
           const results = await Promise.all(
-            parts.map((part) =>
-              this.store.private<ActivityPaths>("streets/overview/", "POST", {
+            parts.map(async (part) => {
+              const paths = await this.store.private<ActivityPaths>("streets/overview/", "POST", {
                 ...part,
                 ...view.window,
-              }),
-            ),
+              });
+              const release = this.maps.catalog.find((c) => c.code === part.code);
+              return release?.header.version === 4
+                ? { ...paths, streets: paths.unrated, unrated: "" }
+                : paths;
+            }),
           );
           if (current())
             this.activityLayer = new ActivityLayer(
@@ -1048,7 +1053,7 @@ export class App {
       this.viewActivity();
     } else if (!this.online && !this.maps.installed[code])
       this.coverage = "Connect to load streets in " + places[code].name + ".";
-    else void this.area(places[code].point);
+    else void this.area(places[code].point, true, undefined, true, code);
   }
   showCar() {
     const s = this.stay;

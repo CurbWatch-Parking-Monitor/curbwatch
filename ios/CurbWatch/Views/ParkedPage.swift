@@ -173,7 +173,7 @@ private struct ReadySummary: View {
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 18)
             } else if model.city?.streetsOnly == true {
-                Text("Check posted signs for time limits and parking rules.")
+                Text("This city has no data available. Check posted signs for parking rules.")
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 18)
             } else if model.isDenver {

@@ -4,7 +4,6 @@ from unittest.mock import Mock, patch
 
 from django.apps import apps
 from django.core.cache import cache
-from django.core.management import call_command
 from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
@@ -18,6 +17,7 @@ from core.tasks import refresh
 
 from .test_api import API, CACHE, CODE, PROFILE, fixture
 from .test_garage import DATA, URL
+from .test_maryland import install_agencies
 from .test_plate_checks import ROW, queued
 
 
@@ -90,7 +90,7 @@ class MonitoringCoverage(APITestCase):
 
     def test_individual_agency_consent_is_separate_from_automatic_expansion(self):
         self.save()
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         self.single(BALTIMORE, "AGENCY")
         install(buffalo.CODE, "Buffalo, NY")
         queued()

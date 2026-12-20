@@ -28,6 +28,22 @@ FREDERICK = "us-md-frederick"
 EMPTY = {"status": 404, "reason": "Violation not found", "errorcode": 10, "data": []}
 
 
+def install_agencies():
+    # Keep unit tests small. The Compose test exercises all seven complete Census files.
+    streets = [
+        {
+            "name": "Example St",
+            "blocks": [
+                {"block": 100, "from": "100", "to": "199", "lines": [[-76.9, 38.9, -76.91, 38.91]]}
+            ],
+        }
+    ]
+    with patch(
+        "core.management.commands.install_ticket_agencies.street_geometry", return_value=streets
+    ):
+        call_command("install_ticket_agencies", verbosity=0)
+
+
 def sample(n, **fields):
     return (
         dict(
@@ -170,7 +186,7 @@ class MarylandMonitoring(APITestCase):
     def setUp(self):
         cache.clear()
         self.addCleanup(cache.clear)
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         self.client.force_authenticate(User.objects.create_user(**PROFILE))
         self.enterContext(patch("core.tasks.time.sleep"))
         self.send = self.enterContext(patch("core.tasks.queue_event"))
@@ -197,18 +213,23 @@ class MarylandMonitoring(APITestCase):
         self.assertEqual(
             {c["code"] for c in cities if c["ticket_checks"]}, set(PASSPORT) | {BALTIMORE}
         )
-        self.assertTrue(
-            all(c["coverage_start"] is None and c["summary"]["ticket_only"] for c in cities)
-        )
+        self.assertTrue(all(c["summary"]["ticket_only"] for c in cities))
         self.assertEqual(
             {c["code"]: c["summary"]["provider"] for c in cities},
             dict.fromkeys(PASSPORT, "Passport") | {BALTIMORE: "Baltimore City Open Data"},
         )
-        self.assertFalse(queries.cities()["results"])
-        self.assertEqual(self.client.get(API + "streets/leaderboards/").json(), [])
-        self.assertFalse(BlockForm().fields["city"].queryset.exists())
+        self.assertEqual({row["city"] for row in queries.cities()["results"]}, set(PASSPORT))
+        self.assertTrue(
+            all(
+                not row["most"] and not row["fewest"]
+                for row in self.client.get(API + "streets/leaderboards/").json()
+            )
+        )
+        self.assertEqual(
+            set(BlockForm().fields["city"].queryset.values_list("pk", flat=True)), set(PASSPORT)
+        )
         self.assertTrue(all(c["name"].endswith(", MD") for c in cities))
-        self.assertEqual(self.client.get(API + f"cities/{PG}/snapshot/").status_code, 404)
+        self.assertEqual(self.client.get(API + f"cities/{PG}/snapshot/").status_code, 200)
         for params in (dict(confirmed=False), dict(state="ZZ"), dict(plate="UNKNOWN")):
             data = dict(city=PG, plate="TEST123", state="MD", confirmed=True) | params
             self.assertEqual(

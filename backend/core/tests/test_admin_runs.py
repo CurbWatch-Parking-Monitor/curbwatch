@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
-from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import formats, timezone
@@ -17,6 +16,7 @@ from core.models import Block, City, Notification, PublicViolation, TaskRun, Tic
 from core.providers import CHECKERS, IMPORTERS, STREET_MAPS, dc_source, denver, syracuse
 from core.providers import new_york_city as nyc
 from core.providers import washington_dc as dc
+from core.providers.ticket_agencies import PASSPORT
 from core.public_imports import dc_download
 from core.snapshots import prepare, publish
 from core.tasks import refresh
@@ -24,6 +24,7 @@ from core.tasks import refresh
 from .test_api import CACHE, CODE, PROFILE, fixture
 from .test_archive import feature, mock_feed
 from .test_dc import MONTH, streets
+from .test_maryland import install_agencies
 from .test_plate_checks import ROW, queued
 
 
@@ -88,7 +89,7 @@ class AdminRuns(TestCase):
         self.assertEqual(queued(), [])
 
     def test_recompute_all_cities_includes_local_maps_and_skips_empty_or_pending(self):
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         publish("us-ny-example", prepare("us-ny-example", fixture()))
         url = all_cities_run("recompute")
         self.assertContains(self.client.get(url), "3 eligible cities")
@@ -199,7 +200,7 @@ class AdminRuns(TestCase):
     def test_recompute_rollback_and_missing_blocks(self):
         from core.tasks import recompute_map
 
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         agency = City.objects.filter(coverage_end=None).first()
         self.assertContains(self.client.get(city_run("recompute", agency.pk)), "no street blocks")
         self.client.post(city_run("recompute", agency.pk))
@@ -259,8 +260,8 @@ class AdminRuns(TestCase):
         self.assertEqual(self.client.post(self.single, self.confirm).status_code, 302)
         self.assertEqual(LogEntry.objects.get().user, self.owner)
 
-    def test_both_city_actions_remain_visible_including_during_a_full_import(self):
-        call_command("install_ticket_agencies", verbosity=0)
+    def test_supported_city_actions_remain_visible_during_a_full_import(self):
+        install_agencies()
         codes = CHECKERS.keys() | IMPORTERS.keys() | STREET_MAPS.keys()
         for code in codes - set(City.objects.values_list("pk", flat=True)):
             publish(
@@ -268,8 +269,8 @@ class AdminRuns(TestCase):
             )
         self.client.post(city_run("full"))
         listing = self.client.get(reverse("admin:core_city_changelist"))
-        self.assertContains(listing, ">Recompute all blocks</a>", count=len(codes))
-        self.assertContains(listing, ">Run full import</a>", count=len(codes))
+        self.assertContains(listing, ">Recompute all blocks</a>", count=len(codes) - len(PASSPORT))
+        self.assertContains(listing, ">Run full import</a>", count=len(codes) - len(PASSPORT))
         self.assertContains(listing, ">Check all plates</a>", count=len(codes))
         self.assertContains(listing, "Full import pending", count=1)
         recorded = City.objects.get(pk=CODE).recomputed_at
@@ -279,13 +280,18 @@ class AdminRuns(TestCase):
             with self.subTest(code=code):
                 detail = self.client.get(reverse("admin:core_city_change", args=[code]))
                 for action in ["full", "plates", "recompute"]:
+                    if code in PASSPORT and action != "plates":
+                        self.assertNotContains(listing, city_run(action, code))
+                        self.assertNotContains(detail, city_run(action, code))
+                        self.assertEqual(self.client.post(city_run(action, code)).status_code, 403)
+                        continue
                     self.assertContains(listing, city_run(action, code))
                     self.assertContains(detail, city_run(action, code))
         self.assertContains(self.client.get(city_run("full")), "already queued or running")
         self.assertEqual(LogEntry.objects.count(), 1)
 
     def test_baltimore_full_import_queues_without_a_seed_map(self):
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         code = "us-md-baltimore-city"
         url = city_run("full", code)
         self.assertContains(self.client.get(url), "public ticket archive")
@@ -293,7 +299,7 @@ class AdminRuns(TestCase):
         self.assertIsNotNone(City.objects.get(pk=code).admin_requested_at)
 
     def test_explain_missing_sources_without_stranding_work(self):
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         publish("us-ny-example", prepare("us-ny-example", fixture()))
         publish(denver.CODE, prepare(denver.CODE, fixture() | {"city": "Denver, CO"}))
         self.assertContains(
@@ -301,7 +307,6 @@ class AdminRuns(TestCase):
         )
         for code, action, reason in [
             ("us-ny-example", "full", "no automatic import source"),
-            ("us-md-frederick", "full", "no public archive importer"),
             (denver.CODE, "plates", "no recurring plate lookup provider"),
         ]:
             with self.subTest(code=code):

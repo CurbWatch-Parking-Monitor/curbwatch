@@ -4,7 +4,6 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
-from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
@@ -16,6 +15,8 @@ from core.providers import baltimore
 from core.providers import baltimore_archive as archive
 from core.providers import baltimore_source as source
 from core.providers.ticket_agencies import BALTIMORE
+
+from .test_maryland import install_agencies
 
 LAST = date(2026, 12, 16)
 FIRST = LAST - timedelta(days=364)
@@ -102,7 +103,7 @@ class BaltimoreSource(SimpleTestCase):
 
 class BaltimoreImport(TestCase):
     def setUp(self):
-        call_command("install_ticket_agencies", verbosity=0)
+        install_agencies()
         self.rows = [ticket(n, FIRST + timedelta(days=n)) for n in range(365)]
         self.rows.extend(
             [ticket(500, None), ticket(600, LAST - timedelta(days=1), "200 UNKNOWN ST")]
@@ -149,7 +150,7 @@ class BaltimoreImport(TestCase):
         self.assertEqual(
             (city.coverage_start, city.coverage_end), (FIRST, LAST - timedelta(days=1))
         )
-        self.assertEqual(Block.objects.get().tickets, 364)
+        self.assertEqual(Block.objects.get(city_id=BALTIMORE).tickets, 364)
         self.rows.remove(ticket(363, LAST - timedelta(days=1)))
         self.rows[362] = ticket(362, LAST - timedelta(days=2), code="27")
         updated = synchronize(BALTIMORE)
@@ -175,7 +176,7 @@ class BaltimoreImport(TestCase):
         with self.assertRaisesRegex(ImportValidationError, "Missing Baltimore parking week"):
             synchronize(BALTIMORE)
         self.assertIsNone(City.objects.get(pk=BALTIMORE).coverage_start)
-        self.assertFalse(Block.objects.exists())
+        self.assertFalse(Block.objects.filter(city_id=BALTIMORE).exists())
 
     def test_reject_stale_release_before_download(self):
         City.objects.filter(pk=BALTIMORE).update(archive_state={"version": 2})

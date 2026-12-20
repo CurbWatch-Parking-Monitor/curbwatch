@@ -429,7 +429,7 @@ With `SENTRY_DSN` configured, include `MONTGOMERY_TICKET_PARSE_SUCCESS` (info), 
 
 ## Additional Maryland ticket monitoring
 
-The init container runs `python manage.py install_ticket_agencies` after migrations. It registers Baltimore and all seven authorized Passport agencies without contacting any provider or creating maps. No existing garage plate is automatically added to these issuers. Each subscription requires separate authorization in Ticket monitoring.
+The init container runs `python manage.py install_ticket_agencies` after migrations. It registers Baltimore and all seven authorized Passport agencies without contacting any provider. The seven Passport agencies use bundled 2026 Census TIGER/Line geometry (see `seeds/maryland.py`). Streets appear in gray with no activity estimates. They have no verified public citation archive, so import and recompute actions skip them. No existing garage plate is automatically added to these issuers. Each subscription requires separate authorization in Ticket monitoring.
 
 [Baltimore City Finance](https://services1.arcgis.com/UWYHeuuJISiGmgXx/arcgis/rest/services/Finance_Parking_Fines/FeatureServer/0) includes parking, traffic and automated enforcement. The connector filters supported parking codes on the server, uses an exact registration match and verifies the returned count and page order before saving. A successful hourly check reflects the published dataset. Upload delays and redactions are possible. Verify the balance on the [city portal](https://pay.baltimorecity.gov/parkingfines/).
 

@@ -74,6 +74,8 @@ For the seven remaining issuers, the next source to request from each agency is 
 
 ## Monitoring by issuer
 
+The seven Passport issuers below have street maps from the [2026 Census TIGER/Line files](https://www2.census.gov/geo/tiger/TIGER2026/). No public archive of individual parking citations was verified for these issuers. Their streets appear in gray, with no activity estimate. Private checks never supply public map data. Full imports and block recomputation skip these issuers.
+
 The [Maryland directory](maryland-coverage.csv) covers the 23 counties and 157 incorporated municipalities listed by the [Maryland Manual](https://www.msa.maryland.gov/msa/mdmanual/01glance/html/munic.html). Baltimore City is counted once. Towns spanning county lines have one row each. Bethesda uses Montgomery County. Frederick and Baltimore city records are separate from their namesake counties. County monitoring does not imply coverage of independently issued municipal tickets.
 
 The directory records the source review, separate from the deployment’s enabled issuers. A manual link may lead to parking information or a payment form. Neither establishes an hourly feed. An incomplete review or missing feed means no automated service has been verified for that issuer. The [MVA jurisdiction listing](https://mva.maryland.gov/media/542/download?inline=) also covers campuses and traffic enforcement, so a listing alone is insufficient for automatic enrollment.

@@ -136,6 +136,19 @@ const coverage: Record<string, Bounds> = {
   [NYC]: { west: -74.27, east: -73.69, south: 40.48, north: 40.93 },
 };
 
+// Known points on the street grids. A county tile center can be in
+// another jurisdiction or too far from the nearest named road.
+const centers: Record<string, Point> = {
+  "us-md-annapolis": [-76.492, 38.978],
+  "us-md-baltimore-city": [-76.612, 39.29],
+  "us-md-frederick": [-77.41, 39.414],
+  "us-md-greenbelt": [-76.879, 39.001],
+  "us-md-howard-county": [-76.858, 39.214],
+  "us-md-hyattsville": [-76.94, 38.955],
+  "us-md-laurel": [-76.85, 39.105],
+  "us-md-prince-georges-county": [-76.75, 38.815],
+};
+
 export function registerCoverage(
   code: string,
   name: string,
@@ -144,7 +157,7 @@ export function registerCoverage(
   if (!parts.length || !/^us-[a-z]{2}-[a-z0-9-]+$/.test(code)) return;
   if (!places[code]) {
     const [w, s, e, n] = parts[Math.floor(parts.length / 2)].bounds;
-    places[code] = { name, point: [(w + e) / 2, (s + n) / 2] };
+    places[code] = { name, point: centers[code] ?? [(w + e) / 2, (s + n) / 2] };
   }
   if (!coverage[code]) {
     coverage[code] = {
@@ -183,9 +196,9 @@ export function sameWindow(a?: ActivityWindow, b?: ActivityWindow) {
   return a?.day === b?.day && a?.start === b?.start && a?.count === b?.count;
 }
 
-const strokes = ["unrated", "low", "moderate", "high", "weekday"] as const;
+const strokes = ["unrated", "low", "moderate", "high", "weekday", "streets"] as const;
 export const activityColors = [...colors, "#4783d6"];
-export type ActivityPaths = Record<(typeof strokes)[number], string>;
+export type ActivityPaths = Record<Exclude<(typeof strokes)[number], "streets">, string> & { streets?: string };
 
 // Keep most of the previous rectangle during same-scale pans. A zoom, new
 // time window, or long jump gets a fresh set of paths. Periodically rebuild
@@ -281,7 +294,8 @@ export class ActivityLayer {
     this.paths.forEach((path, i) => {
       // The vector basemap already supplies the unrated street grid.
       if (vectorReady && i === 0) return;
-      g.strokeStyle = i ? activityColors[i - 1] : dark ? "#545e6b" : "#cfcbbf";
+      g.strokeStyle = strokes[i] === "streets" ? "#92969c"
+        : i ? activityColors[i - 1] : dark ? "#545e6b" : "#cfcbbf";
       g.lineWidth =
         Math.min(limit, activityWidth(zoom, vectorReady) * (i ? 1 : 0.7)) / px;
       g.stroke(path);

@@ -22,6 +22,8 @@ async function read(req) {
   for await (const chunk of req) body += chunk;
   return JSON.parse(body);
 }
+const HYATTSVILLE = "us-md-hyattsville";
+places[HYATTSVILLE] = { name: "Hyattsville, MD", point: [-76.94, 38.955] };
 const areaRequests = [];
 let cityCodes = [SYR];
 let enrollments = 0;
@@ -336,19 +338,21 @@ const server = createServer(async (req, res) => {
       const request = JSON.parse(body);
       const code = viewport
         ? request.code
-        : [DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO].find(
+        : [DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO, HYATTSVILLE].find(
             (id) =>
               places[id].point[0] === request.longitude &&
               places[id].point[1] === request.latitude,
           );
-      assert.ok([DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO].includes(code));
+      assert.ok([DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO, HYATTSVILLE].includes(code));
       const [x, y] = places[code].point;
       if (!viewport) areaRequests.push([x, y]);
-      if ([DENVER, BOULDER, SPRINGS].includes(code)) {
+      if ([DENVER, BOULDER, SPRINGS, HYATTSVILLE].includes(code)) {
         // Draw actual downtown geometry and variable-length coverage in the PWA.
-        const snapshot = JSON.parse(
-          gunzipSync(await readFile(`../backend/seeds/${code.slice(6)}.json.gz`)),
-        );
+        const seed = code === HYATTSVILLE ? code : code.slice(6);
+        const data = JSON.parse(gunzipSync(await readFile(`../backend/seeds/${seed}.json.gz`)));
+        const snapshot = code === HYATTSVILLE
+          ? { ...release(code).header, streets: data }
+          : data;
         for (const street of snapshot.streets) {
           street.blocks = street.blocks.filter(({ lines }) =>
             lines.some(
@@ -1117,7 +1121,7 @@ try {
   await button("Change").waitFor();
   await page.waitForURL("**/#risk");
   // The initial search above covers a Syracuse-only server. Now offer both remote maps.
-  cityCodes = [SYR, DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO];
+  cityCodes = [SYR, DC, DENVER, BOULDER, SPRINGS, MONTGOMERY, NYC, BUFFALO, HYATTSVILLE];
   await page.reload();
   await click("Profile and settings");
   await page.getByLabel("Appearance").selectOption("dark");
@@ -1192,6 +1196,7 @@ try {
       [1280, 800, DC, "10th St NW"],
       [320, 568, NYC, "W 40 St"],
       [390, 844, BUFFALO, "Main St"],
+      [390, 844, HYATTSVILLE, "W City Ave"],
     ]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction(
@@ -1210,15 +1215,17 @@ try {
       await button("Explore New York City").waitFor();
       assert.equal(await page.locator(".blade").count(), 0);
       await shot("cities-" + width);
-      await click("Explore " + places[id].name);
+      if (id === HYATTSVILLE) {
+        await page.locator(".city-picker").getByRole("button", { name: places[id].name }).click();
+      } else await click("Explore " + places[id].name);
       await page.locator(".blade").filter({ hasText: street }).waitFor();
       assert.doesNotMatch(await page.locator("cw-map").innerText(), /Test data/);
       await page
         .locator(".eyebrow")
         .filter({ hasText: places[id].name })
         .waitFor();
-      if (id === BOULDER || id === SPRINGS) {
-        await page.getByRole("heading", { name: "Street map" }).waitFor();
+      if (id === BOULDER || id === SPRINGS || id === HYATTSVILLE) {
+        await page.getByRole("heading", { name: "This city has no data available." }).waitFor();
         assert.equal(await page.locator("cw-hourly-chart, .dial, .facts").count(), 0);
         await shot(id.slice(6));
         assert.equal(await button("Look up parking tickets").count(), 0);
@@ -1451,7 +1458,7 @@ try {
         await shot("nyc-overview-pan");
       }
     }
-    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[MONTGOMERY].point, places[DC].point, places[NYC].point, places[BUFFALO].point]);
+    assert.deepEqual(areaRequests, [places[DENVER].point, places[BOULDER].point, places[SPRINGS].point, places[MONTGOMERY].point, places[DC].point, places[NYC].point, places[BUFFALO].point, places[HYATTSVILLE].point]);
     await shot("buffalo");
     await click("Vehicles");
     await button("Buffalo ticket history").waitFor();

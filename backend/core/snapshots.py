@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from . import atlas
 from .models import Block, City
-from .providers.ticket_agencies import BALTIMORE, BALTIMORE_MONITORING
+from .providers.ticket_agencies import BALTIMORE, BALTIMORE_MONITORING, PASSPORT
 
 
 def require(condition, message):
@@ -236,6 +236,8 @@ def prepare(code, data, evidence=None):
     }
     if code == BALTIMORE:
         summary.update(BALTIMORE_MONITORING)
+    elif code in PASSPORT:
+        summary.update(ticket_only=True, provider="Passport", portal=PASSPORT[code].origin + "/")
     return dict(
         state=state,
         name=data["city"],

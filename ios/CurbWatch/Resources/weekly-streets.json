@@ -37,6 +37,26 @@
         "tickets": 0,
         "tied_streets": 3103
       }
+    ],
+    "facts": [
+      {
+        "kind": "no_parking",
+        "tickets": 8631,
+        "street": "MERCER ST · Manhattan",
+        "street_tickets": 183
+      },
+      {
+        "kind": "double_parking",
+        "tickets": 4282,
+        "street": "BROADWAY · Manhattan",
+        "street_tickets": 200
+      },
+      {
+        "kind": "sweeping",
+        "tickets": 34746,
+        "street": "JAMAICA AVE · Queens",
+        "street_tickets": 183
+      }
     ]
   },
   {
@@ -77,6 +97,26 @@
         "tickets": 0,
         "tied_streets": 491
       }
+    ],
+    "facts": [
+      {
+        "kind": "restricted",
+        "tickets": 135,
+        "street": "Walnut Pl",
+        "street_tickets": 24
+      },
+      {
+        "kind": "meter",
+        "tickets": 202,
+        "street": "Comstock Ave",
+        "street_tickets": 29
+      },
+      {
+        "kind": "loading",
+        "tickets": 16,
+        "street": "Walnut Ave",
+        "street_tickets": 11
+      }
     ]
   },
   {
@@ -116,6 +156,26 @@
         "street": "12TH PL NE",
         "tickets": 0,
         "tied_streets": 580
+      }
+    ],
+    "facts": [
+      {
+        "kind": "restricted",
+        "tickets": 4318,
+        "street": "MAINE AVE SW",
+        "street_tickets": 123
+      },
+      {
+        "kind": "sweeping",
+        "tickets": 1830,
+        "street": "T ST NW",
+        "street_tickets": 75
+      },
+      {
+        "kind": "meter",
+        "tickets": 4270,
+        "street": "F ST NW",
+        "street_tickets": 225
       }
     ]
   }

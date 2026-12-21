@@ -141,6 +141,13 @@ struct RiskMapView: UIViewRepresentable {
             if let targetMargins, map.layoutMargins != targetMargins { map.layoutMargins = targetMargins }
         }
 
+        private func visibleArea(on map: MKMapView, index: StreetIndex?) -> StreetIndex.Coverage? {
+            let frame = map.bounds.inset(by: map.layoutMargins)
+            let point = map.convert(CGPoint(x: frame.midX, y: frame.midY), toCoordinateFrom: map)
+            let focus = !frame.isEmpty && CLLocationCoordinate2DIsValid(point) ? MKMapPoint(point) : nil
+            return index?.visible(in: map.visibleMapRect, focus: focus)
+        }
+
         func updateStreets(_ map: MKMapView) {
             let custom = view.appearance == .curbWatch
             if configuredStyle != custom {
@@ -152,7 +159,8 @@ struct RiskMapView: UIViewRepresentable {
                     : .excludingAll
                 map.preferredConfiguration = configuration
             }
-            guard let index = view.model.maps.index, let area = index.visible(in: map.visibleMapRect) else {
+            guard let index = view.model.maps.index, let area = visibleArea(on: map, index: index),
+                  let zone = index.releases[area.code].flatMap({ TimeZone(identifier: $0.header.timeZone) }) else {
                 if let streets {
                     map.removeOverlay(streets)
                     self.streets = nil
@@ -161,22 +169,30 @@ struct RiskMapView: UIViewRepresentable {
                 return
             }
             let model = view.model
-            let window = model.stayWindow ?? CityClock(timeZone: TimeZone(identifier: "America/New_York")!)
+            let window = CityClock(timeZone: zone)
                 .window(startingAt: model.now, hours: model.stayHours)
-            guard streets?.index !== index || streets?.area.code != area.code || streets?.window != window || streets?.custom != custom || revision != model.mapRevision else { return }
-            revision = model.mapRevision
-            if let streets { map.removeOverlay(streets) }
+            let nearby = model.online && model.ticketCity == area.code
+            let nearbyRevision = nearby ? model.mapRevision : nil
+            let sameBase = streets?.area.code == area.code && streets?.window == window
+                && streets?.custom == custom && streets?.index === index
+            guard !sameBase || revision != nearbyRevision else { return }
+            revision = nearbyRevision
             var overrides: [String: Int] = [:]
-            if model.online, model.ticketCity == area.code, let city = model.locationMap {
+            if nearby, let city = model.locationMap {
                 for block in city.blocks {
                     if let key = block.key {
                         overrides[key] = city.activity(for: block, in: window)?.level.rawValue ?? -1
                     }
                 }
             }
+            // GPS can refresh without a single color changing. Keep MapKit's
+            // painted tiles (and outstanding downloads) in that case.
+            if sameBase, streets?.overrides == overrides { return }
+            let previous = streets
             let layer = StreetLayer(index: index, area: area, window: window, custom: custom, overrides: overrides)
             streets = layer
             map.insertOverlay(layer, at: 0, level: .aboveRoads)
+            if let previous { map.removeOverlay(previous) }
             requestVisibleTiles(map)
         }
 
@@ -192,16 +208,25 @@ struct RiskMapView: UIViewRepresentable {
                 try? await Task.sleep(for: .milliseconds(160))
                 guard !Task.isCancelled, let rect = map?.visibleMapRect else { return }
                 var lastPaint = CACurrentMediaTime()
-                do {
-                    try await self.view.model.maps.prepare(code: layer.area.code, rect: rect) { [weak self] in
-                        guard !Task.isCancelled, self?.streets === layer,
-                              CACurrentMediaTime() - lastPaint > 0.35 else { return }
-                        map?.renderer(for: layer)?.setNeedsDisplay(rect)
-                        lastPaint = CACurrentMediaTime()
+                for attempt in 0...1 {
+                    guard !Task.isCancelled, self.streets === layer else { return }
+                    do {
+                        try await self.view.model.maps.prepare(code: layer.area.code, rect: rect) { [weak self, weak map] in
+                            guard !Task.isCancelled, self?.streets === layer,
+                                  CACurrentMediaTime() - lastPaint > 0.35 else { return }
+                            map?.renderer(for: layer)?.setNeedsDisplay(rect)
+                            lastPaint = CACurrentMediaTime()
+                        }
+                        break
+                    } catch {
+                        guard !Task.isCancelled, self.streets === layer else { return }
+                        if attempt == 0, OfflineMaps.canRetry(error) {
+                            try? await Task.sleep(for: .seconds(1))
+                            continue
+                        }
+                        self.view.onMapUnavailable(true)
+                        break
                     }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self.view.onMapUnavailable(true)
                 }
                 guard !Task.isCancelled, self.streets === layer else { return }
                 map?.renderer(for: layer)?.setNeedsDisplay(rect)
@@ -288,7 +313,7 @@ struct RiskMapView: UIViewRepresentable {
         }
 
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
-            if streets?.area.code != view.model.maps.index?.visible(in: map.visibleMapRect)?.code {
+            if streets?.area.code != visibleArea(on: map, index: view.model.maps.index)?.code {
                 updateStreets(map)
             }
             let current = map.camera

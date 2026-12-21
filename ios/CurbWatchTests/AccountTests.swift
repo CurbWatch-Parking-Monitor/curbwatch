@@ -42,6 +42,7 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         vault.value = sampleGrant
         // Restore using a local profile response before issuing the deletion.
         await session.resume()
+        #expect(!session.shouldWelcome(seenTips: []))
         try await session.deleteAccount(password: " valid password ")
         #expect(vault.value == nil && session.user == nil)
         #expect(session.deletionConfirmed && !session.busy)
@@ -87,6 +88,7 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         let vault = MemoryVault()
         var form = sampleForm
         form.registering = registering
+        form.verificationCode = "012345"
         let session = AccountSession(api: AccountAPI { request in
             let action = registering ? "signup" : "login"
             #expect(request.url?.absoluteString == "https://api.curbwatch.io/api/v1/auth/\(action)/")
@@ -97,6 +99,7 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
             if registering {
                 expected["first_name"] = "Alex"
                 expected["last_name"] = "Example"
+                expected["code"] = "012345"
             }
             expected["privacy_version"] = AccountDocuments.bundled?.privacy.version
             expected["terms_version"] = AccountDocuments.bundled?.terms.version
@@ -108,6 +111,13 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         }, vault: vault)
         await session.resume()
         await session.authenticate(form)
+        #expect(session.shouldWelcome(seenTips: []) == registering)
+        #expect(!session.shouldWelcome(seenTips: [.welcome]))
+        #expect(!session.takeTour())
+        session.respondToWelcome(startTour: true)
+        #expect(!session.shouldWelcome(seenTips: []))
+        #expect(session.takeTour() == registering)
+        #expect(!session.takeTour())
         #expect(session.user == sampleUser)
         #expect(vault.value?.token == "test-session")
         #expect(session.message == nil)
@@ -133,6 +143,98 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         }
     }
 
+    @Test func skipWelcomeKeepsTheSessionWithoutStartingTheTour() async {
+        var form = sampleForm
+        form.registering = true
+        form.verificationCode = "012345"
+        let session = AccountSession(api: AccountAPI { request in
+            reply(request, 201, """
+            {"token":"test-session","expires_at":"2099-01-01T10:00:00Z","user":{"id":8,"first_name":"Alex","last_name":"Example","email":"alex@example.org"}}
+            """)
+        }, vault: MemoryVault())
+        await session.resume()
+        await session.authenticate(form)
+        #expect(session.shouldWelcome(seenTips: []))
+        session.respondToWelcome(startTour: false)
+        session.respondToWelcome(startTour: true)
+        #expect(session.signedIn && !session.takeTour())
+        #expect(!session.shouldWelcome(seenTips: []))
+        #expect(FirstRunTour.accountTips == [.welcome, .search, .risk, .hourly, .parked, .vehicles, .discover])
+    }
+
+    @Test func returningWithoutSavedTipsNeverRestartsAnInterruptedTour() async {
+        let vault = MemoryVault()
+        let api = AccountAPI { request in
+            switch request.url?.lastPathComponent {
+            case "me": return reply(request, 200, String(decoding: try JSONEncoder().encode(sampleUser), as: UTF8.self))
+            case "logout": return reply(request, 204)
+            case "signup", "login":
+                return reply(request, request.url?.lastPathComponent == "signup" ? 201 : 200, """
+                {"token":"test-session","expires_at":"2099-01-01T10:00:00Z","user":{"id":8,"first_name":"Alex","last_name":"Example","email":"alex@example.org"}}
+                """)
+            default: throw URLError(.badURL)
+            }
+        }
+        var form = sampleForm
+        form.registering = true
+        form.verificationCode = "012345"
+        let first = AccountSession(api: api, vault: vault)
+        await first.resume()
+        await first.authenticate(form)
+        #expect(first.shouldWelcome(seenTips: []))
+        first.respondToWelcome(startTour: true)
+        #expect(first.tourPending)
+
+        // Relaunch before the first tip could be saved, then sign out and back in.
+        let returning = AccountSession(api: api, vault: vault)
+        await returning.resume()
+        #expect(returning.signedIn && !returning.shouldWelcome(seenTips: []))
+        #expect(!returning.takeTour())
+        await returning.signOut()
+        #expect(!returning.signedIn)
+        await returning.authenticate(sampleForm)
+        #expect(returning.signedIn && !returning.shouldWelcome(seenTips: []))
+        returning.respondToWelcome(startTour: true)
+        #expect(!returning.takeTour())
+    }
+
+    @Test func signupRequestsProofBeforeOpeningTheAccount() async throws {
+        var form = sampleForm
+        form.registering = true
+        let vault = MemoryVault()
+        let session = AccountSession(api: AccountAPI { request in
+            #expect(request.url?.path == "/api/v1/auth/signup/code")
+            let fields = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(fields["code"] == nil && fields["email"] == "alex@example.org")
+            return reply(request, 202)
+        }, vault: vault)
+        await session.resume()
+        let sent = await session.sendSignupCode(form)
+        #expect(sent && !session.signedIn && vault.value == nil)
+        for value in ["", "abc123", "１２３４５６", "00000", "1234567"] {
+            form.verificationCode = value
+            await session.authenticate(form)
+            #expect(session.message?.contains("six-digit") == true)
+            #expect(!session.shouldWelcome(seenTips: []) && vault.value == nil)
+        }
+    }
+
+    @Test(arguments: [404, 405, 503])
+    func signupStopsIfVerificationIsUnavailable(status: Int) async {
+        var form = sampleForm
+        form.registering = true
+        let vault = MemoryVault()
+        let session = AccountSession(api: AccountAPI { request in
+            #expect(request.url?.path == "/api/v1/auth/signup/code")
+            return reply(request, status)
+        }, vault: vault)
+        await session.resume()
+        let sent = await session.sendSignupCode(form)
+        #expect(!sent && !session.signedIn && !session.shouldWelcome(seenTips: []))
+        #expect(vault.value == nil && !session.busy)
+        #expect(session.message?.contains("Email verification is unavailable") == true)
+    }
+
     @Test func rejectsIncompleteForms() throws {
         var form = sampleForm
         form.registering = true
@@ -153,8 +255,8 @@ private func reply(_ request: URLRequest, _ status: Int, _ body: String = "") ->
         var form = sampleForm
         form.registering = true
         await session.resume()
-        await session.authenticate(form)
-        #expect(session.user == nil)
+        let sent = await session.sendSignupCode(form)
+        #expect(!sent && session.user == nil)
         #expect(session.message == "This email is taken.")
         #expect(!session.busy)
     }

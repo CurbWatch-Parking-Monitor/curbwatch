@@ -33,7 +33,7 @@ The [Friends API guide](FRIENDS.md) covers invitations, sharing, comparisons, aw
 
 ## Accounts
 
-**POST auth/signup/** creates an account and signs the user in. All four fields are required. The server trims names, normalizes email to lowercase, rejects duplicate email regardless of capitalization and preserves password whitespace. Passwords need at least eight characters and must pass Django's common, numeric and similarity checks.
+**POST auth/signup/code/** validates the four required fields below and queues a six-digit email code. HTTP 202 means queued. No account, session or cookie is issued. Requesting another code within 60 seconds returns HTTP 429. A replacement invalidates the previous code. HTTP 503 means mail is disabled. The server trims names, normalizes email to lowercase, rejects duplicate email regardless of capitalization and preserves password whitespace. Passwords need at least eight characters and must pass Django's common, numeric and similarity checks.
 
 ~~~json
 {
@@ -43,6 +43,10 @@ The [Friends API guide](FRIENDS.md) covers invitations, sharing, comparisons, aw
   "password": "example-only-passphrase-59!"
 }
 ~~~
+
+**POST auth/signup/** accepts the four fields again plus a six-digit string such as `"code": "012345"`. The code is tied to the normalized email and expires 15 minutes after the request or after five incorrect guesses. A valid code is consumed atomically with account creation. HTTP 201 signs the user in. The browser endpoints under `web/auth/` use the same verification flow with CSRF checks and a session cookie. Existing users can continue to log in without a new verification step.
+
+Released native and browser clients omit `code` on **POST auth/signup/**. They still receive a session with `email_verified: false` and an eight-digit verification email when mail is configured. This cancels any pending six-digit challenge for the address. An explicitly supplied code must be a six-digit string. A malformed, expired or incorrect code returns HTTP 400 without creating a user or session.
 
 **POST auth/login/** accepts only the credentials from the signup form.
 
@@ -68,16 +72,16 @@ Store the token in Keychain. Send `Authorization: Bearer <token>` with private r
 
 ### Email verification
 
-Read the boolean `email_verified` on the user returned by signup, login, **GET auth/me/** and browser bootstrap. It applies to the account’s current email address. New and existing accounts start unverified. Signup queues the first code in the welcome email when mail delivery is available. Login preserves the current code. Sign-in, sessions and account access continue during verification.
+Read the boolean `email_verified` on the user returned by signup, login, **GET auth/me/** and browser bootstrap. It applies to the account’s current email address. Signup with a valid six-digit code verifies the address. Accounts created without that code and accounts whose email changed may still need verification. Login preserves the current code. Sign-in, sessions and account access continue during verification.
 
-After signup, prompt for the code without immediately requesting another one. For a returning unverified user, offer to send a code. Both actions below require a signed-in account. The server gets the address from the session. Send the native bearer token or use the browser cookie and current `X-CSRFToken`. On the web, include `X-CurbWatch-Owner` with the current account ID to detect a change of account in another tab.
+For a returning unverified user, offer to send a code. Both actions below require a signed-in account. The server gets the address from the session. Send the native bearer token or use the browser cookie and current `X-CSRFToken`. On the web, include `X-CurbWatch-Owner` with the current account ID to detect a change of account in another tab.
 
 | Action | Native POST | Browser POST | JSON body |
 | --- | --- | --- | --- |
 | Send or resend | `auth/email-verification/` | `web/auth/email-verification/` | `{}` |
 | Confirm | `auth/email-verification/confirm/` | `web/auth/email-verification/confirm/` | `{"code":"01234567"}` |
 
-- **Send** returns **202** when queued, **204** if already verified and **503** if mail delivery is unavailable. Allow 60 seconds between sends, including the signup email. A new code replaces the previous one.
+- **Send** returns **202** when queued, **204** if already verified and **503** if mail delivery is unavailable. Allow 60 seconds between sends. A new code replaces the previous one.
 - **Confirm** requires a string of eight digits, including leading zeros. A code expires after 15 minutes or five incorrect guesses. A **204** consumes it. Refresh **GET auth/me/** or **GET web/auth/me/** to get the updated user. Keep the current session.
 - **400** gives a `code` field error for malformed input or `{"detail":"Invalid or expired code."}` for an unusable code. If confirmation may already have succeeded on another device, refresh the user before requesting another code. Keep codes out of URLs, local storage, analytics and logs.
 - **401** requires sign-in. On browser **403**, refresh bootstrap and check the current account and CSRF token. On **429**, wait for the `Retry-After` interval. Both endpoints share the signed-in authentication limit of 10 requests per minute per account.
@@ -142,6 +146,12 @@ The default `us-ny-new-york-city` map uses Eastern time and includes the borough
 The default `us-dc-washington` map uses `America/New_York`. Keep the quadrant in street names and use the supplied block key. DC blocks can start between hundreds or span multiple hundreds. Use the actual coverage dates for the reporting period. DC supports ticket monitoring. The checks worker needs `CAPSOLVER_API_KEY`.
 
 **GET streets/leaderboards/** returns a signed-in array of cities. Each has `code`, `name`, inclusive local dates `starts_on` and `ends_on`, and lists `most` and `fewest` for the latest seven complete days in that city. Each list contains up to three entries ordered by weekly ticket count, with ties ordered by street name. Each entry has `street`, `tickets` and `tied_streets`. The tie count includes the entry itself and any streets beyond the three shown. Use the street name with the city code when opening the map. A city awaiting publication has null dates and empty lists. Responses can be cached for five minutes.
+
+Each city also returns a `facts` list of up to three public violation categories for that same week. Each item has a stable `kind`, the citywide `tickets` count, a mapped `street` and its share of that count in `street_tickets`. Use the exact city code and street label to open the map. An empty list means no breakdown is available. Older releases may omit `facts`. Clients should skip unknown categories.
+
+~~~json
+{"kind":"no_parking","tickets":8631,"street":"MERCER ST · Manhattan","street_tickets":183}
+~~~
 
 **POST streets/nearby/** is the normal map request. Send rounded coordinates and an optional radius in meters (100–2000, default 1000). This does not save a stay. The response includes code, revision, truncated and snapshot. A null snapshot means no coverage here. A populated snapshot has the v1 map fields needed by iOS and a stable key on each block. It includes up to the nearest 250 matching blocks from the nearest city. A truncated result is a subset. Never reuse array positions across responses.
 
@@ -232,6 +242,7 @@ DC monitoring uses `city=us-dc-washington` and sends the plate and registration 
 The native and browser namespaces both expose the following authenticated routes. Responses are private and non-cacheable. The browser supplies its owner header and CSRF token on writes.
 
 - GET account-data/ returns profile preferences, the current stay and garage cars for the authenticated user. PUT account-data/ updates only supplied preference fields. Profile name and email are separate from sign-in credentials.
+- The optional `tourTips` preference is a list of seen tips. Accepted names are `welcome`, `search`, `risk`, `hourly`, `parked`, `vehicles`, `discover`. Writes merge with previously seen tips for the signed-in account. Replaying the tour does not reset that history.
 - POST vehicles/garage/ accepts an optional `notifications_enabled` flag (defaults to true for a new registration) and an optional car object with a name, plate theme, dates in epoch milliseconds and Syracuse ticket snapshots. It stores one garage car and the city enrollments atomically. Set importing to true for earlier device records. A conflict retains the source for review. Device observations never generate server notifications or replace provider results.
 - PUT garage-cars/{id}/ requires the revision, name and ticket list. A stale revision returns 409. DELETE garage-cars/{id}/?revision=N removes the garage entry. Use the existing per-city stop command separately to cancel checks.
 - POST parking/ accepts current and display metadata. Supply replaces with the previous active client UUID on restart. Only one stay can be current per account. A reported departure clears the pin. Earlier records without current remain historical.

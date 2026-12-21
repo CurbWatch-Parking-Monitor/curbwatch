@@ -17,7 +17,9 @@ enum PanelTab: Int, CaseIterable {
     @MainActor func open(in panel: PanelModel, carCount: Int) {
         if panel.size == .peek { panel.size = .summary }
         switch self {
-        case .risk: panel.returnHome()
+        case .risk:
+            panel.returnHome()
+            panel.tour.pickedBlock()
         case .parked: panel.showSection(.parked)
         case .vehicles:
             panel.showSection(.vehicles)
@@ -61,7 +63,9 @@ struct PanelRail: View {
     var body: some View {
         let selection = PanelTab(panel: panel)
         let count = model.garage.vehicles.count
-        SectionTabs(selection: selection, vertical: panel.verticalTabs,
+        SectionTabs(selection: selection, vertical: panel.verticalTabs, guiding: panel.tour.isSpotlit,
+                    overLeaderboard: selection == .discover && panel.isBottomPanel
+                        && panel.discoverPage == .leaderboard && panel.rankedStreet == nil,
                     parked: model.parking.session != nil, hasCars: count > 0,
                     balanceDue: model.garage.totals.balanceCents > 0) { tab in
             tab.open(in: panel, carCount: count)
@@ -73,6 +77,8 @@ struct PanelRail: View {
 private struct SectionTabs: UIViewRepresentable {
     let selection: PanelTab
     let vertical: Bool
+    let guiding: Bool
+    let overLeaderboard: Bool
     let parked: Bool
     let hasCars: Bool
     let balanceDue: Bool
@@ -82,8 +88,21 @@ private struct SectionTabs: UIViewRepresentable {
 
     func updateUIView(_ view: NavigationTabBar, context: Context) {
         view.onSelection = select
+        // The tab bar lives outside the sheet and doesn't inherit its night
+        // appearance. Keep the selected star legible against both sides of the sky.
+        let appearance: UIUserInterfaceStyle = overLeaderboard ? .dark : .unspecified
+        if view.bar.overrideUserInterfaceStyle != appearance {
+            view.bar.overrideUserInterfaceStyle = appearance
+            view.bar.tintColor = overLeaderboard ? UIColor(LeaderboardPalette.gold.tint) : nil
+        }
         view.update(selection: selection, vertical: vertical, parked: parked,
                     hasCars: hasCars, balanceDue: balanceDue)
+        // A native sliding selection can end on a different tab from the
+        // one it began on. Keep that path and VoiceOver on the same action.
+        for item in view.bar.items ?? [] {
+            let enabled = !guiding || item.tag == PanelTab.search.rawValue
+            if item.isEnabled != enabled { item.isEnabled = enabled }
+        }
     }
 }
 

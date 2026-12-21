@@ -131,3 +131,33 @@ import Testing
         #expect(try index.tiles(code: DCTicketServices.code, in: rect).isEmpty)
     }
 }
+
+extension StreetTileTests {
+    @Test func failedFileDoesNotPreventLaterBatches() async throws {
+        let samples = (0..<6).map { fixture("Street \($0)") }
+        let tiles = samples.map(\.0)
+        let disk = MapStorage(token: UUID().uuidString) { path in
+            guard let sample = samples.dropFirst().first(where: { path.contains($0.0.hash) }) else {
+                throw URLError(.fileDoesNotExist)
+            }
+            return sample.1
+        }
+        await #expect(throws: URLError.self) { try await disk.prepare(tiles, install: false) }
+        #expect((try? disk.cached(tiles[0])) == nil)
+        #expect(tiles.dropFirst().allSatisfy { (try? disk.cached($0)) != nil })
+        try await disk.clear()
+    }
+}
+
+extension StreetTileTests {
+    @Test func onlyTransientMapFailuresAreRetried() {
+        #expect(OfflineMaps.canRetry(URLError(.timedOut)))
+        #expect(OfflineMaps.canRetry(URLError(.networkConnectionLost)))
+        #expect(OfflineMaps.canRetry(MobileAPI.Failure(503, Data())))
+        #expect(!OfflineMaps.canRetry(MobileAPI.Failure(503, Data(), retryAfter: 90)))
+        #expect(!OfflineMaps.canRetry(MobileAPI.Failure(429, Data())))
+        #expect(!OfflineMaps.canRetry(MobileAPI.Failure(401, Data())))
+        #expect(!OfflineMaps.canRetry(CityRiskMap.LoadError.invalid))
+        #expect(!OfflineMaps.canRetry(CancellationError()))
+    }
+}

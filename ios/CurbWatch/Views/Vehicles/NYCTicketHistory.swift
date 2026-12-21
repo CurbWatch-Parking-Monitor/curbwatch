@@ -79,7 +79,7 @@ struct CitySubscriptions: View {
             let all = try await AccountSession.shared.monitoredVehicles()
             vehicles = all.filter { $0.city == code }
             if code.hasPrefix("us-md-") {
-                let data = try await MobileAPI.shared.send("cities/", method: "GET")
+                let data = try await AccountSession.shared.privateRequest("cities/")
                 available = try JSONDecoder().decode(Cities.self, from: data).results.contains {
                     $0.code == code && $0.ticket_checks
                 }

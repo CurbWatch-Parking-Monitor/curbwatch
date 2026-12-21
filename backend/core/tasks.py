@@ -29,6 +29,7 @@ from .models import (
     Notification,
     PasswordChallenge,
     Session,
+    SignupChallenge,
     TaskRun,
     Ticket,
     Vehicle,
@@ -49,6 +50,7 @@ from .providers.issuers import officer_fields, ticket_details
 from .providers.ticket_agencies import TICKET_ONLY
 from .providers.ticket_diagnostics import review_registration
 from .schedule import next_night, nightly_window
+from .signup_verification import LIFETIME as SIGNUP_LIFETIME
 
 log = logging.getLogger(__name__)
 
@@ -142,6 +144,7 @@ def dispatch(self):
     expire_runs(now)
     plate_limits.expire(now)
     PasswordChallenge.objects.filter(expires_at__lte=now).delete()
+    SignupChallenge.objects.filter(created_at__lte=now - SIGNUP_LIFETIME).delete()
     EmailChallenge.objects.filter(expires_at__lte=now).delete()
     Session.objects.filter(expires_at__lte=now).delete()
     friends.expire(now)

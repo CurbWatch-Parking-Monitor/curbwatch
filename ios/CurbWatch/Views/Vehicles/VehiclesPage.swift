@@ -19,6 +19,7 @@ struct VehiclesPage: View {
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
+                    TicketInboxLink(panel: panel)
                     CitySubscriptions(code: MontgomeryTicketServices.code, name: "Montgomery County")
                         .id(AccountSession.shared.user?.id)
                     Text("New tickets can take up to seven days to appear.")
@@ -29,10 +30,11 @@ struct VehiclesPage: View {
         } else if model.isNewYorkCity && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "New York City", title: "Parking tickets") {
-                    Button("Add") { panel.openAddForm() }
+                    Button("Add") { panel.openAddForm() }.tourTarget(.vehicles)
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
+                    TicketInboxLink(panel: panel)
                     NYCTicketHistory()
                         .id(AccountSession.shared.user?.id)
                     Button("View Syracuse vehicles") { showingSyracuse = true }
@@ -41,10 +43,11 @@ struct VehiclesPage: View {
         } else if model.isBuffalo && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "Buffalo", title: "Parking tickets") {
-                    Button("Add") { panel.openAddForm() }
+                    Button("Add") { panel.openAddForm() }.tourTarget(.vehicles)
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
+                    TicketInboxLink(panel: panel)
                     if let user = AccountSession.shared.user {
                         CitySubscriptions(code: BuffaloTicketServices.code, name: "Buffalo").id(user.id)
                     } else {
@@ -56,10 +59,11 @@ struct VehiclesPage: View {
         } else if model.isWashingtonDC && !showingSyracuse {
             PanelPage(obstruction: obstruction) {
                 PanelTitle(symbol: "licenseplate.fill", caption: "Washington, DC", title: "Parking tickets") {
-                    Button("Add") { panel.openAddForm() }
+                    Button("Add") { panel.openAddForm() }.tourTarget(.vehicles)
                 }
             } content: {
                 VStack(alignment: .leading, spacing: 18) {
+                    TicketInboxLink(panel: panel)
                     CitySubscriptions(code: DCTicketServices.code, name: "DC")
                         .id(AccountSession.shared.user?.id)
                     Button("View Syracuse vehicles") { showingSyracuse = true }
@@ -100,6 +104,7 @@ struct VehiclesPage: View {
                 } else {
                     VehiclesSummary(garage: garage, panel: panel)
                 }
+                TicketInboxLink(panel: panel)
                 Group {
                     if isEmpty {
                         VehicleFootnote(Text(sourceNote))
@@ -191,7 +196,7 @@ private struct VehiclesHeader: View {
                         .frame(width: isCollapsed ? nil : 0, alignment: .trailing)
                         .allowsHitTesting(false)
                 }
-                Button("Add") { panel.openAddForm() }
+                Button("Add") { panel.openAddForm() }.tourTarget(.vehicles)
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.soft(.small))
                     .accessibilityLabel(Text("Add a vehicle"))
@@ -437,7 +442,7 @@ private struct EmptyVehiclesHeader: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            Button("Add") { panel.openAddForm() }
+            Button("Add") { panel.openAddForm() }.tourTarget(.vehicles)
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.soft(.small))
                 .accessibilityLabel(Text("Add a vehicle"))

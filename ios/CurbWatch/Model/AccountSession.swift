@@ -69,6 +69,7 @@ final class AccountSession {
             }
             guard oldValue?.user.id != grant?.user.id else { return }
             if grant == nil, self === AccountSession.shared { Analytics.shared.clear() }
+            if grant == nil { introduction = .idle }
             push.restore(grant)
         }
     }
@@ -102,6 +103,42 @@ final class AccountSession {
         }
     }
 
+    // Only verified registration creates a new account and its first session.
+    // Older accounts can have no saved tips, even after many sign-ins.
+    private enum Introduction { case idle, newAccount, tour }
+    private var introduction = Introduction.idle
+
+    func shouldWelcome(seenTips: Set<FirstRunTour.Step>) -> Bool {
+        introduction == .newAccount && !seenTips.contains(.welcome)
+    }
+
+    func respondToWelcome(startTour: Bool) {
+        guard introduction == .newAccount else { return }
+        introduction = startTour ? .tour : .idle
+    }
+
+    var tourPending: Bool { introduction == .tour }
+
+    func takeTour() -> Bool {
+        guard tourPending else { return false }
+        introduction = .idle
+        return true
+    }
+
+    func sendSignupCode(_ form: AccountForm) async -> Bool {
+        guard !busy, grant == nil else { return false }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            try await api.requestSignupCode(form)
+            return true
+        } catch {
+            message = ((error as? AccountError) ?? .unavailable).localizedDescription
+            return false
+        }
+    }
+
     func authenticate(_ form: AccountForm) async {
         guard !busy, grant == nil else { return }
         busy = true
@@ -115,6 +152,7 @@ final class AccountSession {
                 try? await api.revoke(token: result.token)
                 throw AccountError.storage
             }
+            introduction = form.registering ? .newAccount : .idle
             grant = result
             bindAnalytics()
             await push.refresh()

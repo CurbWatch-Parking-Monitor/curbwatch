@@ -1,7 +1,8 @@
 """City-local issuance counts. Writers hold the same City lock as the archive."""
 
-from collections import Counter
-from datetime import date
+import json
+from collections import Counter, defaultdict
+from datetime import date, timedelta
 from functools import lru_cache
 
 from django.db import connection
@@ -66,22 +67,32 @@ def street_catalog(code, provider):
     return [entry for entry in catalog.values() if entry]
 
 
-def daily_counts(code, provider, scope, args):
-    """Stream just the required columns. Never join account vehicles or private tickets."""
+def _street_columns(provider):
+    """Internal SQL expressions for street, borough and public violation category."""
     if provider is new_york_city:
-        location = "feature->>7, feature->>3"
+        return "feature->>7, feature->>3", "feature->>2"
     elif provider is montgomery:
         # Only resolved street addresses carry a street key. Never count a
         # garage or lot against its street address.
-        location = "feature->>'street', NULL"
+        return "feature->>'street', NULL", "feature #>> '{attributes,violation_code}'"
     elif provider is baltimore_archive:
-        location = "feature #>> '{attributes,Address}', NULL"
+        return "feature #>> '{attributes,Address}', NULL", "feature #>> '{attributes,ViolCode}'"
     elif provider is buffalo:
-        location = "feature #>> '{attributes,violation_street}', NULL"
+        return (
+            "feature #>> '{attributes,violation_street}', NULL",
+            "feature #>> '{attributes,viodesc}'",
+        )
     elif provider is washington_dc:
-        location = "feature #>> '{attributes,LOCATION}', NULL"
-    else:
-        location = "feature #>> '{attributes,location}', NULL"
+        return (
+            "feature #>> '{attributes,LOCATION}', NULL",
+            "feature #>> '{attributes,VIOLATION_CODE}'",
+        )
+    return "feature #>> '{attributes,location}', NULL", "feature #>> '{attributes,description}'"
+
+
+def daily_counts(code, provider, scope, args):
+    """Stream just the required columns. Never join account vehicles or private tickets."""
+    location, _ = _street_columns(provider)
     totals = Counter()
     with connection.chunked_cursor() as cursor:
         cursor.execute(
@@ -175,6 +186,110 @@ def refresh_month(code, provider, month):
     )
 
 
+# Product copy belongs in the client. Only stable category keys cross the API.
+# NYC uses the precise DOF codes here. In particular, code 20 excludes street
+# cleaning (21) and no standing (14), unlike the broader category on the risk map.
+_NYC_KINDS = {"20": "no_parking", "46": "double_parking", "21": "sweeping", "40": "hydrant"}
+_OTHER_KINDS = {
+    "No parking zone": "restricted",
+    "Odd/even side": "alternate",
+    "Alternate parking": "alternate",
+    "Street cleaning": "sweeping",
+    "Meter & time limit": "meter",
+    "Rush hour": "rush",
+    "Fire hydrant": "hydrant",
+    "Loading zone": "loading",
+    "Expired meter": "meter",
+    "Time limit": "meter",
+    "No stopping or standing": "restricted",
+    "Registration": "registration",
+    "Registration & inspection": "registration",
+}
+
+
+def _fact_kind(provider, value):
+    if provider is new_york_city:
+        return _NYC_KINDS.get(value)
+    if provider is syracuse:
+        category = syracuse.CATEGORY_NAMES[syracuse.category(value)]
+    elif provider is baltimore_archive:
+        if not value or not value.isdecimal():
+            return None
+        index = provider.CATEGORY.get(int(value))
+        if index is None:
+            return None
+        category = provider.CATEGORIES[index]
+    elif provider is buffalo:
+        category = buffalo.CATEGORIES[buffalo.category(value)]
+    else:
+        index = provider.BY_CODE.get(value)
+        if index is None:
+            return None
+        category = tuple(provider.CATEGORIES)[index]
+    return _OTHER_KINDS.get(category)
+
+
+def street_facts(provider, catalog, groups):
+    """Count a category citywide, then spotlight one unambiguous mapped street."""
+    labels = {key: name for key, name, _ in catalog}
+    totals = Counter()
+    streets = defaultdict(Counter)
+    for address, county, raw_kind, count in groups:
+        kind = _fact_kind(provider, raw_kind)
+        if not kind:
+            continue
+        totals[kind] += count
+        street = labels.get(street_key(provider, address, county))
+        if street:
+            streets[kind][street] += count
+
+    facts = []
+    for kind in (
+        "no_parking",
+        "restricted",
+        "double_parking",
+        "sweeping",
+        "alternate",
+        "meter",
+        "rush",
+        "hydrant",
+        "loading",
+        "registration",
+    ):
+        counts = streets.get(kind)
+        if counts:
+            street = min(counts, key=lambda name: (-counts[name], name))
+            facts.append(
+                dict(kind=kind, tickets=totals[kind], street=street, street_tickets=counts[street])
+            )
+    # Prefer three distinct places, retaining the most common street for each
+    # category even in a small city where one street leads several of them.
+    seen = set()
+    distinct, repeated = [], []
+    for fact in facts:
+        (repeated if fact["street"] in seen else distinct).append(fact)
+        seen.add(fact["street"])
+    return (distinct + repeated)[:3]
+
+
+def _publish_facts(code, provider, catalog, end):
+    # Run once on publication, never on a phone's request. Group only the
+    # columns we need from the seven indexed dates of the municipal archive.
+    location, category = _street_columns(provider)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT {location}, {category}, count(*)
+            FROM core_publicviolation
+            WHERE city_id=%s AND in_feed AND issued_on BETWEEN %s AND %s
+            GROUP BY 1, 2, 3
+            """,
+            [code, end - timedelta(days=6), end],
+        )
+        facts = street_facts(provider, catalog, cursor)
+    City.objects.filter(pk=code).update(weekly_street_facts=facts)
+
+
 def publish_leaderboards(code, provider):
     """Swap the city's four rankings atomically, only after its import completes."""
     end = City.objects.values_list("coverage_end", flat=True).get(pk=code)
@@ -233,6 +348,8 @@ def publish_leaderboards(code, provider):
             {"city": code, "end": end},
         )
         cursor.execute("DROP TABLE ranking_streets")
+    if end is not None:
+        _publish_facts(code, provider, catalog, end)
 
 
 def weekly_streets():
@@ -247,17 +364,24 @@ def weekly_streets():
                 FROM core_ticket_leaderboard
                 WHERE board='streets' AND period='week' AND kind='street'
             )
-            SELECT c.code, c.name, r.starts_on, r.ends_on, r.label, r.tickets, r.ties, r.high, r.low
+            SELECT c.code, c.name, r.starts_on, r.ends_on, r.label, r.tickets, r.ties, r.high, r.low,
+                   c.weekly_street_facts::text
             FROM core_city c
             LEFT JOIN ranked r ON r.city_id=c.code AND (r.high <= 3 OR r.low <= 3)
             WHERE c.coverage_end IS NOT NULL
             ORDER BY c.name, c.code, r.high
         """)
         cities = {}
-        for code, name, start, end, street, count, ties, high, low in cursor:
+        for code, name, start, end, street, count, ties, high, low, facts in cursor:
             if code not in cities:
                 cities[code] = dict(
-                    code=code, name=name, starts_on=start, ends_on=end, most=[], fewest=[]
+                    code=code,
+                    name=name,
+                    starts_on=start,
+                    ends_on=end,
+                    most=[],
+                    fewest=[],
+                    facts=json.loads(facts) if start else [],
                 )
             if street is None:
                 continue

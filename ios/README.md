@@ -62,9 +62,9 @@ The signed-in app loads vehicles, tickets, settings, profile and current parking
 
 Parking changes require database confirmation. A failed request can retry with the original stay ID on account reload or foregrounding the app. Pending changes stay in memory for that sign-in and clear on app termination or sign-out. The app shows only the confirmed pin. Check the account after any interrupted save.
 
-After sign-in, the app opens the map as soon as the account loads. Earlier device records may have been shared across accounts. The app leaves those files untouched and never reads or uploads them. Only debug demos and tests can open explicit vehicle fixture files.
+Creating an account in the app opens a welcome screen before the map. Returning drivers go straight to the map. Earlier device records may have been shared across accounts. The app leaves those files untouched and never reads or uploads them. Only debug demos and tests can open explicit vehicle fixture files.
 
-Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. With Nearby off, GPS matching uses the Syracuse map on this iPhone. Street search uses the signed-in map catalog. Address queries of at least three characters also go to Apple Maps with an optional regional hint. Selecting an address shows a pin and only reports activity for a matching street within 60 m. Moving to an uncached area requests authenticated map files by content hash. These requests can disclose the area being viewed to CurbWatch. Tapping a block outside the GPS area keeps the saved parking session and vehicle city separate. Locate returns to GPS.
+Nearby mode sends coordinates rounded to three decimal places for a 1 km map. The client requests another subset after moving 400 m or on a location update after 15 minutes. With Nearby off, GPS matching uses streets already available on this iPhone, including downloaded cities. The default view starts in Syracuse. Street search uses the signed-in map catalog. Address queries of at least three characters also go to Apple Maps with an optional regional hint. Selecting an address shows a pin and only reports activity for a matching street within 60 m. Moving to an uncached area requests authenticated map files by content hash. These requests can disclose the area being viewed to CurbWatch. Tapping a block outside the GPS area keeps the saved parking session and vehicle city separate. Locate returns to GPS.
 
 To test offline use, choose **Settings → Offline maps → Download all maps** and wait for all cities to finish. Stay signed in, switch to airplane mode, relaunch and check a street in another city. Confirm the street lines, block details and available activity still load. Apple Maps backgrounds and address search may require connectivity. Reconnect to check updates. Sign out to clear saved data.
 
@@ -78,7 +78,7 @@ Simulate Boulder (40.017, −105.279) and Colorado Springs (38.834, −104.823) 
 
 ### Buffalo
 
-Use Nearby streets in Buffalo for municipal street activity. When monitoring is available, a garage save enrolls the plate and state with BuffaloNYBillPay. Use Ticket monitoring to review enrollments and reported balances. The first successful check establishes a baseline. A missing ticket does not establish payment.
+Search or browse Buffalo streets, or use Nearby for current municipal street activity. When monitoring is available, a garage save enrolls the plate and state with BuffaloNYBillPay. Use Ticket monitoring to review enrollments and reported balances. The first successful check establishes a baseline. A missing ticket does not establish payment.
 
 ### New York City
 
@@ -92,7 +92,7 @@ The Bethesda map shows weekday totals for matched streets. The county archive la
 
 ### Washington, DC
 
-With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, cross-city search, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off restores Syracuse search.
+With the [default backend](../backend/README.md#washington-dc), sign in, enable **Nearby streets** and simulate `38.898, -77.026`. Check the quadrant, coverage dates, cross-city search, planned activity and a saved stay. Move to Syracuse and back. An out-of-area stay should keep its pin and regain its activity when the same block returns. Switching Nearby off keeps cross-city search available.
 
 In DC, **Vehicles** includes Add and monitored ticket history. Signed-in users can enter a plate and registration state there and authorize hourly checks. The server solves the image CAPTCHA through CapSolver; no API key ships in the app. The portal lists tickets currently due, and disappearing tickets are not automatically marked paid. Saved Syracuse tickets are available explicitly through **View Syracuse vehicles**. Changing cities leaves account enrollments intact.
 
@@ -118,6 +118,10 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   the client. Only HTTP 204 confirms deletion. A rejected password or unavailable
   endpoint leaves the session intact. HTTP 401 returns to sign-in without reporting
   a successful deletion.
+- New accounts request a six-digit email code via `signup/code/`. The code field supports
+  AutoFill and paste, including leading zeroes. Edit details to fix an address or resend
+  after one minute. The code is valid for 15 minutes. Deploy the matching API and mail
+  worker before distributing this build.
 - The app uses `signup/`, `login/`, `me/` and `logout/` under
   `https://api.curbwatch.io/api/v1/auth/`. It stores the returned session and its expiry
   in this device's Keychain. The foreground path checks the session before loading
@@ -127,12 +131,54 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 - `AccountTests` uses simulated responses and an isolated test Keychain item. It does
   not create accounts on the production service.
 
+### First-run tour
+
+After successful email verification and account creation, the first session opens
+**Welcome to CurbWatch**. Choose **Start the tour** or **Skip tour**.
+Signing in to an existing account or restoring a session goes straight to the map.
+This includes new devices, older accounts without saved tips and interrupted tours.
+Page tips appear only after the driver starts the tour or requests a replay.
+
+To practice, tap Search, then Broadway in Manhattan. The tour uses
+the ordinary street lookup and highlights the block with the most tickets
+among blocks with address ranges and hourly history. The row shows the
+count over the full reporting period. Select it to see the share of comparable
+days with tickets during the current time window. Tap **Next** on **Read the risk dial**
+to expand the menu to full height without changing your stay length.
+
+The tip names a peak hour and the chart outlines its bar. Slide to the marked
+hour and lift your finger or tap the bar. If you miss, the tip tells you which
+way to slide. Tied peaks count and any hour works if all hours have equal
+activity. Tap **Next** to see the block’s ticket count for the past year,
+typical fine and most common violation. **Not listed** means the data has
+no fine amount. Tap **Done** to finish. Practice works outside a coverage area
+and leaves parking sessions alone. Regular searches keep their usual order.
+
+Only the requested control and the tip card respond while a lesson is visible.
+The map, unrelated tabs, sheet drags and back swipes stay inactive. The dial
+step accepts only **Next** or **X**. The chart step lets you interact directly
+with the hourly ruler. Reduce Transparency substitutes dimming for blur
+and Reduce Motion uses a short fade. The X dismisses a tip. Parking, Discover and
+Vehicles get their own tips when first opened. **Next** on **Remember your spot**
+and **Done** on **Add a vehicle** and **Pick a report** close the tip and leave
+the current page open. The Broadway stops share the existing search preference.
+The ticket history lesson shares the hourly preference.
+
+The account stores seen tip names in `tourTips`. The server merges these on
+write, even if multiple devices save out of order. No local preference is needed.
+**Skip tour** and the first tip’s **X** mark the set as seen. **Settings → Take the CurbWatch tour**
+replays the tips for the current session without changing the saved set.
+
 ### Risk
 
 - Finds the block you're on from GPS (same matching rules as the web app: 75 m reach, fixes worse
   than 60 m never pick a block on their own).
 - When it can't tell which block you're on (intersections, weak GPS), it lists the closest blocks
   with their risk and lets you pick.
+- If a reliable fix has no nearby blocks, **Explore parking** offers two example
+  streets from the closest indexed areas. Search also lists examples when there
+  are no nearby results. The app opens a street only after a tap. Back returns to
+  the page that opened it. A missing match never produces a ticket estimate.
 - Shows historical ticket activity for your whole stay (1, 2, 4, 8 or 12 hours), today's hour-by-hour
   pattern, a safer start time if there is one, typical fine and the most common violation.
 - Slide a finger along the hour-by-hour chart to move its line to any hour and read that hour's
@@ -144,10 +190,10 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   perforated parking ticket; on Parked, the historical rate sits under a meter's domed head. They
   share one height in a row, and stack when a card would be too narrow (small phones, larger
   text sizes).
-- Pan or zoom anywhere in Bethesda, Syracuse, New York City or Washington, DC to see activity for the
-  streets in view. Tap a street to check a block. Gray streets lack sufficient history.
-  The map draws indexed tiles for one city at a time. When multiple coverage areas
-  intersect the viewport, the closest city center wins. Outside coverage, only the base map appears.
+- Pan or zoom in a covered city to see mapped streets and any available activity. Tap a street to check a block. Gray streets lack sufficient history.
+  The map draws one city at a time. When cities overlap, it prefers coverage under the
+  center of the exposed map and then the nearest city center. Outside coverage only the base map appears.
+  Downtown Bethesda and the Colorado maps use solid gray lines because they lack hourly data.
   GPS and saved parking keep their own context when the camera crosses a city boundary.
 - A confirmed block is remembered in memory for this session. Two reliable readings at
   least two seconds apart must be more than 125 m from the road plus the reported
@@ -184,22 +230,46 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
 
 ### Discover
 
-- Tap the Discover tab, then **Leaderboards**. Compare the three most or least
-  ticketed streets across cities or pick one city. Tap a card to open its blocks on the map.
-  Swipe back to return to the same city and ranking.
-- Each city contributes its latest seven complete days, which can differ across cities.
-  Cards show the actual dates. Equal counts share a rank. For ties across cities, the
-  combined list takes one street per city before taking a second from the same city.
-  A zero is a count for a previously active street. These totals cannot measure how many
-  people parked or whether a spot is legal.
-- On opening Leaderboards, the app displays a dated **Weekly snapshot** while it
-  requests `GET /api/v1/streets/leaderboards/`. A response with published weeks
-  replaces the snapshot. The last successful response stays in memory across tab
-  changes for five minutes. Refresh bypasses that timer. A network error, missing
-  route or empty import keeps the last available board visible.
+- Discover keeps two city reports, **Leaderboards** and **Data for nerds**.
+  Each remembers its own city filter. Tap a podium step or ticket to open
+  the street on the map, then swipe back to the report you came from.
+- Expand Discover to see a **Weekly spotlight** below Friends and Wrapped.
+  It uses the latest published week for the current GPS area. Browsing a
+  different city leaves it in place. It stays hidden without a location
+  match or a local weekly report. The spotlight shows the city and dates.
+  Tap it for that week’s breakdown,
+  then swipe back to Discover. If only rankings are available for that
+  week, the spotlight opens the city’s most ticketed streets instead.
+- **Leaderboards** compares the three most or least ticketed streets. The
+  **Weekly snapshot** below the podium lists the ranked streets, their
+  locations and ticket counts. When cities publish different weeks, each
+  ticket shows its own dates. Equal ranks share a medal and podium height.
+  For ties across cities, the combined list takes one street per city
+  before taking a second from the same city. A zero is a count for a
+  previously active street. These totals cannot measure how many people
+  parked or whether a spot is legal.
+- **Data for nerds** presents up to three illustrated jokes on a dotted
+  background that follows the phone’s appearance. All cities draws from
+  the available cities independently of the podium. Choose a city to narrow
+  the list and see a street label above each joke. When cities report different
+  weeks, each card shows its own dates. A shared week appears once above the list.
+  Tap a joke for the reporting dates, citywide weekly total, daily average
+  and share recorded on the mapped street
+  with the most tickets in that category. If that street also appears in
+  the city’s weekly rankings, the detail includes its total across all
+  violations. **See blocks on the map** opens the block map. Swipe back once for
+  the same breakdown and again for the filtered list.
+- Both pages start with the bundled weeks and refresh through the signed-in feed at
+  `GET /api/v1/streets/leaderboards/`. Each city’s rankings and violation
+  breakdowns update independently. A newer ranking can arrive while the
+  breakdown still shows an earlier week. Its dates, counts and street
+  totals stay together. Each city picker lists only the cities with data
+  for its report. A note identifies saved weeks when the feed is incomplete.
+  Successful results stay in memory across tabs for five minutes. Refresh
+  bypasses that timer. Network failures and empty imports leave the last
+  available reports on screen.
 - The snapshot in `CurbWatch/Resources/weekly-streets.json` contains public counts,
-  dates and ties only. It covers the seven days ending at each bundled map's
-  coverage date. The initial export uses the municipal issuance feeds for
+  by street and category, dates and ties. It covers the seven days ending on each city's stated date. The initial export uses the municipal issuance feeds for
   [New York City](https://data.cityofnewyork.us/resource/pvqr-7yc4.json) (September 30, 2026),
   [Washington, DC](https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Violations_Parking_2026/MapServer/9)
   (October 31, 2026) and
@@ -207,13 +277,46 @@ Signed-in drivers use **Save and Monitor** with or without a vehicle name. The r
   (December 9, 2026). Match addresses using the backend street keys, keep boroughs
   and quadrants, restrict NYC to supported parking codes across fiscal files,
   and count ties across all eligible mapped streets. Hourly map masks record
-  presence only and cannot supply ticket totals.
+  presence only and cannot supply ticket totals. The block cards show the map's
+  longer 52-week period. NYC's no-parking count uses code 20, double parking
+  uses 46 and street cleaning uses 21.
 - For future updates, publish the [weekly street totals](../backend/README.md#city-ticket-leaderboards)
-  and export the public response for the cities in the app's map index. Check
+  and export only aggregate counts from the signed-in feed for cities with weekly reports. Check
   dates and run `StreetLeaderboardTests` before shipping. No network request
   is needed to build the app.
 
+### Friends, Parking Buddy and Wrapped
+
+- The two compact buttons below the city reports open Friends and Wrapped.
+  They use a native navigation sheet and return to the same map and panel height.
+  The account API and sharing rules are described in [Friends](../backend/FRIENDS.md).
+- Choose a handle, then send a request by exact handle or preview an invitation
+  link. The QR code is generated on the phone. Scan it in Add friends or
+  paste the link. Links are single-use and expire after 24 hours.
+- Choose monitored registrations in **Vehicles for stats**. Exclude incorrect
+  ticket matches there. New registrations stay outside this selection.
+  Friendships start with no sharing. Open a friend to preview and confirm
+  which stats, boards and earlier records they can see.
+- **Friend rankings** uses server scores and ranks. **Challenges & groups**
+  supports 30-day races and ticket-free months. Review the participants
+  and join explicitly, even as organizer. **Activity** includes reactions,
+  reports and muting. Private information stays out of the street podiums.
+- **Parking Buddy** is also available below a saved timer. A friend can
+  accept one deadline and schedule a local reminder. Changing the deadline
+  requires a new invitation. The app checks pending reminders when active.
+  Offline devices can still show a reminder after a change.
+- **Wrapped** shows the server's receipt for the selected year. Group receipts
+  open from a group and need each member's approval before export. The exported
+  bytes must match the preview. See [Wrapped](../backend/FRIEND_WRAPPED.md).
+- These screens use the current account and keep responses in memory only.
+  Social actions are never queued for offline replay. CommunityTests uses
+  synthetic data and makes no live requests.
+
 ### Vehicles
+
+- **Ticket inbox** is available across city views. Open an alert for the
+  current ticket details or swipe to mark it as read. It is separate from
+  friend activity, and the backend owns the read state.
 
 - Save vehicles to your account. Each shows as a license-plate card with
   its balance owed and total paid, and its tickets newest first. Total paid adds up the recorded

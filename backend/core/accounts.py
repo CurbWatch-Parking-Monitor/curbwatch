@@ -16,7 +16,8 @@ from rest_framework.views import APIView
 from .auth import digest, verified_account
 from .delivery import queue_event
 from .models import DriverSettings, Session, Stay, User
-from .verification import queue_verification
+from .signup_verification import cancel_code, consume_code, send_code
+from .verification import VerificationCode, queue_verification
 
 
 class Profile(serializers.ModelSerializer):
@@ -41,7 +42,14 @@ class Registration(Credentials):
 
     def validate(self, attrs):
         try:
-            validate_password(attrs["password"], user=User(**attrs))
+            validate_password(
+                attrs["password"],
+                user=User(
+                    email=attrs["email"],
+                    first_name=attrs["first_name"],
+                    last_name=attrs["last_name"],
+                ),
+            )
         except DjangoValidationError as exc:
             raise serializers.ValidationError({"password": exc.messages}) from exc
         return attrs
@@ -73,7 +81,10 @@ def issue_session(user, code, browser_request=None, *, documents=None):
         password_tag=user.get_session_auth_hash(),
     )
     if code == status.HTTP_201_CREATED:
-        queue_verification(user)
+        if user.email_verified:
+            queue_event(user, "signup")
+        else:
+            queue_verification(user)
     else:
         queue_event(user, "login")
     if browser_request is not None:
@@ -104,19 +115,57 @@ def document_versions(request):
     }
 
 
+class SignupForm(Registration):
+    # Released v1 clients omit this field and verify after signup. If present,
+    # it must be a valid six-digit proof, including any leading zeros.
+    code = VerificationCode(r"\A[0-9]{6}\Z", required=False, trim_whitespace=False, write_only=True)
+
+
+class SendSignupCode(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth"
+
+    @extend_schema(request=Registration, responses={202: None, 400: None, 429: None, 503: None})
+    def post(self, request):
+        form = Registration(data=request.data)
+        form.is_valid(raise_exception=True)
+        document_versions(request)
+        return send_code(form.validated_data["email"])
+
+
 class Signup(APIView):
     browser = False
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_scope = "auth"
 
-    @extend_schema(request=Registration, responses={201: LoginResult})
+    @extend_schema(request=SignupForm, responses={201: LoginResult, 400: None})
     def post(self, request):
-        form = Registration(data=request.data)
+        form = SignupForm(data=request.data)
         form.is_valid(raise_exception=True)
+        fields = form.validated_data.copy()
+        code = fields.pop("code", None)
         try:
             with transaction.atomic():
-                user = User.objects.create_user(**form.validated_data)
+                if code is None:
+                    # A signup on a released client supersedes any pending
+                    # pre-registration email without inheriting its proof.
+                    cancel_code(fields["email"])
+                elif not consume_code(fields["email"], code):
+                    # Return normally so a failed guess commits its attempt.
+                    return Response(
+                        {
+                            "code": [
+                                "Invalid or expired code. Check your email or request a new code."
+                            ]
+                        },
+                        status=400,
+                    )
+                user = User.objects.create_user(**fields)
+                if code is not None:
+                    user.verified_email_digest = user.email_digest
+                    user.save(update_fields=["verified_email_digest"])
                 return issue_session(
                     user,
                     status.HTTP_201_CREATED,

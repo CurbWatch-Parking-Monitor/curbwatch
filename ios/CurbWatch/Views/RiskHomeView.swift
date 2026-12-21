@@ -28,6 +28,7 @@ struct RiskHomeView: View {
     @State private var streetFocus: StreetFocus?
     @State private var railOverlay = RailOverlay()
     @State private var showsSettings = false
+    @State private var replayTour = false
     @State private var settingsVisible = false
     private var profile: ProfileStore { model.profile }
     @Environment(\.scenePhase) private var scenePhase
@@ -51,6 +52,7 @@ struct RiskHomeView: View {
                     }
                 ) { coordinate in
                     if let id = model.selectBlock(near: coordinate) {
+                        panel.tour.pickedBlock()
                         isMapAway = false
                         streetFocus = StreetFocus(blockID: id)
                     }
@@ -75,7 +77,7 @@ struct RiskHomeView: View {
             }
             .overlay(alignment: .top) {
                 if mapUnavailable {
-                    Text("Some streets unavailable. Pan to retry.")
+                    Text("Some streets couldn’t update. Pan to retry.")
                         .font(.caption.weight(.medium))
                         .multilineTextAlignment(.center)
                         .padding(10)
@@ -142,6 +144,7 @@ struct RiskHomeView: View {
                 ) {
                     guard !showsSettings else { return }
                     cancelStreetFocus()
+                    panel.tour.finish()
                     railOverlay.setCovered(true)
                     setSettingsPresented(true)
                 })
@@ -159,7 +162,6 @@ struct RiskHomeView: View {
                 // header and grabber remain available for changing sheet height.
                 .presentationContentInteraction(panelResizes ? .resizes : .scrolls)
                 .presentationDragIndicator(.visible)
-                .presentationBackground { PanelBackdrop() }
                 .background {
                     PanelSheetGlass(generation: panel.detentGeneration, size: panel.size, peekHeight: panel.peekHeight,
                                     resizes: panelResizes, colorScheme: colorScheme)
@@ -170,12 +172,30 @@ struct RiskHomeView: View {
                           && model.phase != .loading && model.phase != .locating, initial: true) { _, ready in
                     if ready { reveal.ready(.home) }
                 }
+                .onChange(of: panel.community) { _, page in
+                    if page != nil { railOverlay.setCovered(true) }
+                }
+                .sheet(item: $panel.community, onDismiss: { railOverlay.setCovered(false) }) { page in
+                    if let user = AccountSession.shared.user {
+                        CommunitySheet(page: page,
+                                       api: SocialAPI(owner: user.id, expiry: AccountSession.shared.expiresAt),
+                                       parking: model.parking)
+                            .id(user.id)
+                            .sentryReplayMask()
+                    }
+                }
                 .fullScreenCover(isPresented: $showsSettings, onDismiss: {
                     settingsVisible = false
                     railOverlay.setCovered(false)
+                    if replayTour {
+                        replayTour = false
+                        panel.size = .summary
+                        panel.returnHome()
+                        panel.tour.start(replay: true)
+                    }
                 }) {
                     SettingsView(model: model, profile: profile, appearance: Binding(get: { mapAppearance }, set: { model.changeAppearance($0) }),
-                                 visible: $settingsVisible, onSignOut: onSignOut) {
+                                 visible: $settingsVisible, onSignOut: onSignOut, onReplayTour: { replayTour = true }) {
                         setSettingsPresented(false)
                     }
                     .sentryReplayMask()
@@ -189,6 +209,24 @@ struct RiskHomeView: View {
             #endif
         }
         .task { await keepTime() }
+        .onChange(of: panel.tourPage) { _, page in panel.tour.enter(page) }
+        .onChange(of: panel.size) { _, size in
+            if size != .full, panel.tour.step?.needsFullPanel == true { panel.tour.finish() }
+        }
+        .onChange(of: model.parking.session != nil) { _, _ in
+            if panel.tour.step == .parked { panel.tour.finish() }
+        }
+        .task(id: panel.placement.width > 0 && !panel.mapButtons.profile.isEmpty) {
+            let account = AccountSession.shared
+            guard account.tourPending, panel.placement.width > 0,
+                  !panel.mapButtons.profile.isEmpty else { return }
+            // Let the sign-in reveal and the initial sheet presentation finish.
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            guard !Task.isCancelled, account.takeTour(), !showsSettings, panel.tourPage == .home,
+                  panel.tour.step == nil else { return }
+            panel.size = .summary
+            panel.tour.start(seen: model.seenTips)
+        }
         .onChange(of: model.maps.index?.releases[OfflineMaps.syracuse]?.revision) { previous, _ in
             if previous != nil { Task { await model.prepareCity() } }
         }
@@ -201,6 +239,8 @@ struct RiskHomeView: View {
         }
         .onChange(of: NotificationPresenter.shared.destination, initial: true) { _, target in
             guard let target else { return }
+            panel.tour.finish()
+            replayTour = false
             NotificationPresenter.shared.destination = nil
             Analytics.shared.alert()
             if showsSettings { setSettingsPresented(false) }
@@ -305,7 +345,7 @@ struct RiskHomeView: View {
         let narrow = isPanelAtBottom(on: screen)
         return ZStack {
             if let session {
-                ParkingTimerChip(session: session, timeZone: model.clock?.calendar.timeZone) {
+                ParkingTimerChip(session: session, timeZone: model.parkingClock?.calendar.timeZone) {
                     panel.showSection(.parked)
                 }
                 .padding(.top, narrow && collapsedRisk != nil ? 84 : 0)
@@ -327,7 +367,7 @@ struct RiskHomeView: View {
         case .risk: panel.page == .home
         case .parked: true
         case .vehicles: panel.vehiclePage == .list
-        case .discover: !panel.showsLeaderboard
+        case .discover: panel.discoverPage == nil
         }
     }
 
@@ -427,6 +467,7 @@ struct RiskHomeView: View {
     }
 
     private func locate() {
+        panel.tour.pickedBlock()
         browsing = false
         streetFocus = nil
         model.followLocation()
@@ -583,7 +624,7 @@ struct ScreenLayout {
         let top = column == .zero ? safe.top + 16 : column.height
         let profile = CGRect(x: window.width - trailing - diameter, y: top, width: diameter, height: diameter)
         let rail = RailLayer.railFrame(window: window, inPanel: inPanel, vertical: vertical, trailing: railTrailing, bottom: railBottom)
-        return MapButtonFrames(profile: profile, railTop: vertical ? rail.minY : .infinity)
+        return MapButtonFrames(profile: profile, railTop: vertical ? rail.minY : .infinity, statusColumn: column)
     }
 
     var railBottom: CGFloat { max(safe.bottom, 12) + 8 }

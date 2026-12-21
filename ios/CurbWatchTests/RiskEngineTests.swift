@@ -1,3 +1,4 @@
+import CryptoKit
 import CoreLocation
 import Foundation
 import Testing

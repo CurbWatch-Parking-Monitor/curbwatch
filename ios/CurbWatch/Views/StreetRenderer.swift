@@ -48,11 +48,16 @@ final class StreetRenderer: MKOverlayRenderer {
         var counts = Array(repeating: 0, count: paths.count)
         func stroke(_ i: Int) {
             let unknown = i == 0
+            // In places with no hourly feed, every road is neutral. Fine
+            // stippling there used to disappear into MapKit's road fill.
+            let neutralMap = unknown && (layer.index.releases[layer.area.code]?.header.weeks ?? 0) < 4
             let factor = layer.custom ? (unknown ? 0.42 : 0.68) : 1.0
-            context.setLineWidth(width * factor * (i == 1 ? 1.12 : 1) / scale)
+            let weight = neutralMap ? max(1.35, width * 0.70) : width * factor * (i == 1 ? 1.12 : 1)
+            context.setLineWidth(weight / scale)
             context.setStrokeColor(palette[i])
-            context.setAlpha(unknown ? 0.43 : (layer.custom ? 0.68 : 0.85))
-            context.setLineDash(phase: 0, lengths: unknown && layer.custom ? [0.5 / scale, 5 / scale] : [])
+            context.setAlpha(neutralMap ? 0.80 : unknown ? 0.43 : (layer.custom ? 0.68 : 0.85))
+            let stipple = unknown && layer.custom && !neutralMap
+            context.setLineDash(phase: 0, lengths: stipple ? [0.5 / scale, 5 / scale] : [])
             context.addPath(paths[i])
             context.strokePath()
             paths[i] = CGMutablePath()

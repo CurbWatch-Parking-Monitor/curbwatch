@@ -11,6 +11,8 @@ struct HourlyRiskChart: View {
     /// Hours since midnight, e.g. 14.5 for 2:30 PM.
     let now: Double
     let clock: CityClock
+    var practiceHour: Int?
+    var onInspect: ((RiskResult) -> Void)?
 
     /// The hour picked by sliding or tapping; nil follows the current hour.
     @State private var selected: Int?
@@ -23,23 +25,39 @@ struct HourlyRiskChart: View {
         VStack(alignment: .leading, spacing: 12) {
             readout
             HourRuler(
-                points: points, now: now, clock: clock,
-                selected: $selected, isScrubbing: $isScrubbing
+                points: points, now: now, clock: clock, practiceHour: practiceHour,
+                selected: $selected, isScrubbing: $isScrubbing, onInspect: inspect
             )
             // Past this, "12 AM" and "6 AM" would run into each other.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .tourTarget(.hourly)
         }
         .sensoryFeedback(.selection, trigger: selected) { _, new in new != nil }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
-        .accessibilityHint("Swipe up or down to move between hours.")
+        .accessibilityHint(chartHint)
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: selected = min(23, shownHour + 1)
             case .decrement: selected = max(0, shownHour - 1)
             @unknown default: break
             }
+            inspect(shownHour)
+        }
+    }
+
+    private var chartHint: LocalizedStringKey {
+        if let practiceHour {
+            "Swipe up or down to select \(clock.hourLabel(practiceHour))."
+        } else {
+            "Swipe up or down to move between hours."
+        }
+    }
+
+    private func inspect(_ hour: Int) {
+        if let onInspect, let point = points.first(where: { $0.hour == hour }) {
+            onInspect(point.result)
         }
     }
 
@@ -77,9 +95,10 @@ struct HourlyRiskChart: View {
             // Floats beside the chance rather than taking room, so it never moves a thing.
             .overlay(alignment: .trailing) {
                 HStack(spacing: 12) {
-                    if selected != nil, shownHour != nowHour, !isScrubbing {
+                    if selected != nil, shownHour != nowHour, !isScrubbing, practiceHour == nil {
                         Button("Now") {
                             withAnimation(.snappy(duration: 0.25)) { selected = nil }
+                            inspect(nowHour)
                         }
                         .font(.caption.weight(.semibold))
                         .buttonStyle(.soft(.mini))
@@ -157,8 +176,10 @@ private struct HourRuler: View {
     let points: [RiskModel.HourRisk]
     let now: Double
     let clock: CityClock
+    let practiceHour: Int?
     @Binding var selected: Int?
     @Binding var isScrubbing: Bool
+    let onInspect: (Int) -> Void
 
     /// Where the finger is while sliding. Only the bars read it, so only they redraw
     /// as the finger moves; everything else waits for the hour to change.
@@ -186,13 +207,17 @@ private struct HourRuler: View {
             ZStack(alignment: .topLeading) {
                 RulerBackdrop(
                     points: points, metrics: metrics, now: now, clock: clock,
-                    selection: selected
+                    selection: selected ?? practiceHour
                 )
                 RulerBars(
                     points: points, metrics: metrics, selection: selection, nowHour: nowHour,
                     lens: lens, lensAmount: lensAmount
                 )
-                if let selection {
+                if let practiceHour {
+                    PracticeHourMarker(hour: practiceHour, clock: clock, metrics: metrics,
+                                       showsTime: !isScrubbing)
+                }
+                if let selection, practiceHour == nil || isScrubbing {
                     HourSelection(accent: selection, metrics: metrics, clock: clock, isScrubbing: isScrubbing)
                         .transition(.opacity)
                 }
@@ -209,6 +234,7 @@ private struct HourRuler: View {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.12)) {
                             select(metrics.time(atX: location.x))
                         }
+                        onInspect(selected ?? nowHour)
                     }
             }
         }
@@ -228,7 +254,10 @@ private struct HourRuler: View {
     }
 
     private func endSlide() {
-        if isScrubbing { Analytics.shared.record("history_explored", ["mode": "hour"]) }
+        if isScrubbing {
+            Analytics.shared.record("history_explored", ["mode": "hour"])
+            onInspect(selected ?? nowHour)
+        }
         isScrubbing = false
         if selected == nowHour { selected = nil }
         withAnimation(.smooth(duration: 0.45)) { lensAmount = 0 }
@@ -472,6 +501,46 @@ private struct RulerBackdrop: View {
     }
 }
 
+/// Keep the destination on its exact bar. The moving cursor borrows the
+/// label lane during a drag, but the outline stays visible under it.
+private struct PracticeHourMarker: View {
+    let hour: Int
+    let clock: CityClock
+    let metrics: RulerMetrics
+    let showsTime: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let x = metrics.center(of: hour)
+        let color = scheme == .dark ? Color.indigo.mix(with: .white, by: 0.55) : Color.indigo
+        ZStack(alignment: .topLeading) {
+            Capsule()
+                .strokeBorder(color, lineWidth: 1.7)
+                .background(color.opacity(0.12), in: .capsule)
+                .frame(width: min(15, metrics.slot + 1), height: metrics.plot + 2)
+                .position(x: x, y: metrics.lane + metrics.plot / 2 + 1)
+            if showsTime {
+                Text(clock.hourLabel(hour))
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .frame(height: metrics.lane - 5)
+                    .background(Color(red: 0.29, green: 0.27, blue: 0.77), in: .capsule)
+                    .placed(centeredAt: x, within: metrics.width)
+                    .offset(y: -4)
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(color)
+                    .position(x: x, y: metrics.lane - 4)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: showsTime)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A consistent blue selection, independent of the risk colours and time of day.
 private struct HourAccent {
     let hour: Int
@@ -564,7 +633,7 @@ private extension View {
     }
 }
 
-private extension CityClock {
+extension CityClock {
     func date(forHour hour: Int) -> Date {
         let day = calendar.startOfDay(for: .now)
         return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day

@@ -115,10 +115,19 @@ actor MapStorage {
         let value = try JSONDecoder().decode(Catalog.self, from: bytes)
         guard !closed, value.version == 1, !value.cities.isEmpty,
               Set(value.cities.map(\.code)).count == value.cities.count,
-              value.cities.allSatisfy({ !$0.files.isEmpty && $0.files.allSatisfy { part in
-                  part.size > 0 && part.hash.utf8.count == 64 && part.hash.allSatisfy(\.isHexDigit) &&
-                      (1...8_388_608).contains(part.length) && part.bounds.count == 4
-              } }) else { throw CityRiskMap.LoadError.invalid }
+              value.cities.allSatisfy({ city in
+                  guard !city.code.isEmpty, !city.revision.isEmpty, !city.files.isEmpty,
+                        (1...4).contains(city.header.version), (0...52).contains(city.header.weeks),
+                        (city.header.version == 1) == (city.header.weeks > 0),
+                        TimeZone(identifier: city.header.timeZone) != nil else { return false }
+                  return city.files.allSatisfy { part in
+                      let box = part.bounds
+                      return part.size > 0 && part.hash.utf8.count == 64 && part.hash.allSatisfy(\.isHexDigit)
+                          && (1...8_388_608).contains(part.length) && box.count == 4
+                          && -180 <= box[0] && box[0] <= box[2] && box[2] <= 180
+                          && -85 <= box[1] && box[1] <= box[3] && box[3] <= 85
+                  }
+              }) else { throw CityRiskMap.LoadError.invalid }
         let active = Set(value.cities.flatMap { $0.files.map(\.hash) })
         for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? []
             where !active.contains(name) {
@@ -167,16 +176,41 @@ actor MapStorage {
             !FileManager.default.fileExists(atPath: folder.appending(path: part.hash).path) &&
             !FileManager.default.fileExists(atPath: cache.appending(path: part.hash).path)
         }
+        // A missing preview tile should not strand independent streets. A saved
+        // revision still requires every file before it can be published.
+        var firstFailure: (any Error)?
         for start in stride(from: 0, to: files.count, by: 4) {
             try Task.checkCancellation()
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                for part in files[start...].prefix(4) {
-                    group.addTask { try await self.part(part, install: install) }
+            let batch = files[start...].prefix(4)
+            let failures = await withTaskGroup(of: (any Error)?.self) { group in
+                for part in batch {
+                    group.addTask {
+                        do { try await self.part(part, install: install); return nil }
+                        catch { return error }
+                    }
                 }
-                try await group.waitForAll()
+                var failures = [any Error]()
+                for await error in group {
+                    if let error { failures.append(error) }
+                }
+                return failures
             }
-            await progress(min(files.count, start + 4))
+            try Task.checkCancellation()
+            if let error = failures.first, install || (failures.count == batch.count && failures.allSatisfy(OfflineMaps.canRetry)) {
+                throw error
+            }
+            for error in failures {
+                if error is CancellationError { throw error }
+                if let failure = error as? MobileAPI.Failure, [401, 403, 429].contains(failure.status) { throw error }
+                if let failure = error as? URLError,
+                   [.notConnectedToInternet, .userAuthenticationRequired, .cannotFindHost, .cannotConnectToHost].contains(failure.code) {
+                    throw error
+                }
+                if firstFailure == nil { firstFailure = error }
+            }
+            if failures.count < batch.count { await progress(min(files.count, start + 4)) }
         }
+        if let firstFailure { throw firstFailure }
     }
 }
 
@@ -335,6 +369,14 @@ final class OfflineMaps {
             publish(storage)
             status = "Downloads removed."
         } catch { status = "Unable to remove downloads. Try again." }
+    }
+
+    nonisolated static func canRetry(_ error: any Error) -> Bool {
+        if let http = error as? MobileAPI.Failure {
+            return http.retryAfter == nil && [500, 502, 503, 504].contains(http.status)
+        }
+        guard let url = error as? URLError else { return false }
+        return [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(url.code)
     }
 
     func prepare(code: String, rect: MKMapRect? = nil, street: String? = nil,

@@ -317,6 +317,13 @@ class Preferences(serializers.Serializer):
     lead = serializers.ChoiceField(choices=[5, 10, 15, 20, 30], required=False)
     remote = serializers.BooleanField(required=False)
     ticketAlerts = serializers.BooleanField(required=False)
+    tourTips = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("welcome", "search", "risk", "hourly", "parked", "vehicles", "discover")
+        ),
+        max_length=7,
+        required=False,
+    )
 
     def validate_avatar(self, value):
         if re.fullmatch(r"[a-zA-Z]{0,30}", value) or re.fullmatch(
@@ -363,7 +370,14 @@ class AccountData(APIView):
         form = Preferences(data=request.data)
         form.is_valid(raise_exception=True)
         row, _ = DriverSettings.objects.select_for_update().get_or_create(user=request.user)
-        row.preferences.update(form.validated_data)
+        changes = dict(form.validated_data)
+        if "tourTips" in changes:
+            # SwiftUI can surface consecutive tips before an earlier save finishes.
+            # Merge under the same account lock across requests and devices.
+            changes["tourTips"] = sorted(
+                set(row.preferences.get("tourTips", ())).union(changes["tourTips"])
+            )
+        row.preferences.update(changes)
         row.save()
         return Response(row.preferences)
 

@@ -236,6 +236,10 @@ class Reminders(Private, APIView):
         return Response(status=204)
 
 
+class SendSignupCode(Browser, accounts.SendSignupCode):
+    pass
+
+
 class Signup(Browser, accounts.Signup):
     pass
 
@@ -310,6 +314,7 @@ class Read(Private, private.ReadNotification):
 
 urlpatterns = [
     path("bootstrap/", Bootstrap.as_view()),
+    path("auth/signup/code/", SendSignupCode.as_view()),
     path("auth/signup/", Signup.as_view()),
     path("auth/login/", Login.as_view()),
     path("auth/logout/", Logout.as_view()),

@@ -211,7 +211,7 @@ struct PlateScanPage: View {
 
 /// Whether the live scanner can run, asked once when the page opens (and again on coming back
 /// to the app, in case the camera was turned on in Settings).
-private enum CameraAccess: Equatable {
+enum CameraAccess: Equatable {
     case checking, ready, denied, unsupported, unavailable
 
     @MainActor

@@ -36,6 +36,9 @@ struct AccountRoot: View {
                     }
                     .padding()
                     .onAppear { reveal.ready(.home) }
+                } else if account.shouldWelcome(seenTips: model.seenTips) {
+                    WelcomeScreen(onStart: { enterHome(startTour: true) }, onSkip: { enterHome(startTour: false) })
+                        .onAppear { reveal.ready(.home) }
                 } else {
                     RiskHomeView(model: model, reveal: reveal, onSignOut: signOut)
                 }
@@ -62,6 +65,9 @@ struct AccountRoot: View {
                 Analytics.shared.background()
             }
         }
+        .task(id: phase == .active ? account.user?.id : nil) {
+            if phase == .active && !account.needsRestore { await BuddyReminders.refresh() }
+        }
         .task(id: account.expiresAt) {
             guard let expiry = account.expiresAt else { return }
             do {
@@ -70,7 +76,10 @@ struct AccountRoot: View {
             } catch { return }
         }
         .onChange(of: account.user?.id) { _, id in
-            if id == nil { model.clearAccount() }
+            if id == nil {
+                model.clearAccount()
+                Task { try? await BuddyReminders.replace([], api: nil) }
+            }
         }
     }
 
@@ -97,6 +106,15 @@ struct AccountRoot: View {
             signingIn = false
         }
         await model.reloadAccount()
+    }
+
+    private func enterHome(startTour: Bool) {
+        reveal.transition(to: .home, blur: !reduceMotion && !reduceTransparency) {
+            account.respondToWelcome(startTour: startTour)
+            if !startTour {
+                model.rememberTips(FirstRunTour.accountTips)
+            }
+        }
     }
 
     private func signOut() {
@@ -251,6 +269,9 @@ struct AccountEntry: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var type
     @State private var form = AccountForm()
+    @State private var codeSentTo: String?
+    @State private var resendDate = Date.distantPast
+    @State private var verifying = false
     @State private var recovering = false
     @State private var reading: AccountDocument?
     @State private var readerOriginHeight: CGFloat?
@@ -269,8 +290,9 @@ struct AccountEntry: View {
             let compactHeight: CGFloat = form.registering ? 395 : 366
             let height = available < 580 ? min(available, compactHeight) : available
             let short = height < 510
-            let reserved: CGFloat = form.registering ? (short ? 435 : 552) : (short ? 366 : 492)
-            let logo = wide ? min(200, height * 0.42) : min(144, max(0, height - reserved))
+            let reserved: CGFloat = verifying ? 380 : (form.registering ? (short ? 435 : 552) : (short ? 366 : 492))
+            let logoSpace = height - reserved
+            let logo = wide ? min(200, height * 0.42) : (logoSpace < 48 ? 0 : min(144, logoSpace))
             let layout = wide ? AnyLayout(HStackLayout(spacing: 36)) : AnyLayout(VStackLayout(spacing: 0))
             ScrollView {
                 layout {
@@ -280,72 +302,15 @@ struct AccountEntry: View {
                         .padding(.bottom, wide ? 0 : min(24, logo * 0.18))
                         .frame(maxWidth: .infinity)
                     VStack(alignment: .leading, spacing: short ? 4 : 12) {
-                        let header = type.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                            : AnyLayout(HStackLayout(spacing: 8))
-                        header {
-                            Text(form.registering ? "Create account" : "Sign in")
-                                .font(short ? .title2.bold() : .largeTitle.bold())
-                                .fontDesign(.rounded)
-                                .accessibilityAddTraits(.isHeader)
-                                .contentTransition(.opacity)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if !form.registering {
-                                Button("Forgot password?") {
-                                    credentials.dismiss()
-                                    focus = nil
-                                    form.password = ""
-                                    account.message = nil
-                                    recovering = true
-                                }
-                                .font(.subheadline.weight(.medium))
-                                .frame(minHeight: 44)
-                                .accessibilityIdentifier("account.forgot")
-                            }
+                        if verifying {
+                            SignupVerification(form: $form, resendDate: $resendDate, short: short,
+                                               submit: { submit(height: height) }, edit: editRegistration)
+                                .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.98)))
+                        } else {
+                            fields(short: short, height: height, compact: geometry.size.width < 360)
                         }
-                        AccountFields(form: $form, focus: $focus, credentials: credentials, compact: geometry.size.width < 360, short: short) {
-                            submit(height: height)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            AgreementRow(document: .privacy, accepted: $form.acceptedPrivacy) { read(.privacy, height: height) }
-                            AgreementRow(document: .terms, accepted: $form.acceptedTerms) { read(.terms, height: height) }
-                        }
-                        if let message = account.message {
-                            Text(verbatim: message)
-                                .font(.subheadline)
-                                .foregroundStyle(.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .onAppear { AccessibilityNotification.Announcement(message).post() }
-                        }
-                        let pressed = submittingHeight != nil
-                        // Handle activation on the capsule itself. A native button's release
-                        // animation can carry it along with the departing keyboard.
-                        HStack(spacing: 10) {
-                            Text(form.registering ? "Create account" : "Sign in")
-                            Image(systemName: "arrow.right").accessibilityHidden(true)
-                        }
-                        .accountAction(short: short)
-                        .contentShape(Capsule())
-                        .scaleEffect(pressed && !reduceMotion ? 0.975 : 1)
-                        .brightness(pressed ? -0.08 : 0)
-                        .animation(.easeOut(duration: pressed ? 0.12 : 0.18), value: pressed)
-                        .onTapGesture { submit(height: height) }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { submit(height: height) }
-                        .disabled(!form.hasAgreed)
-                        .opacity(form.hasAgreed ? 1 : 0.52)
-                        .accessibilityIdentifier("account.submit")
-                        Button(action: switchMode) {
-                            Text(form.registering ? "Already have an account? **Sign in**" : "New to CurbWatch? **Create account**")
-                                .font(.subheadline)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("account.switch")
                     }
-                    .disabled(account.busy)
+                    .disabled(account.busy || submittingHeight != nil)
                 }
                 .frame(maxWidth: wide ? 880 : 410)
                 .padding(.horizontal, wide ? 34 : 24)
@@ -386,6 +351,82 @@ struct AccountEntry: View {
         reading = document
     }
 
+    @ViewBuilder
+    private func fields(short: Bool, height: CGFloat, compact: Bool) -> some View {
+        let header = type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 8))
+        header {
+            Text(form.registering ? "Create account" : "Sign in")
+                .font(short ? .title2.bold() : .largeTitle.bold())
+                .fontDesign(.rounded)
+                .accessibilityAddTraits(.isHeader)
+                .contentTransition(.opacity)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !form.registering {
+                Button("Forgot password?") {
+                    credentials.dismiss()
+                    focus = nil
+                    form.password = ""
+                    account.message = nil
+                    recovering = true
+                }
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("account.forgot")
+            }
+        }
+        AccountFields(form: $form, focus: $focus, credentials: credentials, compact: compact, short: short) {
+            submit(height: height)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            AgreementRow(document: .privacy, accepted: $form.acceptedPrivacy) { read(.privacy, height: height) }
+            AgreementRow(document: .terms, accepted: $form.acceptedTerms) { read(.terms, height: height) }
+        }
+        if let message = account.message {
+            Text(verbatim: message)
+                .font(.subheadline)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .onAppear { AccessibilityNotification.Announcement(message).post() }
+        }
+        let pressed = submittingHeight != nil
+        // Handle activation on the capsule itself. A native button's release
+        // animation can carry it along with the departing keyboard.
+        HStack(spacing: 10) {
+            Text(form.registering ? "Send verification code" : "Sign in")
+            Image(systemName: "arrow.right").accessibilityHidden(true)
+        }
+        .accountAction(short: short)
+        .contentShape(Capsule())
+        .scaleEffect(pressed && !reduceMotion ? 0.975 : 1)
+        .brightness(pressed ? -0.08 : 0)
+        .animation(.easeOut(duration: pressed ? 0.12 : 0.18), value: pressed)
+        .onTapGesture { submit(height: height) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { submit(height: height) }
+        .disabled(!form.hasAgreed)
+        .opacity(form.hasAgreed ? 1 : 0.52)
+        .accessibilityIdentifier("account.submit")
+        Button(action: switchMode) {
+            Text(form.registering ? "Already have an account? **Sign in**" : "New to CurbWatch? **Create account**")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("account.switch")
+    }
+
+    private func editRegistration() {
+        account.message = nil
+        form.verificationCode = ""
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+            verifying = false
+        }
+    }
+
     private func switchMode() {
         credentials.dismiss()
         focus = nil
@@ -405,8 +446,25 @@ struct AccountEntry: View {
         let request = form
         Task { @MainActor in
             await Task.yield()
-            await authenticate(request)
-            if account.user == nil { submittingHeight = nil }
+            if request.registering && !verifying {
+                let address = request.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if address != codeSentTo || resendDate <= .now {
+                    guard await account.sendSignupCode(request) else {
+                        submittingHeight = nil
+                        return
+                    }
+                    codeSentTo = address
+                    resendDate = Date.now.addingTimeInterval(60)
+                }
+                account.message = nil
+                submittingHeight = nil
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
+                    verifying = true
+                }
+            } else {
+                await authenticate(request)
+                if account.user == nil { submittingHeight = nil }
+            }
         }
     }
 }
@@ -572,6 +630,91 @@ extension View {
             RoundedRectangle(cornerRadius: 18)
                 .strokeBorder(active ? Color.accentColor : .primary.opacity(0.07), lineWidth: active ? 1.5 : 1)
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+/// A self-paced introduction before the map and its sheet appear.
+struct WelcomeScreen: View {
+    let onStart: () -> Void
+    let onSkip: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var appeared = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let wide = geometry.size.width > 680 && !typeSize.isAccessibilitySize
+            // The Duo's status column ends beside the logo. Let the content
+            // below it center on the display, keeping scrolling text clear of it.
+            let centerOnDisplay = geometry.size.height >= 550 && geometry.size.width < geometry.size.height
+                && typeSize < .xxLarge
+            let size = wide ? min(196, geometry.size.height * 0.44)
+                            : min(128, geometry.size.height * 0.19)
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 56)) : AnyLayout(VStackLayout(spacing: 30))
+            ScrollView {
+                layout {
+                    AccountLogo()
+                        .frame(width: size, height: size)
+                        .background {
+                            Circle().fill(.blue.opacity(0.12)).blur(radius: 32)
+                            Circle().strokeBorder(.blue.opacity(0.15)).padding(-10)
+                            Circle().strokeBorder(.blue.opacity(0.08)).padding(-21)
+                        }
+                        .scaleEffect(appeared || reduceMotion ? 1 : 0.88)
+                        .accessibilityHidden(true)
+                    VStack(spacing: 16) {
+                        VStack(spacing: 1) {
+                            Text("Welcome to")
+                                .font(.title3.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text("CurbWatch")
+                                .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Welcome to CurbWatch")
+                        .accessibilityAddTraits(.isHeader)
+                        Text("Compare parking ticket activity by block and hour. Save your spot and get a reminder before it’s time to move.")
+                            .font(.body)
+                            .lineSpacing(3)
+                            .foregroundStyle(.primary.opacity(0.82))
+                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(spacing: 6) {
+                            Button(action: onStart) {
+                                HStack(spacing: 10) {
+                                    Text("Start the tour")
+                                    Image(systemName: "arrow.forward").accessibilityHidden(true)
+                                }
+                                .accountAction(short: false)
+                                .contentShape(.capsule)
+                            }
+                            .buttonStyle(PosterPress())
+                            .accessibilityIdentifier("welcome.start")
+                            Button(action: onSkip) {
+                                Text("Skip tour")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(minHeight: 44)
+                                    .contentShape(.rect)
+                            }
+                            .accessibilityIdentifier("welcome.skip")
+                        }
+                        .padding(.top, 10)
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 355)
+                    .offset(y: appeared || reduceMotion ? 0 : 10)
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 42)
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .ignoresSafeArea(.container, edges: centerOnDisplay ? .horizontal : [])
+        }
+        .background { AccountBackdrop().ignoresSafeArea() }
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.55)) { appeared = true }
         }
     }
 }

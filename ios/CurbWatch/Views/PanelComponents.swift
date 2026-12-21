@@ -13,6 +13,11 @@ enum PanelMetrics {
     static let cornerInset: CGFloat = 20
     /// Space above the first row under the header.
     static let contentTop: CGFloat = 6
+    static let hourlyTapPadding: CGFloat = 15
+    // Keep the reports and personal shortcuts in reach at the middle height.
+    static let reportHeight: CGFloat = 156
+    static let communityButtonHeight: CGFloat = 48
+    static let reportGap: CGFloat = 12
 
     /// How visible content below the header is, given how much room it has: none
     /// when collapsed, fully once there's a comfortable band of it.
@@ -428,8 +433,16 @@ struct BlockRow: View {
                         .font(.body.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(result.level.color)
+                } else if block.sweeping != nil {
+                    Label("Sweeping", systemImage: "calendar")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if block.weekdays != nil {
+                    Text("By weekday")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } else {
-                    Text("Insufficient data")
+                    Text("No estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

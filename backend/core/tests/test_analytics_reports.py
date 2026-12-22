@@ -37,6 +37,7 @@ class AnalyticsReports(TestCase):
             [AnalyticsSubject(user=u) for u in users]
         )
         cls.index = reverse("admin:index")
+        cls.analytics = reverse("admin:analytics")
 
     def record(
         self,
@@ -82,6 +83,7 @@ class AnalyticsReports(TestCase):
             with CaptureQueriesContext(connection) as queries:
                 page = self.client.get(self.index)
                 self.assertNotContains(page, "Event analytics")
+                self.assertEqual(self.client.get(self.analytics).status_code, 403)
                 with self.assertRaises(PermissionDenied):
                     self.report(staff=User.objects.get(pk=self.staff.pk))
             self.assertFalse(any('FROM "core_analyticsevent"' in q["sql"] for q in queries))
@@ -101,7 +103,13 @@ class AnalyticsReports(TestCase):
         )
         self.grant("view_user", "view_analyticsreport")
         with patch("core.admin_site.utc_now", return_value=self.now):
-            page = self.client.get(self.index, {"days": "unsupported"})
+            with CaptureQueriesContext(connection) as queries:
+                overview = self.client.get(self.index)
+            self.assertContains(overview, f'href="{self.analytics}"')
+            self.assertNotContains(overview, "Client events")
+            self.assertNotIn("analytics", overview.context)
+            self.assertFalse(any('FROM "core_analyticsevent"' in q["sql"] for q in queries))
+            page = self.client.get(self.analytics, {"days": "unsupported"})
             self.assertContains(page, "Event analytics")
             self.assertContains(page, reverse("staff-analytics"))
             self.assertIn("no-store", page["Cache-Control"])
@@ -113,10 +121,10 @@ class AnalyticsReports(TestCase):
             self.assertEqual(report["funnels"], {})
             self.grant("view_user", "view_analyticsreport", "view_city", "view_stay")
             for days in (7, 14, 30):
-                page = self.client.get(self.index, {"days": days})
+                page = self.client.get(self.analytics, {"days": days})
                 report = page.context["analytics"]
                 self.assertEqual(len(report["dates"]), days)
-                self.assertEqual(len(page.context["activity"]["rows"]), days)
+                self.assertEqual(len(page.context["chart"]["rows"]), days)
                 self.assertContains(page, "Activity views by city")
                 self.assertContains(page, "Parking journey")
                 for private in (
@@ -145,7 +153,7 @@ class AnalyticsReports(TestCase):
         AnalyticsEvent.objects.filter(session_key="late").update(
             received_at=self.now + timedelta(minutes=1)
         )
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(9):
             report = self.report()
         series = report["series"]
         self.assertEqual(series["active_1d"]["values"], [10, 0, 0, 0, 0, 10, 20])
@@ -160,7 +168,7 @@ class AnalyticsReports(TestCase):
         self.assertEqual(report["dates"][0], first.date().isoformat())
         self.assertEqual(report["provisional_from"], (first.date() - timedelta(days=1)).isoformat())
 
-    def test_suppression_coverage_missing_cities_and_eligibility(self):
+    def test_coverage_missing_cities_and_eligibility(self):
         self.record(self.subjects[:11], ago=6)
         self.record(self.subjects[:10], "activity_viewed", seq=2, city=CODE)
         self.record(self.subjects[:10], "activity_viewed", seq=3, city="undisclosed")
@@ -172,10 +180,10 @@ class AnalyticsReports(TestCase):
         report = self.report(days=14)
         series = report["series"]
         self.assertEqual(series["active_1d"]["states"][:7], ["unavailable"] * 7)
-        self.assertEqual(series["active_1d"]["states"][-2:], ["suppressed", "partial"])
-        self.assertEqual(series["active_1d"]["values"][-2:], [None, 19])
-        self.assertEqual(series["active_7d"]["states"][-1], "suppressed")
-        self.assertEqual(series["active_30d"]["states"][-1], "unavailable")
+        self.assertEqual(series["active_1d"]["states"][-2:], ["ok", "partial"])
+        self.assertEqual(series["active_1d"]["values"][-2:], [9, 19])
+        self.assertEqual(series["active_7d"]["values"][-1], 20)
+        self.assertEqual(series["active_30d"]["values"][-1], 20)
         groups = report["breakdowns"]
         self.assertEqual(groups["activity_by_city"]["rows"], [{"key": CODE, "value": 10}])
         self.assertEqual(
@@ -183,21 +191,30 @@ class AnalyticsReports(TestCase):
             [
                 {"key": "activity_viewed", "value": 10, "events": 20},
                 {"key": "session_started", "value": 11, "events": 11},
+                {"key": "portal_opened", "value": 9, "events": 9},
+                {"key": "ticket_opened", "value": 9, "events": 9},
             ],
         )
-        self.assertNotIn("pwa", json.dumps(report))
+        self.assertIn({"key": "pwa", "value": 9}, groups["active_by_surface"]["rows"])
         self.assertNotIn("undisclosed", json.dumps(report))
         self.subjects[0].user.delete()
-        self.assertEqual(self.report()["breakdowns"]["activity_by_city"]["rows"], [])
+        self.assertEqual(
+            self.report()["breakdowns"]["activity_by_city"]["rows"], [{"key": CODE, "value": 9}]
+        )
 
-    def test_small_complements_cannot_be_recovered_from_visible_totals(self):
+    def test_small_differences_are_reported(self):
         self.record(self.subjects[:11], "operation_finished", ago=7, session="history")
         self.record(self.subjects[:10], "activity_viewed", city=CODE)
         self.record(self.subjects[10:11], "activity_viewed", surface="web", city="undisclosed")
         report = self.report()
         self.assertEqual(report["series"]["active_7d"]["values"][-1], 11)
-        self.assertEqual(report["breakdowns"]["active_by_surface"]["rows"], [])
-        self.assertEqual(report["breakdowns"]["activity_by_city"]["rows"], [])
+        self.assertEqual(
+            report["breakdowns"]["active_by_surface"]["rows"],
+            [{"key": "ios", "value": 10}, {"key": "web", "value": 1}],
+        )
+        self.assertEqual(
+            report["breakdowns"]["activity_by_city"]["rows"], [{"key": CODE, "value": 10}]
+        )
 
     def test_funnel_sequence_midnight_timeout_and_small_differences(self):
         opening = self.now.replace(hour=0) - timedelta(minutes=10)
@@ -221,14 +238,55 @@ class AnalyticsReports(TestCase):
         self.record(
             self.subjects[10:11], "parking_choice", seq=8, stamp=opening + timedelta(minutes=30)
         )
-        self.assertNotIn("parking", self.report()["funnels"])
+        self.assertEqual(self.report()["funnels"]["parking"]["steps"][-1]["value"], 11)
+
+    def test_one_account_across_sessions_cities_and_windows(self):
+        for seq, name in enumerate(PARKING_PATH, 1):
+            self.record(self.subjects[:1], name, ago=1, seq=seq, city=CODE)
+        self.record(self.subjects[:1], session="again", surface="web")
+        report = self.report()
+        self.assertEqual(report["totals"], {"active": 1, "signups": 0, "events": 5, "starts": 2})
+        self.assertEqual(report["daily"][-2], {"signups": 0, "events": 4, "starts": 1})
+        for line in report["series"].values():
+            self.assertEqual(line["values"], [None] * 5 + [1, 1])
+        self.assertEqual(report["series"]["active_30d"]["states"][-2], "partial")
+        self.assertEqual(
+            report["breakdowns"]["activity_by_city"]["rows"], [{"key": CODE, "value": 1}]
+        )
+        self.assertEqual([s["value"] for s in report["funnels"]["parking"]["steps"]], [1] * 4)
+
+    def test_new_accounts_without_events_use_utc_and_exclude_staff_and_inactive(self):
+        first = self.now.replace(hour=0) - timedelta(days=6)
+        for i, stamp in enumerate(
+            (
+                first,
+                first - timedelta(seconds=1),
+                self.now,
+                self.now + timedelta(seconds=1),
+                self.now,
+                self.now,
+            )
+        ):
+            User.objects.filter(pk=self.subjects[i].user_id).update(
+                date_joined=stamp, is_staff=i == 4, is_active=i != 5
+            )
+        report = self.report()
+        self.assertEqual(report["totals"], {"active": 0, "signups": 2, "events": 0, "starts": 0})
+        self.assertEqual([d["signups"] for d in report["daily"]], [1, 0, 0, 0, 0, 0, 1])
+        self.assertIsNone(report["daily"][0]["events"])
+        self.assertRedirects(
+            self.client.get(self.analytics), "/admin/login/?next=/admin/analytics/"
+        )
+        self.client.force_login(self.admin)
+        with patch("core.admin_site.utc_now", return_value=self.now):
+            page = self.client.get(self.analytics, {"days": 7})
+        self.assertContains(page, "New accounts<strong>2</strong>")
+        self.assertContains(page, "No client events recorded")
+        self.assertNotContains(page, "threshold")
 
     @override_settings(CACHES=CACHE)
-    def test_ingestion_and_retry_reach_the_index_once(self):
+    def test_ingestion_and_retry_reach_the_report_once(self):
         self.client.force_login(self.admin)
-        self.assertContains(self.client.get(self.index), "No events meet the reporting threshold")
-        self.record(self.subjects[:9], "duration_selected", stamp=timezone.now(), hours=2)
-        self.assertNotContains(self.client.get(self.index), "Duration selected")
         client = APIClient()
         signup = client.post(
             API + "auth/signup/", dict(PROFILE, email="driver@example.invalid"), format="json"
@@ -237,9 +295,10 @@ class AnalyticsReports(TestCase):
         row = event()
         for expected in (1, 0):
             self.assertEqual(client.post(PATH, row, format="json").json()["accepted"], expected)
-        page = self.client.get(self.index)
+        page = self.client.get(self.analytics)
         self.assertContains(page, "Duration selected")
+        self.assertContains(page, "New accounts<strong>1</strong>")
         self.assertEqual(
             page.context["analytics"]["breakdowns"]["events_by_name"]["rows"],
-            [{"key": "duration_selected", "value": 10, "events": 10}],
+            [{"key": "duration_selected", "value": 1, "events": 1}],
         )

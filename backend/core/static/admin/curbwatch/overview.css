@@ -1,4 +1,4 @@
-/* Keep the same brand and navigation in view at both dashboard anchors. */
+/* Keep the same brand and navigation in view on both dashboard pages. */
 html:has(.cw-dashboard) { --header-height: 73px; scroll-padding-top: var(--header-height); }
 .cw-dashboard #container { height: auto; min-height: 100%; }
 .cw-dashboard #header { position: sticky; top: 0; z-index: 10; }
@@ -23,7 +23,7 @@ html:has(.cw-dashboard) { --header-height: 73px; scroll-padding-top: var(--heade
     font-size: clamp(14px, 1.04vw, 16px);
     font-variant-numeric: tabular-nums;
 }
-.cw-dashboard #content > h1, .cw-event-heading h2 {
+.cw-dashboard #content > h1, .cw-event-heading h1 {
     font-size: clamp(28px, 2.4vw, 38px);
     font-weight: 760;
     letter-spacing: -.045em;
@@ -291,8 +291,8 @@ html:has(.cw-dashboard) { --header-height: 73px; scroll-padding-top: var(--heade
 
 /* First-party client observations */
 #event-analytics { container-type: inline-size; }
-.cw-event-heading { margin: 32px 0 18px; }
-.cw-event-heading h2 { margin: 0; }
+.cw-event-heading { margin: 0 0 18px; }
+.cw-event-heading h1 { margin: 0; }
 #event-analytics p { margin: 6px 0 0; font-size: .94em; color: var(--body-quiet-color); line-height: 1.5; }
 .cw-windows { display: flex; margin: 20px 0 30px; font-weight: 480; font-size: .95em; }
 .cw-windows > div { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; --series: var(--blue); }
@@ -302,22 +302,24 @@ html:has(.cw-dashboard) { --header-height: 73px; scroll-padding-top: var(--heade
 .cw-windows .cw-tile { --size: clamp(40px, 7cqw, 56px); }
 .cw-windows strong { color: var(--body-loud-color); font-size: 2.05em; margin-top: 4px; }
 .cw-windows abbr { text-decoration: none; color: var(--body-quiet-color); }
-.cw-active .cw-days > div { align-items: end; }
+.cw-active .cw-legend { margin-top: 0; }
+.cw-active .cw-days > div { align-items: end; gap: min(2px, 5%); }
+.cw-active .cw-days .cw-signups { --bar: var(--violet); }
 .cw-active .cw-days em { color: var(--body-quiet-color); font-style: normal; }
 .cw-active .cw-days i {
-    width: min(62%, 38px);
-    background: var(--blue);
+    width: min(36%, 26px);
+    background: var(--bar, var(--blue));
     border-radius: 4px 4px 0 0;
 }
 .cw-active .cw-days > div:last-child i {
-    background: repeating-linear-gradient(-45deg, transparent 0 3px, var(--blue) 3px 6px)
-                color-mix(in srgb, var(--blue) 45%, var(--body-bg));
+    background: repeating-linear-gradient(-45deg, transparent 0 3px, var(--bar, var(--blue)) 3px 6px)
+                color-mix(in srgb, var(--bar, var(--blue)) 45%, var(--body-bg));
 }
 .cw-active .cw-days > div:hover i { background: var(--link-hover-color); }
 .cw-active .cw-data { overflow: auto; }
 .cw-active .cw-data table { white-space: nowrap; }
 .cw-bars { margin: 14px 0 0; --series: var(--blue); }
-#event-analytics .cw-bars + h3 { border-top: 1px solid var(--hairline-color); padding-top: 16px; margin-top: 18px; }
+#event-analytics .cw-bars + h2 { border-top: 1px solid var(--hairline-color); padding-top: 16px; margin-top: 18px; }
 .cw-bars > div { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 12px; }
 .cw-bars dt, .cw-bars dd { margin: 0; padding: 0; font-size: .95em; font-weight: 520; }
 .cw-bars dd { font-weight: 650; }

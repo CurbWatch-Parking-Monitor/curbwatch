@@ -11,10 +11,9 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from .analytics_catalog import client_schema
-from .models import AnalyticsEvent
+from .models import AnalyticsEvent, User
 
 PERIODS = (7, 14, 30)
-MIN_ACCOUNTS = 10
 WINDOWS = (1, 7, 30)
 SURFACES = ("ios", "web", "pwa")
 PARKING_PATH = ("session_started", "street_selected", "activity_viewed", "parking_choice")
@@ -82,36 +81,27 @@ def active_series(active, dates, coverage):
     for size, delta in changes.items():
         values, states = [], []
         for i, count in enumerate(accumulate(delta[:-1])):
-            # Nested windows must not reveal a small group by subtraction.
-            smaller = [s["values"][i] for s in series.values()]
-            if not coverage or dates[i] - timedelta(days=size - 1) < coverage:
+            if not coverage or dates[i] < coverage:
                 state = "unavailable"
-            elif 0 < count < MIN_ACCOUNTS or any(
-                n is not None and 0 < count - n < MIN_ACCOUNTS for n in smaller
-            ):
-                state = "suppressed"
+            elif dates[i] == dates[-1] or dates[i] - timedelta(days=size - 1) < coverage:
+                state = "partial"
             else:
-                state = "partial" if dates[i] == dates[-1] else "ok"
-            values.append(count if state in ("ok", "partial") else None)
+                state = "ok"
+            values.append(None if state == "unavailable" else count)
             states.append(state)
         series[f"active_{size}d"] = {"unit": "accounts", "values": values, "states": states}
     return series
 
 
-def breakdown(events, field, *, volume=False, total=None):
+def breakdown(events, field, *, volume=False):
     counts = {"accounts": Count("subject", distinct=True)}
     if volume:
         counts["events"] = Count("*")
     groups = (
         events.values(field)
         .annotate(**counts)
-        .filter(accounts__gte=MIN_ACCOUNTS)
         .order_by("-events" if volume else "-accounts", field)
     )
-    if total is not None:
-        # The visible total minus a large row can expose a small complement,
-        # even if the other rows are withheld.
-        groups = groups.exclude(accounts__lt=total, accounts__gt=total - MIN_ACCOUNTS)
     rows = [
         {"key": g[field], "value": g["accounts"]} | ({"events": g["events"]} if volume else {})
         for g in groups
@@ -130,14 +120,9 @@ def parking_journey(events, start, now):
             names=ArrayAgg("name", order_by="sequence"),
             times=ArrayAgg("occurred_at", order_by="sequence"),
         )
-        .values("subject_id", "names", "times")
-        .order_by("subject_id")
+        .values("names", "times")
     )
-    # An account can contribute several sessions. Count distinct contributors
-    # for each exit group as well as the final step before publishing any step.
     exits = [0] * len(PARKING_PATH)
-    accounts = [0] * len(PARKING_PATH)
-    previous = [None] * len(PARKING_PATH)
     for row in sessions.iterator(chunk_size=500):
         reached = 0
         last = opened = None
@@ -155,13 +140,9 @@ def parking_journey(events, start, now):
             if reached == len(PARKING_PATH):
                 break
         if reached:
-            index = reached - 1
-            exits[index] += 1
-            if previous[index] != row["subject_id"]:
-                accounts[index] += 1
-                previous[index] = row["subject_id"]
+            exits[reached - 1] += 1
 
-    if not any(exits) or any(0 < n < MIN_ACCOUNTS for n in accounts):
+    if not any(exits):
         return None
     return {
         "unit": "sessions",
@@ -197,28 +178,48 @@ def summary(*, staff, days=14, now=None):
     earliest = events.order_by("occurred_at").values_list("occurred_at", flat=True).first()
     current = events.filter(occurred_at__gte=start)
     active = events.filter(ACTIVE, occurred_at__gte=start - timedelta(days=max(WINDOWS) - 1))
-    series = active_series(active, dates, earliest and earliest.date())
-    total = series[f"active_{days}d"]["values"][-1] if days in WINDOWS else None
+    coverage = earliest.date() if earliest else None
+    series = active_series(active, dates, coverage)
+    # Account creation is a server record, independent of client uploads.
+    signups = dict(
+        User.objects.filter(
+            is_active=True, is_staff=False, date_joined__gte=start, date_joined__lte=now
+        )
+        .values_list(TruncDate("date_joined", tzinfo=UTC))
+        .annotate(count=Count("*"))
+    )
+    volumes = {
+        row["day"]: row
+        for row in current.values(day=TruncDate("occurred_at", tzinfo=UTC)).annotate(
+            events=Count("*"), starts=Count("id", filter=Q(name="session_started"))
+        )
+    }
+    period_active = current.filter(ACTIVE)
+    totals = {
+        "signups": sum(signups.values()),
+        "active": period_active.values("subject_id").distinct().count(),
+        "starts": sum(row["starts"] for row in volumes.values()),
+        "events": sum(row["events"] for row in volumes.values()),
+    }
+    daily = []
+    for day in dates:
+        empty = 0 if coverage and day >= coverage else None
+        volume = volumes.get(day, {})
+        daily.append(
+            {
+                "signups": signups.get(day, 0),
+                "starts": volume.get("starts", empty),
+                "events": volume.get("events", empty),
+            }
+        )
     breakdowns = {
         "events_by_name": breakdown(current, "name", volume=True),
-        "active_by_surface": breakdown(
-            active.filter(occurred_at__gte=start), "surface", total=total
-        ),
+        "active_by_surface": breakdown(period_active, "surface"),
     }
     if staff.has_perm("core.view_city"):
         cities = [code for code in schema["city"]["enum"] if code != "undisclosed"]
         viewed = current.filter(name="activity_viewed").annotate(city=KT("data__city"))
-        viewers = next(
-            (
-                row["value"]
-                for row in breakdowns["events_by_name"]["rows"]
-                if row["key"] == "activity_viewed"
-            ),
-            None,
-        )
-        breakdowns["activity_by_city"] = breakdown(
-            viewed.filter(city__in=cities), "city", total=viewers
-        )
+        breakdowns["activity_by_city"] = breakdown(viewed.filter(city__in=cities), "city")
 
     funnels = {}
     if staff.has_perm("core.view_stay"):
@@ -230,10 +231,13 @@ def summary(*, staff, days=14, now=None):
     return {
         "version": 1,
         "timezone": "UTC",
+        "coverage_from": coverage.isoformat() if coverage else None,
         "as_of": timestamp,
         "through": timestamp,
         "dates": [d.isoformat() for d in dates],
         "provisional_from": (now.date() - timedelta(days=7)).isoformat(),
+        "totals": totals,
+        "daily": daily,
         "series": series,
         "breakdowns": breakdowns,
         "funnels": funnels,

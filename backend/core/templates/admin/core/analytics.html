@@ -1,127 +1,152 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block responsive %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'admin/curbwatch/overview.css' %}">
+{% endblock %}
+{% block bodyclass %}cw-dashboard{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block content_title %}{% endblock %}
+
+{% block content %}
 <section id="event-analytics" aria-labelledby="analytics-title">
   <div class="cw-heading cw-event-heading">
     <div>
-      <h2 id="analytics-title">Event analytics</h2>
+      <h1 id="analytics-title">{{ title }}</h1>
       <p>{{ chart.rows.0.day|date:"M j" }} – {{ chart.through|date:"M j, Y" }} · Through {{ chart.through|date:"H:i" }} UTC</p>
     </div>
-    {% include "admin/core/period.html" with chart=chart label="Event analytics period" anchor="#event-analytics" only %}
+    {% include "admin/core/period.html" with chart=chart label="Event analytics period" only %}
   </div>
-  {% if chart.events or chart.has_activity or chart.platforms or chart.parking %}
-    <div class="cw-panels">
-      <section class="cw-panel cw-activity cw-active" aria-labelledby="active-title" data-days="{{ chart.days }}" style="--days: {{ chart.days }}">
-        <h3 id="active-title">Active accounts</h3>
-        <div class="cw-windows">
-          {% for label, icon, cell in chart.latest %}
-            <div>
-              <span class="cw-tile">{% include "admin/core/icon.html" with icon=icon %}</span>
-              <span>{{ label }}
-                <strong>
-                  {% if cell.value != None %}{{ cell.value|floatformat:"0g" }}
-                  {% else %}<abbr title="{{ cell.state|capfirst }}" aria-label="{{ cell.state|capfirst }}">—</abbr>{% endif %}
-                </strong>
-              </span>
-            </div>
-          {% endfor %}
+  <section class="cw-panel cw-totals" aria-label="Selected period totals">
+    {% for label, icon, color, value in chart.metrics %}
+      <div class="cw-total cw-{{ color }}">
+        <span class="cw-tile">{% include "admin/core/icon.html" with icon=icon %}</span>
+        <span>{{ label }}<strong>{{ value|floatformat:"0g" }}</strong></span>
+      </div>
+    {% endfor %}
+  </section>
+  <div class="cw-panels">
+    <section class="cw-panel cw-activity cw-active" aria-labelledby="active-title" data-days="{{ chart.days }}" style="--days: {{ chart.days }}">
+      <h2 id="active-title">Active accounts</h2>
+      <div class="cw-windows">
+        {% for label, icon, cell in chart.latest %}
+          <div>
+            <span class="cw-tile">{% include "admin/core/icon.html" with icon=icon %}</span>
+            <span>{{ label }}
+              <strong>
+                {% if cell.value != None %}{{ cell.value|floatformat:"0g" }}{% if cell.short %}<sup title="Limited history">*</sup>{% endif %}
+                {% else %}<abbr title="{{ cell.state|capfirst }}" aria-label="{{ cell.state|capfirst }}">—</abbr>{% endif %}
+              </strong>
+            </span>
+          </div>
+        {% endfor %}
+      </div>
+      {% if chart.peak %}
+        <div class="cw-legend">
+          <span class="cw-dot cw-user">Daily active</span>
+          <span class="cw-dot cw-vehicle">New accounts</span>
         </div>
-        {% if chart.peak %}
-          <div class="cw-chart" aria-hidden="true">
-            <div class="cw-axis">
-              {% for tick in chart.ticks %}<span>{{ tick|floatformat:"0g" }}</span>{% endfor %}
-            </div>
-            <div class="cw-plot">
-              <div class="cw-grid">{% for tick in chart.ticks %}<span></span>{% endfor %}</div>
-              <div class="cw-days">
-                {% for row in chart.rows %}
-                  <div style="--index: {{ forloop.counter0 }}">
-                    {% if row.height != None %}<i style="height: {{ row.height }}%"></i>{% else %}<em>–</em>{% endif %}
-                    <span>{{ row.day|date:"M j" }}</span>
-                    <div class="cw-tooltip">
-                      <b>{{ row.day|date:"M j, Y" }}</b>
-                      {% if row.cells.0.value != None %}{{ row.cells.0.value|floatformat:"0g" }} active accounts{% if forloop.last %} so far{% endif %}
-                      {% else %}{{ row.cells.0.state|capfirst }}{% endif %}
-                    </div>
+        <div class="cw-chart" aria-hidden="true">
+          <div class="cw-axis">
+            {% for tick in chart.ticks %}<span>{{ tick|floatformat:"0g" }}</span>{% endfor %}
+          </div>
+          <div class="cw-plot">
+            <div class="cw-grid">{% for tick in chart.ticks %}<span></span>{% endfor %}</div>
+            <div class="cw-days">
+              {% for row in chart.rows %}
+                <div style="--index: {{ forloop.counter0 }}">
+                  {% if row.height != None %}<i style="height: {{ row.height }}%"></i>{% else %}<em>–</em>{% endif %}
+                  <i class="cw-signups" style="height: {{ row.signup_height }}%"></i>
+                  <span>{{ row.day|date:"M j" }}</span>
+                  <div class="cw-tooltip">
+                    <b>{{ row.day|date:"M j, Y" }}</b>
+                    Active {{ row.cells.0.value|default_if_none:"—" }}<br>
+                    New {{ row.signups }}<br>
+                    Session starts {{ row.starts|default_if_none:"—" }}<br>
+                    Events {{ row.events|default_if_none:"—" }}
                   </div>
-                {% endfor %}
-              </div>
+                </div>
+              {% endfor %}
             </div>
           </div>
-        {% else %}
-          <p class="cw-empty">No daily activity meets the reporting threshold.</p>
-        {% endif %}
-        <details class="cw-data">
-          <summary>
-            <span>Daily active accounts</span>
-            <span>View data {% include "admin/core/icon.html" with icon="chevron" %}</span>
-          </summary>
-          <table>
-            <caption class="visually-hidden">Distinct active accounts in trailing UTC windows ending on each date</caption>
-            <thead><tr><th scope="col">Date</th><th scope="col">Day</th><th scope="col">7 days</th><th scope="col">30 days</th></tr></thead>
-            <tbody>
-              {% for row in chart.rows %}
-                <tr>
-                  <th scope="row">{{ row.day|date:"M j" }}{% if forloop.last %} (partial){% endif %}</th>
-                  {% for cell in row.cells %}
-                    <td>{% if cell.value != None %}{{ cell.value|floatformat:"0g" }}{% else %}{{ cell.state|capfirst }}{% endif %}</td>
-                  {% endfor %}
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </details>
-      </section>
-
-      <section class="cw-panel cw-audience" aria-labelledby="platforms-title">
-        <h3 id="platforms-title">Active by platform</h3>
-        <p>Accounts can use more than one platform.</p>
-        {% include "admin/core/bars.html" with rows=chart.platforms %}
-        {% if analytics.breakdowns.activity_by_city %}
-          <h3>Activity views by city</h3>
-          <p>Accounts that viewed block activity.</p>
-          {% include "admin/core/bars.html" with rows=chart.cities %}
-        {% endif %}
-      </section>
-    </div>
-
-    <div class="cw-panels">
-      <section class="cw-panel cw-events" aria-labelledby="events-title">
-        <div class="cw-heading">
-          <h3 id="events-title">Client events</h3>
-          <a href="{% url 'staff-analytics' %}">Event catalog {% include "admin/core/icon.html" with icon="chevron" %}</a>
         </div>
-        <div class="cw-event-table" tabindex="0" role="region" aria-labelledby="events-title">
-          <table>
-            <thead><tr><th scope="col">Event</th><th scope="col">Accounts</th><th scope="col">Events</th></tr></thead>
-            <tbody>
-              {% for row in chart.events %}
-                <tr>
-                  <th scope="row">{{ row.label }}</th>
-                  <td>{{ row.value|floatformat:"0g" }}</td>
-                  <td><div><i class="cw-meter" style="--width: {{ row.width }}%" aria-hidden="true"></i>{{ row.events|floatformat:"0g" }}</div></td>
-                </tr>
-              {% empty %}
-                <tr><td colspan="3">No events meet the reporting threshold.</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      {% if chart.parking %}
-        <section class="cw-panel cw-journey" aria-labelledby="journey-title">
-          <h3 id="journey-title">Parking journey</h3>
-          <p>{{ chart.cohort_start|date:"M j" }} – {{ chart.cohort_end|date:"M j" }} · Completed UTC days</p>
-          {% include "admin/core/bars.html" with rows=chart.parking %}
-          <p>Sessions that reached each step in order within 30 minutes of opening the app. Parking choices are reported by the client.</p>
-        </section>
+      {% else %}
+        <p class="cw-empty">No new or active accounts in this period.</p>
       {% endif %}
-    </div>
-  {% else %}
-    <p class="cw-panel cw-empty">No events meet the reporting threshold for this period.
-      <a href="{% url 'staff-analytics' %}">Event catalog {% include "admin/core/icon.html" with icon="chevron" %}</a>
-    </p>
-  {% endif %}
+      <details class="cw-data">
+        <summary>
+          <span>Daily breakdown</span>
+          <span>View data {% include "admin/core/icon.html" with icon="chevron" %}</span>
+        </summary>
+        <table>
+          <caption class="visually-hidden">New accounts, active accounts in trailing windows, session starts and events by UTC date</caption>
+          <thead><tr><th scope="col">Date</th><th scope="col">New</th><th scope="col">Active</th><th scope="col">7d active</th><th scope="col">30d active</th><th scope="col">Starts</th><th scope="col">Events</th></tr></thead>
+          <tbody>
+            {% for row in chart.rows %}
+              <tr>
+                <th scope="row">{{ row.day|date:"M j" }}{% if forloop.last %} (partial){% endif %}</th>
+                <td>{{ row.signups|floatformat:"0g" }}</td>
+                {% for cell in row.cells %}
+                  <td>{% if cell.value != None %}{{ cell.value|floatformat:"0g" }}{% if cell.short %}<sup title="Limited history">*</sup>{% endif %}{% else %}{{ cell.state|capfirst }}{% endif %}</td>
+                {% endfor %}
+                <td>{{ row.starts|default_if_none:"—" }}</td>
+                <td>{{ row.events|default_if_none:"—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+    </section>
+
+    <section class="cw-panel cw-audience" aria-labelledby="platforms-title">
+      <h2 id="platforms-title">Active by platform</h2>
+      <p>Accounts can use more than one platform.</p>
+      {% include "admin/core/bars.html" with rows=chart.platforms %}
+      {% if analytics.breakdowns.activity_by_city %}
+        <h2>Activity views by city</h2>
+        <p>Accounts that viewed block activity.</p>
+        {% include "admin/core/bars.html" with rows=chart.cities %}
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="cw-panels">
+    <section class="cw-panel cw-events" aria-labelledby="events-title">
+      <div class="cw-heading">
+        <h2 id="events-title">Client events</h2>
+        <a href="{% url 'staff-analytics' %}">Event catalog {% include "admin/core/icon.html" with icon="chevron" %}</a>
+      </div>
+      <div class="cw-event-table" tabindex="0" role="region" aria-labelledby="events-title">
+        <table>
+          <thead><tr><th scope="col">Event</th><th scope="col">Accounts</th><th scope="col">Events</th></tr></thead>
+          <tbody>
+            {% for row in chart.events %}
+              <tr>
+                <th scope="row">{{ row.label }}</th>
+                <td>{{ row.value|floatformat:"0g" }}</td>
+                <td><div><i class="cw-meter" style="--width: {{ row.width }}%" aria-hidden="true"></i>{{ row.events|floatformat:"0g" }}</div></td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="3">No client events recorded in this period.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% if chart.parking %}
+      <section class="cw-panel cw-journey" aria-labelledby="journey-title">
+        <h2 id="journey-title">Parking journey</h2>
+        <p>{{ chart.cohort_start|date:"M j" }} – {{ chart.cohort_end|date:"M j" }} · Completed UTC days</p>
+        {% include "admin/core/bars.html" with rows=chart.parking %}
+        <p>Sessions that reached each step in order within 30 minutes of opening the app. Parking choices are reported by the client.</p>
+      </section>
+    {% endif %}
+  </div>
   <div class="cw-report-notes">
-    <p>Only observed, signed-in usage is included. Active accounts opened the app or took an action.
-      Groups below {{ chart.minimum }} accounts are withheld. A dash means data is withheld or unavailable.
+    <p>New accounts are counted by registration date, even before the first event. Active accounts opened the app or took an action while signed in. Staff and inactive accounts are excluded.</p>
+    <p>Today is partial. A dash means no history is available. {% if chart.coverage_from %}Rolling counts marked * use history starting {{ chart.coverage_from|date:"M j, Y" }}.{% endif %}
       Offline uploads can change results from {{ chart.provisional|date:"M j" }} onward.</p>
   </div>
 </section>
+{% endblock %}

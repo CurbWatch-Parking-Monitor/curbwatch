@@ -13,7 +13,8 @@
         {% include "admin/core/icon.html" with icon="overview" %}Overview
       </a>
       {% if can_view_analytics %}
-        <a href="{{ home }}{% if event_chart %}?days={{ event_chart.days }}{% endif %}#event-analytics" class="cw-overview cw-event-link">
+        {% url 'admin:analytics' as analytics_url %}
+        <a href="{{ analytics_url }}" class="cw-overview cw-event-link" {% if request.path == analytics_url %}aria-current="page"{% endif %}>
           {% include "admin/core/icon.html" with icon="chart" %}Event analytics
         </a>
       {% endif %}

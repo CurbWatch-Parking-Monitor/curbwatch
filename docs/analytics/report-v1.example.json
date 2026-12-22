@@ -43,8 +43,8 @@
     },
     "tickets_detected": {
       "unit": "detections",
-      "values": [18, 21, 0, 19, null, 22, 15],
-      "states": ["ok", "ok", "ok", "ok", "suppressed", "ok", "partial"]
+      "values": [18, 21, 0, 19, 1, 22, 15],
+      "states": ["ok", "ok", "ok", "ok", "ok", "ok", "partial"]
     },
     "inbox_read_24h": {
       "unit": "ratio",

@@ -81,6 +81,7 @@ export class Settings {
   ticketCount = 0;
   nextTicketPage?: number;
   selected?: Enrolled;
+  fortCollinsMessage = "";
   registrations: Enrolled[] = [];
   registration?: Enrolled;
   locations: Enrolled[] = [];
@@ -130,6 +131,7 @@ export class Settings {
       this.photo = undefined;
     }
     this.page = page;
+    this.fortCollinsMessage = "";
     this.error = "";
     this.changingPassword = false;
     this.password = this.newPassword = "";
@@ -184,6 +186,7 @@ export class Settings {
     this.selectVehicle(current, false);
   }
   selectVehicle(car?: Enrolled, fetch = true) {
+    this.fortCollinsMessage = "";
     this.locations = car
       ? this.vehicles.filter(
           (v) => v.plate === car.plate && v.state === car.state,
@@ -204,6 +207,28 @@ export class Settings {
     return this.agencies.filter(
       (agency) => !this.locations.some((v) => v.city === agency.code),
     );
+  }
+  checkFortCollins(v: Enrolled) {
+    if (
+      this.busy ||
+      !confirm(
+        `Send ${v.state} ${v.plate} to Fort Collins Parking Services (T2) for one search? CurbWatch won’t save the response or start recurring checks. If the result is unclear, authorized staff can find this registration for up to 24 hours.`,
+      )
+    )
+      return;
+    this.fortCollinsMessage = "";
+    void this.run(async () => {
+      const reply = await this.store.private<{ result: string }>(
+        `vehicles/${v.id}/fort-collins/`,
+        "POST",
+        { plate: v.plate, state: v.state, confirmed: true },
+      );
+      if (this.page !== "monitor" || this.selected !== v) return;
+      this.fortCollinsMessage =
+        reply.result === "no_vehicle_match"
+          ? "Fort Collins found no matching vehicle. Check the plate and state. Recent tickets may take until the next business day to appear."
+          : "CurbWatch couldn’t verify the result. Contact Fort Collins Parking Services to check for tickets.";
+    });
   }
   authorizeAgency(v: Enrolled, agency: CityInfo) {
     if (

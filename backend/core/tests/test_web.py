@@ -223,6 +223,23 @@ class BrowserTests(APITestCase):
         self.assertFalse(Vehicle.objects.exists())
         check.assert_not_called()
 
+    @patch("core.private.fort_collins.lookup", return_value="no_vehicle_match")
+    def test_fort_collins_requires_browser_consent_and_csrf(self, lookup):
+        self.write("auth/signup/", PROFILE)
+        publish(CODE, prepare(CODE, fixture()))
+        vehicle = Vehicle.objects.create(
+            user=User.objects.get(), city_id=CODE, plate="TEST", state="CO"
+        )
+        path = f"vehicles/{vehicle.pk}/fort-collins/"
+        body = {"confirmed": True, "state": "CO", "plate": "TEST"}
+        self.assertEqual(
+            self.client.post(WEB + path, body, format="json", secure=True).status_code, 403
+        )
+        self.assertEqual(self.write(path, dict(body, confirmed=False)).status_code, 400)
+        lookup.assert_not_called()
+        self.assertEqual(self.write(path, body).json(), {"result": "no_vehicle_match"})
+        lookup.assert_called_once_with("TEST", "CO")
+
     def test_no_court_lookup_for_saved_vehicles(self):
         self.write("auth/signup/", PROFILE)
         publish(CODE, prepare(CODE, fixture()))

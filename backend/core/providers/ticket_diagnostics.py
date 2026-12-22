@@ -78,21 +78,26 @@ class ParseCounts:
 # A state registration is a lead for requesting permission, never proof of a
 # Colorado ticket.
 CO_ADDED = "CO_PLATE_ADDED"
+FORT_COLLINS_REVIEW = "FORTCOLLINS_LOOKUP_REVIEW"
 COLORADO_REVIEW = {
+    FORT_COLLINS_REVIEW: "Fort Collins · Unverified search",
     CO_ADDED: "Colorado · Latest registration",
 }
 
 
 def colorado_review(vehicle, signal):
     """After commit, keep a local pointer and send only a fixed signal to staff."""
-    if signal not in COLORADO_REVIEW or vehicle.state != "CO":
+    if signal not in COLORADO_REVIEW or (signal == CO_ADDED and vehicle.state != "CO"):
         return
     ref = (vehicle.pk, vehicle.confirmed_at)
 
     def notify():
-        # Send one event per new registration across all city monitors.
         try:
             cache.set(review_key(signal), ref, timeout=86400)
+            if signal == FORT_COLLINS_REVIEW and not cache.add(
+                f"ticket-parser:{signal}", 1, timeout=3600
+            ):
+                return
         except Exception:
             pass
         try:

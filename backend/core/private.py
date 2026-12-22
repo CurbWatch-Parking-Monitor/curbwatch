@@ -26,12 +26,14 @@ from .models import (
 )
 from .providers import (
     CHECKERS,
+    fort_collins,
     montgomery,
     montgomery_portal,
     new_york_city,
     nyc_finance,
 )
-from .providers.ticket_diagnostics import CO_ADDED, colorado_review
+from .providers.syracuse_portal import PortalError
+from .providers.ticket_diagnostics import CO_ADDED, FORT_COLLINS_REVIEW, colorado_review
 from .public import Coordinates, Timestamp
 
 
@@ -244,6 +246,45 @@ class VehicleData(serializers.ModelSerializer):
         if new_registration:
             colorado_review(vehicle, CO_ADDED)
         return vehicle
+
+
+class FortCollinsConsent(serializers.Serializer):
+    confirmed = ExplicitConsent()
+    state = serializers.CharField(max_length=2)
+    plate = PlateField(max_length=10)
+
+
+class FortCollinsResult(serializers.Serializer):
+    result = serializers.ChoiceField(choices=["no_vehicle_match", "review_required"])
+
+
+class FortCollinsLookup(APIView):
+    throttle_scope = "fort_collins"
+
+    @extend_schema(request=FortCollinsConsent, responses={200: FortCollinsResult})
+    def post(self, request, pk):
+        consent = FortCollinsConsent(data=request.data)
+        consent.is_valid(raise_exception=True)
+        # A registration may have changed since the driver opened the prompt.
+        vehicle = get_object_or_404(
+            Vehicle,
+            user=request.user,
+            pk=pk,
+            plate=consent.validated_data["plate"],
+            state=consent.validated_data["state"],
+        )
+        headers = {"Cache-Control": "private, no-store"}
+        try:
+            result = fort_collins.lookup(vehicle.plate, vehicle.state)
+        except PortalError:
+            return Response(
+                {"detail": "Fort Collins could not check this registration. Try again later."},
+                status=503,
+                headers=headers,
+            )
+        if result == "review_required":
+            colorado_review(vehicle, FORT_COLLINS_REVIEW)
+        return Response({"result": result}, headers=headers)
 
 
 class Vehicles(generics.ListCreateAPIView):

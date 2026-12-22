@@ -203,6 +203,12 @@ The initial write returns 201. Retry the same body for 200. Submit extend=true w
 arrays of plain text blocks under `privacy` and `terms`. Each block has `kind` (h2, p or li)
 and `text`. No account or session is required.
 
+## One-time Fort Collins search
+
+**POST vehicles/{id}/fort-collins/** or **POST web/vehicles/{id}/fort-collins/** requires the signed-in driver to confirm sending the selected registration to Fort Collins Parking Services (T2) each time. Send `{"plate":"00TEST","state":"CO","confirmed":true}`. The vehicle ID, owner, plate and state must match a current subscription. The two clients share a limit of 10 requests per hour per account.
+
+A 200 response with `{"result":"no_vehicle_match"}` means the provider did not recognize the vehicle. Recent tickets can be missing. A `review_required` result means the response could not be verified. HTTP 503 means the check was unavailable. None of these establishes a zero balance, changes ticket history or starts monitoring in Fort Collins.
+
 ## Optional vehicle monitoring
 
 Both clients share an account limit of five active registrations, three additions in any hour and five in any 24 hours. A normalized plate and state count once across cities and license types. Only the first city starts a registration. Only deleting the final monitor for that registration frees a spot. Re-enrollment counts as a new addition. Validation failures and retries of an active registration do not spend another addition. The separate request throttle of 10 enrollment requests per hour still covers retries.

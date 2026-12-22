@@ -270,6 +270,12 @@
           Ticket history <cw-icon name="right" />
         </button>
         <cw-vehicle-notifications [registration]="v" />
+        <button class="row" [disabled]="busy" (click)="checkFortCollins(v)">
+          Check Fort Collins once
+        </button>
+        <p class="fine" role="status">
+          {{ fortCollinsMessage || "Check for a vehicle match in Fort Collins, CO. Ticket details aren’t available yet." }}
+        </p>
         @if (pendingPermissions.length) {
           <details>
             <summary class="row">Additional permissions</summary>

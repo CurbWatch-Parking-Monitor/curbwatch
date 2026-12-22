@@ -405,6 +405,10 @@ Normal setup imports `us-co-boulder` and `us-co-colorado-springs`. The [v4 maps]
 
 The [generator](seeds/colorado.py) clips named local and secondary roads with numeric addresses to the incorporated city limits in 2026 Census TIGER/Line. It uses the Census TLID for a stable block key. To reproduce the seeds, download the three ZIP archives named in the script and run `uv run backend/seeds/colorado.py /path/to/zips` from the repository root. The coverage dates represent the map release. The address ranges describe the source edges and may extend beyond a clipped segment.
 
+## Fort Collins, Colorado
+
+In **Ticket monitoring**, choose a registration and **Check Fort Collins once**. Each confirmation submits the state and plate to the [city’s citation form](https://fcgov.t2hosted.com/Account/Portal). The app recognizes the portal’s message when it finds no matching vehicle. Recent citations can take until the next business day to appear. To add ticket details, verify a matching result with an authorized, redacted sample first. The check leaves ticket history and recurring schedules unchanged.
+
 ## Denver, Colorado
 
 Normal setup installs `us-co-denver` from `seeds/denver.json.gz`. The map uses Mountain time. Each constructed, addressed Denver street segment uses its municipal `MASTERID` for a stable key. The [city sources](../THIRD_PARTY_NOTICES.md) supply night sweeping indicators and area schedules joined by `SSSID`. A missing schedule gives no assurance about parking. Check posted signs and [Denver’s address lookup](https://denvergov.org/Online-Services-Hub/Street-Sweeping-Schedules) for side-specific restrictions.
@@ -564,8 +568,9 @@ Get the driver's permission before testing. Reproduce the relevant layout with f
 in a regression test. Keep the original response and real identifiers out of code and Sentry.
 
 Colorado uses the same staff permissions and review filter. After a new Colorado plate registration
-commits, `CO_PLATE_ADDED` reports the addition once across all city monitors. The warning contains no
-vehicle or account details. The filter retains the latest local reference for up to 24 hours.
+commits, `CO_PLATE_ADDED` reports the addition once across all city monitors. An unverified Fort Collins response can also raise
+`FORTCOLLINS_LOOKUP_REVIEW` for a registration from any state, at most once per hour while the cache is available.
+Neither warning contains vehicle or account details. The filter retains the latest local reference for up to 24 hours.
 Ask the driver for permission before testing with a real plate.
 
 For recurring parsers, the shared cache limits each problem to one event per hour per environment, city, parser version

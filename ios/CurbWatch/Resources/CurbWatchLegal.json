@@ -1,8 +1,8 @@
 {
   "privacy": {
     "title": "Privacy Policy",
-    "version": "2026-12-17",
-    "date": "December 17, 2026",
+    "version": "2026-12-22",
+    "date": "December 22, 2026",
     "sections": [
       {
         "title": "",
@@ -83,7 +83,8 @@
           "Saving a vehicle while signed in starts **Ticket monitoring** for Buffalo, Syracuse, Montgomery County, Washington, DC and New York City where available. CurbWatch stores the plate and state with your account, checks for updates and saves returned tickets and changes for alerts. While you monitor a plate, we automatically send the required registration details to newly supported ticket services unless they require separate permission. Buffalo, Syracuse, Montgomery County and Washington, DC checks run about once an hour when available. Syracuse searches by plate number alone, so results may include a different vehicle. Montgomery County and DC DMV each receive both plate and registration state. For DC lookups, CapSolver receives the CAPTCHA image, without your plate, account details or ticket results. Monitoring notifications start on. Turn them off on the vehicle to silence alerts while checks continue. Signing out or removing a vehicle from your garage does not stop account monitoring.",
           "Additional Maryland issuers require a separate enrollment in Ticket monitoring. For each issuer you select, we send your plate and registration state to Baltimore City Open Data or to that agency’s Passport portal, as shown before enrollment. We check about hourly and store matching tickets and changes in your account. Source records may be delayed or incomplete.",
           "Denver’s map uses public streets, sweeping schedules and citywide ticket totals. Boulder and Colorado Springs use Census street maps.",
-          "When you add a Colorado registration, we alert staff without including plate numbers or account details. For up to 24 hours, authorized staff can find the latest registration for each alert in CurbWatch. We ask for permission before using a real plate to test a lookup.",
+          "When you confirm a one-time Fort Collins search, we send the selected plate and registration state to Fort Collins Parking Services through T2. We do not save the search response or start recurring Fort Collins checks.",
+          "When you add a Colorado registration or we cannot verify a Fort Collins search result, we alert staff without including plate numbers or account details. For up to 24 hours, authorized staff can find the latest registration for each alert in CurbWatch. We ask for permission before using a real plate to test a lookup.",
           "Buffalo’s public street map uses parking summonses without vehicle registrations. When you enroll a vehicle for Buffalo checks, CurbWatch sends its plate and registration state to BuffaloNYBillPay, operated by PayIt.",
           "For New York City monitoring, CurbWatch also saves your license type and sends your plate, registration state and license type to NYC Open Data to find matching parking tickets. Checks follow city releases, with an additional periodic check. New ticket data is published weekly. The public activity map contains no plate numbers.",
           "Separately, CurbWatch keeps a public municipal archive to calculate street activity. The archive includes ticket numbers, dates, locations and outcomes. It has no automatic expiration and can retain withdrawn records outside the active map. Removing private account data does not change public records.",

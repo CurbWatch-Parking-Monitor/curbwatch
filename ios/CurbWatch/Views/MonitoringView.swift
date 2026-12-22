@@ -60,6 +60,9 @@ struct MonitoringView: View {
                     agencyPermissions(vehicle)
                     Button("Stop monitoring \(registration)", role: .destructive) { stopping = vehicle }
                 }
+                FortCollinsCheck(vehicle: vehicle)
+                    .id(vehicle.id)
+                    .sentryReplayMask()
             }
             if available {
                 enrollment
@@ -180,6 +183,47 @@ struct MonitoringView: View {
             available = enabled.contains { $0.summary?.ticket_only != true }
             agencies = enabled.filter { $0.summary?.ticket_only == true && $0.name != nil && $0.summary?.provider != nil }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct FortCollinsCheck: View {
+    let vehicle: MonitoredVehicle
+    @State private var confirming = false
+    @State private var checking = false
+    @State private var message: String?
+
+    var body: some View {
+        Section {
+            Button("Check Fort Collins once") { confirming = true }
+                .disabled(checking)
+                .confirmationDialog("Send \(vehicle.registration) to Fort Collins Parking Services (T2)?",
+                                    isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Check once") { Task { await check() } }
+                } message: {
+                    Text("CurbWatch won’t save the response or start recurring checks. If the result is unclear, authorized staff can find this registration for up to 24 hours.")
+                }
+            if checking { ProgressView() }
+        } footer: {
+            Text(message ?? "Check for a vehicle match in Fort Collins, CO. Ticket details aren’t available yet.")
+        }
+    }
+
+    private func check() async {
+        guard !checking else { return }
+        checking = true
+        message = nil
+        defer { checking = false }
+        do {
+            let reply = try await AccountSession.shared.checkFortCollinsOnce(vehicle)
+            switch reply.result {
+            case .noVehicleMatch:
+                message = "Fort Collins found no matching vehicle. Check the plate and state. Recent tickets may take until the next business day to appear."
+            case .reviewRequired:
+                message = "CurbWatch couldn’t verify the result. Contact Fort Collins Parking Services to check for tickets."
+            }
+        } catch {
+            message = "Fort Collins could not check this registration. Try again later."
+        }
     }
 }
 

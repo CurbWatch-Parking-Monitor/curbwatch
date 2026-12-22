@@ -245,6 +245,24 @@ class ParserReviewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return list(response.context["cl"].result_list)
 
+    def test_fort_collins_review_is_redacted_and_rate_limited_across_states(self):
+        vehicle = self.vehicle(washington_dc, "Washington, DC", plate="DEMO123", state="NY")
+        signal = diagnostics.FORT_COLLINS_REVIEW
+        with self.captureOnCommitCallbacks(execute=True):
+            diagnostics.colorado_review(vehicle, diagnostics.CO_ADDED)
+            diagnostics.colorado_review(vehicle, signal)
+            diagnostics.colorado_review(vehicle, signal)
+        self.capture.assert_called_once()
+        self.assertEqual(self.review(signal), [vehicle])
+        self.assertEqual(self.review(diagnostics.CO_ADDED), [])
+        event = self.capture.call_args.args[0]
+        self.assertEqual(event["tags"]["signal"], signal)
+        for value in [vehicle.plate, str(vehicle.pk), self.owner.email, str(vehicle.confirmed_at)]:
+            self.assertNotIn(value, str(event))
+        self.owner.is_active = False
+        self.owner.save(update_fields=["is_active"])
+        self.assertEqual(self.review(signal), [])
+
     def test_colorado_review_is_local_and_permission_checked(self):
         vehicle = self.vehicle(washington_dc, "Washington, DC", plate="DEMO123", state="CO")
         signal = diagnostics.CO_ADDED

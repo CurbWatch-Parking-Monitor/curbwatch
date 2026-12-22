@@ -66,6 +66,24 @@ import Testing
         #expect(store.vehicle(withPlate: "TEST6") != nil)
     }
 
+    @Test func fortCollinsRequiresExplicitConsentAndRecognizedOutcome() throws {
+        let consent = FortCollinsConsent(plate: "TEST", state: "CO")
+        let body = try JSONEncoder().encode(consent)
+        let fields = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(fields.count == 3)
+        #expect(fields["plate"] as? String == "TEST")
+        #expect(fields["state"] as? String == "CO")
+        #expect(fields["confirmed"] as? Bool == true)
+
+        func outcome(_ json: String) throws -> FortCollinsReply.Outcome {
+            try JSONDecoder().decode(FortCollinsReply.self, from: Data(json.utf8)).result
+        }
+        #expect(try outcome(#"{"result":"no_vehicle_match"}"#) == .noVehicleMatch)
+        #expect(try outcome(#"{"result":"review_required"}"#) == .reviewRequired)
+        #expect(throws: DecodingError.self) { try outcome(#"{"result":"empty"}"#) }
+        #expect(throws: DecodingError.self) { try outcome(#"{"tickets":[]}"#) }
+    }
+
     @Test func registrationLimitsExplainWhatToDo() {
         let full = Data(#"{"code":"plate_capacity","detail":"Stop monitoring one plate."}"#.utf8)
         let rate = Data(#"{"code":"plate_add_limit","detail":"Try again in 30 minutes."}"#.utf8)

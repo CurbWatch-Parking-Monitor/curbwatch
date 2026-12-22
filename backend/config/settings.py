@@ -101,6 +101,7 @@ REST_FRAMEWORK = {
         "auth": "10/min",
         "analytics": "30/min",
         "vehicles": "10/hour",
+        "fort_collins": "10/hour",
         "web_reminders": "60/hour",
         "private": "120/min",
         "map_download": "3600/min",

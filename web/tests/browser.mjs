@@ -14,6 +14,7 @@ const observed = new Set();
 let historyReads = 0;
 let testingCounty = false;
 let testingEnrollment = false;
+let fortCollinsSearches = 0;
 let repeatPage = true;
 const database = { profile: {}, cars: [], current: null };
 const history = new Map();
@@ -445,6 +446,18 @@ const server = createServer(async (req, res) => {
       for (const city of [SYR, DC])
         subscriptions.push({ ...registration, id: crypto.randomUUID(), plate: "CHECK1", city });
       return res.end(JSON.stringify(subscriptions));
+    }
+    if (testingEnrollment && path.endsWith("/fort-collins/")) {
+      assert.equal(req.method, "POST");
+      assert.ok(subscriptions.some(v => path === "/api/v1/web/vehicles/" + v.id + "/fort-collins/"));
+      assert.deepEqual(await read(req), { plate: "CHECK1", state: "NY", confirmed: true });
+      fortCollinsSearches++;
+      if (fortCollinsSearches === 3) {
+        res.writeHead(503, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ detail: "Fort Collins search unavailable." }));
+      }
+      const result = fortCollinsSearches === 1 ? "no_vehicle_match" : "review_required";
+      return res.end(JSON.stringify({ result }));
     }
     if (testingEnrollment && req.method === "DELETE") {
       assert.equal(path, "/api/v1/web/vehicles/garage/" + subscriptions[0].id + "/");
@@ -1508,6 +1521,24 @@ try {
     assert.equal(await settings.getByLabel("Vehicle").locator("option").count(), 1);
     assert.equal(await settings.getByRole("switch").isChecked(), false);
     await shot("one-plate");
+    page.once("dialog", dialog => {
+      assert.match(dialog.message(), /NY CHECK1.*Fort Collins.*T2/);
+      return dialog.dismiss();
+    });
+    await click("Check Fort Collins once");
+    assert.equal(fortCollinsSearches, 0);
+    page.once("dialog", dialog => dialog.accept());
+    await click("Check Fort Collins once");
+    await settings.getByText(/Fort Collins found no matching vehicle/).waitFor();
+    page.once("dialog", dialog => dialog.accept());
+    await click("Check Fort Collins once");
+    await settings.getByText(/couldn’t verify the result/).waitFor();
+    assert.equal(await settings.getByText(/no matching vehicle/).count(), 0);
+    page.once("dialog", dialog => dialog.accept());
+    await click("Check Fort Collins once");
+    await settings.getByText("Fort Collins search unavailable.").waitFor();
+    assert.equal(await settings.getByText(/couldn’t verify the result/).count(), 0);
+    assert.equal(fortCollinsSearches, 3);
     await settings.getByText("Additional permissions").click();
     page.once("dialog", dialog => {
       assert.match(dialog.message(), /Frederick.*Passport/);

@@ -80,6 +80,20 @@ struct AccountPage<Item: Decodable>: Decodable {
     let next: String?
 }
 
+struct FortCollinsConsent: Encodable {
+    let plate: String
+    let state: String
+    let confirmed = true
+}
+
+struct FortCollinsReply: Decodable {
+    enum Outcome: String, Decodable {
+        case noVehicleMatch = "no_vehicle_match"
+        case reviewRequired = "review_required"
+    }
+    let result: Outcome
+}
+
 struct GarageRegistration: Encodable, Sendable {
     let plate: String
     let state: String
@@ -91,6 +105,15 @@ struct GarageRegistration: Encodable, Sendable {
 }
 
 extension AccountSession {
+    func checkFortCollinsOnce(_ vehicle: MonitoredVehicle) async throws -> FortCollinsReply {
+        let consent = FortCollinsConsent(plate: vehicle.plate, state: vehicle.state)
+        let data = try await privateRequest(
+            "vehicles/\(vehicle.id.uuidString.lowercased())/fort-collins/",
+            method: "POST", body: JSONEncoder().encode(consent)
+        )
+        return try JSONDecoder().decode(FortCollinsReply.self, from: data)
+    }
+
     func monitorGaragePlate(_ registration: GarageRegistration, owner: Int) async throws {
         guard user?.id == owner else { throw CancellationError() }
         let data = try await privateRequest("vehicles/garage/", method: "POST",

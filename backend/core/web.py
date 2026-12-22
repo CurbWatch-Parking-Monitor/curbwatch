@@ -296,6 +296,10 @@ class GarageRegistrationDetail(Private, private.GarageRegistrationDetail):
     pass
 
 
+class FortCollinsLookup(Private, private.FortCollinsLookup):
+    pass
+
+
 class VehicleDetail(Private, private.VehicleDetail):
     pass
 
@@ -339,6 +343,7 @@ urlpatterns = [
     path("garage-cars/<uuid:pk>/", GarageDetail.as_view()),
     path("vehicles/garage/", GarageMonitoring.as_view()),
     path("vehicles/garage/<uuid:pk>/", GarageRegistrationDetail.as_view()),
+    path("vehicles/<uuid:pk>/fort-collins/", FortCollinsLookup.as_view()),
     path("vehicles/<uuid:pk>/", VehicleDetail.as_view()),
     path("tickets/", Tickets.as_view()),
     path("notifications/", Notifications.as_view()),

@@ -1,4 +1,4 @@
-"""Staff navigation and aggregate reports on the Django admin index."""
+"""Staff navigation and aggregate reports in the Django admin."""
 
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
@@ -7,6 +7,8 @@ from django.contrib.admin import AdminSite
 from django.contrib.auth.models import Group
 from django.db.models import Count
 from django.db.models.functions import TruncDate
+from django.template.response import TemplateResponse
+from django.urls import path
 from django.utils.timezone import now as utc_now
 
 from . import analytics_reports
@@ -66,6 +68,28 @@ class CurbWatchAdminSite(AdminSite):
         context["can_view_analytics"] = analytics_reports.can_view(request.user)
         return context
 
+    def get_urls(self):
+        return [
+            path("analytics/", self.admin_view(self.analytics), name="analytics"),
+            *super().get_urls(),
+        ]
+
+    def analytics(self, request):
+        report = analytics_reports.summary(
+            staff=request.user, days=report_days(request), now=utc_now()
+        )
+        request.current_app = self.name
+        return TemplateResponse(
+            request,
+            "admin/core/analytics.html",
+            {
+                **self.each_context(request),
+                "title": "Event analytics",
+                "analytics": report,
+                "chart": event_chart(report),
+            },
+        )
+
     def index(self, request, extra_context=None):
         response = super().index(request, extra_context)
         context = response.context_data
@@ -81,7 +105,7 @@ class CurbWatchAdminSite(AdminSite):
             model: self.get_model_admin(model).get_queryset(request).order_by() for model in visible
         }
         now = utc_now()
-        days = next((n for n in PERIODS if str(n) == request.GET.get("days")), 14)
+        days = report_days(request)
         context["totals"] = [
             {**visible[model], "count": overview_count(records[model])}
             for model in TOTALS
@@ -98,10 +122,6 @@ class CurbWatchAdminSite(AdminSite):
             if model in visible
         ]
         context["activity"] = activity(records, days, now)
-        if context["can_view_analytics"]:
-            report = analytics_reports.summary(staff=request.user, days=days, now=now)
-            context["analytics"] = report
-            context["event_chart"] = event_chart(report)
         if TaskRun in visible:
             context["runs"] = run_summary(records[TaskRun], visible[TaskRun]["admin_url"], now)
 
@@ -114,6 +134,10 @@ class CurbWatchAdminSite(AdminSite):
             if entry.content_type and entry.content_type.model_class() in visible
         ]
         return response
+
+
+def report_days(request):
+    return next((n for n in PERIODS if str(n) == request.GET.get("days")), 14)
 
 
 def overview_count(records):
@@ -191,18 +215,25 @@ def event_chart(report):
     dates = [date.fromisoformat(d) for d in report["dates"]]
     series = report["series"]
     daily = series["active_1d"]["values"]
-    peak = max((n for n in daily if n is not None), default=0)
+    coverage = date.fromisoformat(report["coverage_from"]) if report["coverage_from"] else None
+    peak = max(max(n or 0 for n in daily), max(row["signups"] for row in report["daily"]))
     ticks = chart_ticks(peak)
     rows = []
     for i, day in enumerate(dates):
         cells = [
-            {"value": line["values"][i], "state": line["states"][i]}
-            for line in (series["active_1d"], series["active_7d"], series["active_30d"])
+            {
+                "value": series[f"active_{size}d"]["values"][i],
+                "state": series[f"active_{size}d"]["states"][i],
+                "short": coverage and day >= coverage and (day - coverage).days + 1 < size,
+            }
+            for size in analytics_reports.WINDOWS
         ]
         rows.append(
             {
                 "day": day,
                 "cells": cells,
+                **report["daily"][i],
+                "signup_height": f"{100 * report['daily'][i]['signups'] / ticks[0]:.2f}",
                 "height": f"{100 * daily[i] / ticks[0]:.2f}" if daily[i] is not None else None,
             }
         )
@@ -212,13 +243,18 @@ def event_chart(report):
     chart = {
         "days": len(dates),
         "periods": PERIODS,
+        "coverage_from": coverage,
         "through": datetime.fromisoformat(report["through"]),
         "provisional": date.fromisoformat(report["provisional_from"]),
-        "minimum": analytics_reports.MIN_ACCOUNTS,
+        "metrics": [
+            ("New accounts", "user-add", "vehicle", report["totals"]["signups"]),
+            ("Active accounts", "group", "user", report["totals"]["active"]),
+            ("Session starts", "calendar", "stay", report["totals"]["starts"]),
+            ("Client events", "chart", "ticket", report["totals"]["events"]),
+        ],
         "rows": rows,
         "ticks": ticks,
         "peak": peak,
-        "has_activity": any(any(line["values"]) for line in series.values()),
         "latest": list(
             zip(
                 ("Today", "Last 7 days", "Last 30 days"),

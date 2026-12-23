@@ -11,15 +11,13 @@
         const search = navigation.querySelector("input");
         const groups = navigation.querySelectorAll("section");
         const analytics = navigation.querySelector(".cw-event-link");
-        if (analytics && document.getElementById("event-analytics")) {
-            const overview = navigation.querySelector(".cw-overview");
-            const markSection = () => {
-                const onReport = location.hash === "#event-analytics";
-                (onReport ? overview : analytics).removeAttribute("aria-current");
-                (onReport ? analytics : overview).setAttribute("aria-current", onReport ? "location" : "page");
-            };
-            markSection();
-            window.addEventListener("hashchange", markSection);
+        // Keep bookmarks for the former overview section working.
+        if (analytics && location.hash === "#event-analytics" &&
+            navigation.querySelector(".cw-overview[aria-current=page]:not(.cw-event-link)")) {
+            const target = new URL(analytics.href);
+            const days = new URLSearchParams(location.search).get("days");
+            if (days) target.searchParams.set("days", days);
+            location.replace(target);
         }
         search?.addEventListener("input", () => {
             const query = search.value.trim().toLowerCase();
